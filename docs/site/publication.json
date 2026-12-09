@@ -10,7 +10,7 @@
     { "source": "content/help.md", "route": "/help", "title": "Troubleshooting", "evidence": ["docs/getting-started.md", "tests/smoke/37-check.sh"] }
   ],
   "assets": [],
-  "externalHosts": ["tailscale.com", "raw.githubusercontent.com", "github.com", "api.openai.com"],
+  "externalHosts": ["docs.vp.gregthegreek.com", "tailscale.com", "raw.githubusercontent.com", "github.com", "api.openai.com"],
   "contact": "https://github.com/GregTheGreek/VP/issues",
   "frameworkFixtures": [
     {
