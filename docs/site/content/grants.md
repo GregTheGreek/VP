@@ -20,7 +20,7 @@ vp grant anthropic --machine laptop --provider anthropic --ttl 4h
 
 This example allows the Anthropic preset's requests for four hours. Presets are starting points, not a substitute for reviewing what an agent needs. `vp providers` lists them; explicit `--method` and `--path` flags can narrow a grant. Requests inside the rules are not held for per-request approval.
 
-One variable on a machine has one current grant. Granting it again replaces the prior grant, and the old placeholder stops working. Restart a program under vp if it still holds the old placeholder.
+One variable on a machine has one current grant. Granting it again replaces the prior grant, and the old placeholder stops working. Restart a program under VP if it still holds the old placeholder.
 
 ## Inspect access and usage
 

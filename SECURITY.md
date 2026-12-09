@@ -1,6 +1,6 @@
 # Security
 
-vp holds the keys to your accounts, so a bug in it can hand a key to the wrong program. We treat those bugs first.
+VP holds the keys to your accounts, so a bug in it can hand a key to the wrong program. We treat those bugs first.
 
 ## Reporting a vulnerability
 
@@ -45,7 +45,7 @@ ssh-keygen -Y verify -f signers -I vp-release -n vp-release -s manifest.sig <man
 
 Compare the two fingerprints with the ones above. `Good "vp-release" signature` means a touched YubiKey signed that manifest. The commit the tag names must be the manifest's `commit` line. The release workflow built the files; the maintainer checks the installers against that commit before signing. The builds are reproducible, so `install/release.sh` on Linux at that commit gives the checksums in the release's `broker-builds.sha256` (for a darwin build that Apple signed, compare with `install/macho-unsigned.py`; see [release/README.md](release/README.md)).
 
-## What vp protects, and what it doesn't
+## What VP protects, and what it doesn't
 
 - A machine never holds a real key: only placeholders, which work only from that machine, with its token, through the broker's proxy, within the grant's rules.
 - The broker holds everything. Anyone who controls the broker's machine, or your password manager, controls your keys. Keep the broker on a machine of its own, and keep other people and programs off it.

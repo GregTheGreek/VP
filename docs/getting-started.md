@@ -1,6 +1,6 @@
 # Getting started
 
-Install vp, finish its setup page, pair one machine and make one request with the real key swapped in.
+Install VP, finish its setup page, pair one machine and make one request with the real key swapped in.
 
 ## What you need
 
@@ -39,7 +39,7 @@ Copy the pairing line from the setup page.
 
 ## 4. Make one request
 
-Start Claude Code through vp on the agent machine and send one prompt; the setup page finishes when the broker swaps the real key in.
+Start Claude Code through VP on the agent machine and send one prompt; the setup page finishes when the broker swaps the real key in.
 
 ```sh
 vp check
@@ -140,7 +140,7 @@ Send this prompt in Claude to check that the provider accepts the request.
 Reply with: vp is working
 ```
 
-Run this on the broker to confirm that vp injected the key for the same request.
+Run this on the broker to confirm that VP injected the key for the same request.
 
 ```sh
 vp audit --machine laptop
@@ -174,7 +174,7 @@ One command per harness or sandbox, from an enrolled machine to its first swappe
 | --- | --- |
 | Claude Code | [`vp setup claude`, then `vp up -- claude`](../kits/README.md#claude-code) |
 | Codex | [`vp setup codex`, then `vp up -- codex -c model_provider=openai-vp`](../kits/README.md#codex) |
-| Cursor | [`vp setup cursor`, then start Cursor with vp's env file](../kits/README.md#cursor) |
+| Cursor | [`vp setup cursor`, then start Cursor with VP's env file](../kits/README.md#cursor) |
 | nanocode | [`vp setup nanocode`, then `vp up -- nc hand …`](nanocode.md) |
 | A dev container or Docker Compose | [a devcontainer feature, or a `vp up` sidecar](../kits/README.md#devcontainer-and-docker-sidecar) |
 | GitHub Actions | [`uses: ./kits/github-actions`](../kits/README.md#github-actions) |

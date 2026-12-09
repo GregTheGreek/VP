@@ -1,7 +1,7 @@
 {
   "status": "public documentation; noindex retained",
   "pages": [
-    { "source": "content/index.md", "route": "/", "title": "What is vp?", "evidence": ["README.md", "docs/threat-model.md"] },
+    { "source": "content/index.md", "route": "/", "title": "What is VP?", "evidence": ["README.md", "docs/threat-model.md"] },
     { "source": "content/start.md", "route": "/start", "title": "First request", "evidence": ["docs/getting-started.md", "install/get.sh", "crates/vp/src/ui/setup.js", "tests/smoke/44-setup.sh"] },
     { "source": "content/install.md", "route": "/install", "title": "Install options", "evidence": ["install/README.md", "install/get.sh", "crates/vp/src/ui/setup.js", "tests/smoke/44-setup.sh"] },
     { "source": "content/grants.md", "route": "/grants", "title": "Control access", "evidence": ["crates/vp/src/grants.rs", "crates/vp/src/presets.rs", "tests/smoke/04-grants.sh"] },

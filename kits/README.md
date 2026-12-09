@@ -20,9 +20,9 @@ On the broker: `vp grant anthropic --machine laptop --provider anthropic`, plus 
 vp setup claude && CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 vp up -- claude
 ```
 
-`vp setup claude` writes vp's instructions into the project's `CLAUDE.md` and `~/.claude/CLAUDE.md`, says which keys are granted, and prints the start command. Under `vp up`, Claude Code and every command it runs get placeholders from vp's env file; the machine token stays in `vp up`'s relay. A revoke during a session makes the next model call fail: the proxy answers 403 with `credential_revoked`, and Claude Code prints that refusal's message ("Credential ANTHROPIC_API_KEY … was revoked …"). The audit has the code.
+`vp setup claude` writes VP's instructions into the project's `CLAUDE.md` and `~/.claude/CLAUDE.md`, says which keys are granted, and prints the start command. Under `vp up`, Claude Code and every command it runs get placeholders from VP's env file; the machine token stays in `vp up`'s relay. A revoke during a session makes the next model call fail: the proxy answers 403 with `credential_revoked`, and Claude Code prints that refusal's message ("Credential ANTHROPIC_API_KEY … was revoked …"). The audit has the code.
 
-Limits: Claude.ai subscription logins don't go through vp. Claude Code's settings and policy calls to `api.anthropic.com/api/claude_code/*` are outside the `anthropic` preset and are refused; with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` it carries on.
+Limits: Claude.ai subscription logins don't go through VP. Claude Code's settings and policy calls to `api.anthropic.com/api/claude_code/*` are outside the `anthropic` preset and are refused; with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` it carries on.
 
 ## Codex
 
@@ -48,9 +48,9 @@ VP_ENV_FILE=~/.config/vp/env BASH_ENV=~/.config/vp/env cursor .
 
 What we found (Cursor's docs, its forum and third-party tests, November 2026):
 
-- **Cursor's own agent and chat requests, and your model keys, go to Cursor's servers**, never through a local proxy to the provider: "all requests are routed through Cursor's servers for final prompt building", also with your own API key. So vp can't hold Cursor's model key; put it in Cursor's settings or use Cursor's models. Setting `http.proxy` to vp's relay would only send Cursor's traffic to `*.cursor.sh` through vp's proxy, which isn't on the broker's allowlist; we don't recommend it.
+- **Cursor's own agent and chat requests, and your model keys, go to Cursor's servers**, never through a local proxy to the provider: "all requests are routed through Cursor's servers for final prompt building", also with your own API key. So VP can't hold Cursor's model key; put it in Cursor's settings or use Cursor's models. Setting `http.proxy` to VP's relay would only send Cursor's traffic to `*.cursor.sh` through VP's proxy, which isn't on the broker's allowlist; we don't recommend it.
 - **Terminals and the commands the agent runs inherit the environment Cursor started with.** Started from a shell with `BASH_ENV` and `VP_ENV_FILE` set, the agent's non-interactive bash reads `BASH_ENV`; an interactive terminal reads `~/.bashrc`, and zsh reads `~/.zshenv`, where `vp setup cursor` sources `$VP_ENV_FILE`. Both then get the current placeholders, proxy and CA, and new grants and revokes show up in the next command. The token stays in `vp up`'s relay.
-- **The `cursor-agent` CLI** honors `HTTPS_PROXY` (an `http://` URL) and `NODE_EXTRA_CA_CERTS`, but ignores `NO_PROXY`, so under `vp up` it would send its own Cursor traffic to vp's proxy and fail. Start it without vp's env; its commands still pick up the env file through `BASH_ENV`.
+- **The `cursor-agent` CLI** honors `HTTPS_PROXY` (an `http://` URL) and `NODE_EXTRA_CA_CERTS`, but ignores `NO_PROXY`, so under `vp up` it would send its own Cursor traffic to VP's proxy and fail. Start it without VP's env; its commands still pick up the env file through `BASH_ENV`.
 
 Unverified: everything above about Cursor itself. The check covers the two shell paths (bash with `~/.bashrc` interactive, bash with `BASH_ENV`), not Cursor's app, whose terminal profile, shell integration or a Dock/Start-menu launch may not pass the variables. Started from the Dock, Cursor doesn't see `VP_ENV_FILE`; start it from a terminal.
 

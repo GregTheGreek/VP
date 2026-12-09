@@ -64,8 +64,8 @@ vp machine add laptop any --grant anthropic
 
 - `laptop`: choose a machine name.
 - `any`: with Tailscale, replace this with the agent machine's `tailscale ip -4` address.
-- Run the printed line in the agent machine's terminal and enter the code at its hidden prompt; on a machine that already has vp, run `vp pair` instead.
+- Run the printed line in the agent machine's terminal and enter the code at its hidden prompt; on a machine that already has VP, run `vp pair` instead.
 
 ## Telemetry
 
-vp sends none. The only request a broker makes on its own is the daily check for a newer release on GitHub; `vp update reminders off` stops it.
+VP sends none. The only request a broker makes on its own is the daily check for a newer release on GitHub; `vp update reminders off` stops it.

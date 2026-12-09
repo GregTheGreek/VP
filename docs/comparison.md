@@ -1,20 +1,20 @@
-# vp, Executor and Tailscale Aperture
+# VP, Executor and Tailscale Aperture
 
-Three ways to let agents use credentials they shouldn't hold. One table per topic. What vp defends and what it doesn't is in [threat-model.md](threat-model.md).
+Three ways to let agents use credentials they shouldn't hold. One table per topic. What VP defends and what it doesn't is in [threat-model.md](threat-model.md).
 
 **How this was checked.** Every claim about another product cites a source in [Sources](#sources), all read on **2026-11-24**:
 
 - Executor: its source at commit [`45e39ee`][E-commit] (still the head of its `v2` branch that day) and its docs on executor.sh.
 - Tailscale Aperture: its docs on tailscale.com.
-- vp: this repository; the links go to the README that describes each point.
+- VP: this repository; the links go to the README that describes each point.
 
 A cell marked *(inference)* is our reading, not the vendor's words. "Not stated" means the sources listed don't say; it doesn't mean the product lacks it. When a vendor changes, so may these tables; re-check before quoting them.
 
-In short: Executor is a tool platform. It holds your credentials and gives agents tools over MCP. Aperture is an LLM gateway plus a tailnet agent. It holds provider keys and gives agents models and connectors. vp is a network broker. It leaves keys in your password manager and swaps them into whatever HTTPS the agent's programs send.
+In short: Executor is a tool platform. It holds your credentials and gives agents tools over MCP. Aperture is an LLM gateway plus a tailnet agent. It holds provider keys and gives agents models and connectors. VP is a network broker. It leaves keys in your password manager and swaps them into whatever HTTPS the agent's programs send.
 
 ## Where the secret is
 
-| | vp | Executor | Aperture |
+| | VP | Executor | Aperture |
 | --- | --- | --- | --- |
 | Where the real key is kept | In your password manager (1Password, Bitwarden Secrets Manager, HashiCorp Vault or OpenBao, AWS Secrets Manager). The broker keeps only a reference to each, and the proxy holds the value in memory once read. [crates/vp/README.md](../crates/vp/README.md#what-vp-is) | In Executor's own database. Account fields are encrypted with AES-GCM. [E-local] | In the gateway's JSON configuration, in each provider's `apikey` field. "API keys stay in the server configuration, never on developer devices." [A-what] [A-config] |
 | What unlocks it | The store's own credentials in `/etc/vp/broker.env`, readable only by root on the broker. [install/README.md](../install/README.md#agents-on-the-same-machine-as-the-broker) | Local: an encryption key in the OS credential store, or in `keys.json` in the data directory when there is no store; "Anyone who can read `keys.json` can use the local API and decrypt saved accounts." [E-local] Self-host: a generated `encryption.key` under `/app/data`. [E-selfhost] Cloud: one `EXECUTOR_ENCRYPTION_KEY` from the deployment's environment. [E-cloud] | Not stated. |
@@ -23,7 +23,7 @@ In short: Executor is a tool platform. It holds your credentials and gives agent
 
 ## The stand-in and the swap
 
-| | vp | Executor | Aperture |
+| | VP | Executor | Aperture |
 | --- | --- | --- | --- |
 | What the agent's side holds | A placeholder per grant and machine (`ph_` and 96 random bits) in the variable the program reads. [crates/vp/README.md](../crates/vp/README.md#placeholders) | App code gets a sealed handle (`exsec_…`) when the provider declares hosts; otherwise the real value. [E-handles] Apps built on app protocol 6 or earlier "read every credential field as a real value", and those protocols are still supported. [E-protocols] The agent itself calls tools and "never sees the credential". [E-docs] | Nothing, or a dummy key some clients require (Claude Code: `apiKeyHelper` returning `-`). [A-what] [A-claude] |
 | Where the swap happens | iron-proxy on the broker. The client keeps its usual API URL; the proxy opens TLS and swaps the placeholder. [iron-proxy/README.md](../iron-proxy/README.md) | The app's outbound network, outside app code, opens the handle. [E-handles] | The gateway, a reverse proxy. Clients point their base URL at it, such as `ANTHROPIC_BASE_URL`. [A-what] [A-claude] |
@@ -32,7 +32,7 @@ In short: Executor is a tool platform. It holds your credentials and gives agent
 
 ## Access control
 
-| | vp | Executor | Aperture |
+| | VP | Executor | Aperture |
 | --- | --- | --- | --- |
 | Who is identified | A machine: its tailnet address and its own machine token, both checked on every request. Programs on one machine are not told apart. [crates/vp/README.md](../crates/vp/README.md#machines-and-enrollment) | People (accounts, organizations) and each MCP client's grant, which covers all apps or chosen ones. [E-grant] | The user, through Tailscale identity; "Users do not log in to Aperture separately or hold API keys." [A-what] |
 | Default | Nothing: a machine gets a key only after the owner grants it. | When an agent connects, consent defaults to "All apps" ("Every app you can use, including apps you add later.") and "Automatic" approvals ("Executor does not ask. Your agent's own permission prompts decide."). [E-consent] | Deny by default: "without a matching grant, a user cannot access any models." [A-config] |
@@ -42,16 +42,16 @@ In short: Executor is a tool platform. It holds your credentials and gives agent
 
 ## Coverage
 
-| | vp | Executor | Aperture |
+| | VP | Executor | Aperture |
 | --- | --- | --- | --- |
 | What traffic is covered | Any HTTP(S) from programs started under `vp run` or `vp up` that honour proxy settings: Claude Code, Codex, `gh`, `curl`, SDKs, scripts. [README.md](../README.md) | Calls made by Executor apps, which agents use as tools through one MCP endpoint. [E-docs] | LLM requests from clients set up to use the gateway, in the API formats it supports. MCP servers and HTTP APIs through connectors. [A-providers] [A-connectors] |
-| What the client needs | Run it as `vp run -- <command>`; vp sets the proxy and CA variables. [getting-started.md](getting-started.md) | An MCP client pointed at Executor's endpoint. [E-docs] | Each client configured with the gateway URL; "Client-side Aperture gateway URLs and provider-side `baseurl` values are different settings." [A-providers] [A-claude] |
+| What the client needs | Run it as `vp run -- <command>`; VP sets the proxy and CA variables. [getting-started.md](getting-started.md) | An MCP client pointed at Executor's endpoint. [E-docs] | Each client configured with the gateway URL; "Client-side Aperture gateway URLs and provider-side `baseurl` values are different settings." [A-providers] [A-claude] |
 | Programs that ignore the setup | They go direct with only a placeholder, so they fail. With network lockdown they fail closed. [tests/README.md](../tests/README.md#pain-log) | Not covered: a call made outside an app never gets a credential from Executor *(inference)*. | Not covered: a client that isn't pointed at the gateway talks to the provider with whatever key it has *(inference)*. |
-| Subscription logins (Claude Pro or Max, ChatGPT) | Not through vp; API keys only. [getting-started.md](getting-started.md#what-you-need) | Not stated. | Through passthrough mode, which forwards the client's own credential. [A-config] |
+| Subscription logins (Claude Pro or Max, ChatGPT) | Not through VP; API keys only. [getting-started.md](getting-started.md#what-you-need) | Not stated. | Through passthrough mode, which forwards the client's own credential. [A-config] |
 
 ## Failure cases
 
-| What goes wrong | vp | Executor | Aperture |
+| What goes wrong | VP | Executor | Aperture |
 | --- | --- | --- | --- |
 | An agent's machine is taken over | It holds placeholders that work only from that machine, with its token, within its grants. Passthrough grants' values are exposed. [threat-model.md](threat-model.md) | Local mode: whoever can read `keys.json` "can use the local API and decrypt saved accounts". [E-local] | No provider key on the device. [A-what] |
 | The server holding the keys is taken over | Root on the broker has every key. [threat-model.md](threat-model.md#what-vp-does-not-defend-and-why) | Self-host: the data volume holds both the database and `encryption.key`. [E-selfhost] | The configuration holds the keys. [A-config] |
@@ -62,9 +62,9 @@ In short: Executor is a tool platform. It holds your credentials and gives agent
 
 ## Build it yourself
 
-For one person with one key on one machine, building it yourself is simpler: read the key from your password manager when the program starts. vp adds a broker machine to keep running and protect, it sees the contents of every request it swaps a key into, and while it is down every request that needs a key fails. [threat-model.md](threat-model.md#what-vp-does-not-defend-and-why) What a home-built broker has to match to keep keys off agent machines as vp does:
+For one person with one key on one machine, building it yourself is simpler: read the key from your password manager when the program starts. VP adds a broker machine to keep running and protect, it sees the contents of every request it swaps a key into, and while it is down every request that needs a key fails. [threat-model.md](threat-model.md#what-vp-does-not-defend-and-why) What a home-built broker has to match to keep keys off agent machines as VP does:
 
-| What it has to do | How vp does it |
+| What it has to do | How VP does it |
 | --- | --- |
 | Give each machine a stand-in, not the key | One placeholder per grant and machine (`ph_` and 96 random bits), accepted only from that machine's address with its machine token. [crates/vp/README.md](../crates/vp/README.md#placeholders) |
 | Swap the key into HTTPS without changing clients | iron-proxy on the broker opens TLS and swaps the placeholder in the grant's one header, only for its exact host, port, methods and paths. [iron-proxy/README.md](../iron-proxy/README.md), [crates/vp/README.md](../crates/vp/README.md#hosts-ports-and-tls) |
@@ -79,7 +79,7 @@ For one person with one key on one machine, building it yourself is simpler: rea
 
 ## What each does that the others don't
 
-- **vp**: keys stay in the password manager you already use; placeholders are bound to one machine; covers any program's HTTPS, not only LLM or tool calls.
+- **VP**: keys stay in the password manager you already use; placeholders are bound to one machine; covers any program's HTTPS, not only LLM or tool calls.
 - **Executor**: apps, tools and per-tool approvals, app schedules and webhooks, and a hosted option. [E-docs] [E-approvals] [E-accounts]
 - **Aperture**: model routing, usage and cost tracking, spending limits, guardrails, and an agent that runs commands on machines you connect. [A-what]
 

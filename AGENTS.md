@@ -1,4 +1,4 @@
-# vp (vault proxy)
+# VP (vault proxy)
 
 ## Testing
 

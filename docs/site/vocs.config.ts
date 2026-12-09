@@ -12,7 +12,7 @@ const switchVersionsInPlace = `document.addEventListener('click', event => {
 }, true)`
 
 export default defineConfig({
-  title: 'vp',
+  title: 'VP',
   description: 'A credential broker for your agents, scripts and CI.',
   srcDir: '.published',
   basePath: process.env.DOCS_BASE || '/',

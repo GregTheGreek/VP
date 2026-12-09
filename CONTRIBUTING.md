@@ -1,6 +1,6 @@
-# Contributing to vp
+# Contributing to VP
 
-Thank you for helping. vp holds people's API keys, so changes are small, tested end to end and easy to review.
+Thank you for helping. VP holds people's API keys, so changes are small, tested end to end and easy to review.
 
 ## Before you start
 
@@ -10,7 +10,7 @@ Thank you for helping. vp holds people's API keys, so changes are small, tested 
 
 ## Build and test
 
-vp is a Rust workspace (`crates/`) plus a patched [iron-proxy](iron-proxy/README.md). You need Rust (stable, through rustup). The end-to-end suite runs on Linux.
+VP is a Rust workspace (`crates/`) plus a patched [iron-proxy](iron-proxy/README.md). You need Rust (stable, through rustup). The end-to-end suite runs on Linux.
 
 ```sh
 cargo build --workspace

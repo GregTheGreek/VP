@@ -28,7 +28,7 @@ The setup page's last step finishes when it sees one. From the broker's terminal
 vp audit --machine laptop
 ```
 
-A `swapped` entry proves vp injected the key; a model response proves the provider accepted it.
+A `swapped` entry proves VP injected the key; a model response proves the provider accepted it.
 
 ## A request is refused
 
@@ -36,7 +36,7 @@ Ask the owner to inspect the grant and audit output on the broker. A grant may h
 
 ## The provider refuses a swapped request
 
-A swap proves credential injection, not provider authorization. Check the key's validity, scopes, billing and the provider response. Start the program again under vp if it still has a placeholder from a replaced grant.
+A swap proves credential injection, not provider authorization. Check the key's validity, scopes, billing and the provider response. Start the program again under VP if it still has a placeholder from a replaced grant.
 
 ## Upgrade or report a setup problem
 

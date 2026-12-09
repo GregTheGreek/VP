@@ -1,6 +1,6 @@
 # Public documentation source
 
-This is the Vocs project for vp's documentation, using the same framework as [Centaur](https://centaur.run). The repository guides above this directory contain internal working documentation.
+This is the Vocs project for VP's documentation, using the same framework as [Centaur](https://centaur.run). The repository guides above this directory contain internal working documentation.
 
 ## Build and review
 
@@ -17,7 +17,7 @@ npm run preview
 
 ## Styling
 
-`theme.css` holds the site's look, using the shared vp design values (the landing page redesign's black, grey and orange palette, light and dark). Staging copies it to `.published/pages/_root.css`, the file Vocs loads after its own styles. It overrides Vocs's theme variables and a few element styles; it adds no markup or scripts. Archivo and DM Mono are self-hosted from the pinned `@fontsource` packages (latin subset only, SIL Open Font License) and come out as hashed `assets/*.woff2` files.
+`theme.css` holds the site's look, using the shared VP design values (the landing page redesign's black, grey and orange palette, light and dark). Staging copies it to `.published/pages/_root.css`, the file Vocs loads after its own styles. It overrides Vocs's theme variables and a few element styles; it adds no markup or scripts. Archivo and DM Mono are self-hosted from the pinned `@fontsource` packages (latin subset only, SIL Open Font License) and come out as hashed `assets/*.woff2` files.
 
 ## Cloudflare hosting
 

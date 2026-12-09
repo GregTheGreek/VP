@@ -1,6 +1,6 @@
 # Connecting OAuth and API-token services
 
-How to connect Linear, Slack, Google Workspace, Microsoft 365, Atlassian, Notion, Sentry, Vercel and Cloudflare to your broker. Each recipe uses your own app or token. vp ships no shared app and no client ID.
+How to connect Linear, Slack, Google Workspace, Microsoft 365, Atlassian, Notion, Sentry, Vercel and Cloudflare to your broker. Each recipe uses your own app or token. VP ships no shared app and no client ID.
 
 > **Status: partially verified.** `vp connect oauth2` is implemented. Linear, Slack and Google's Desktop flow with read-only Drive access were verified against the real providers on 2026-11-25; other API recipes remain **Not yet run**. The provider facts come from the provider's own docs, read on 2026-11-25 and linked from each recipe.
 
@@ -13,9 +13,9 @@ Use the simplest credential that works:
 
 ## How the sign-in comes back
 
-`vp connect oauth2` prints `Open <URL>`. You open it in any browser, sign in and approve. The provider then sends the browser to the app's redirect URI with a one-time code. vp gets the code one of two ways:
+`vp connect oauth2` prints `Open <URL>`. You open it in any browser, sign in and approve. The provider then sends the browser to the app's redirect URI with a one-time code. VP gets the code one of two ways:
 
-- **Loopback** (the default): the redirect is `http://127.0.0.1:8790/callback` (Slack and Microsoft 365 use `http://localhost:8790/callback`, see their recipes). If the browser runs on the broker, vp's listener catches it. If not, the page fails to load. Copy that page's whole address and paste it into the waiting `vp connect`, or into the owner page. The code is useless without the PKCE secret that only the waiting `vp connect` holds.
+- **Loopback** (the default): the redirect is `http://127.0.0.1:8790/callback` (Slack and Microsoft 365 use `http://localhost:8790/callback`, see their recipes). If the browser runs on the broker, VP's listener catches it. If not, the page fails to load. Copy that page's whole address and paste it into the waiting `vp connect`, or into the owner page. The code is useless without the PKCE secret that only the waiting `vp connect` holds.
 - **Broker:** the redirect is `$VP_UI_URL/oauth/NAME/callback`, the owner page's `ts.net` HTTPS address. The browser has to reach the broker over your tailnet, and the provider never does. It only works for providers that accept an HTTPS redirect for your kind of app. Whether any provider accepts a `ts.net` host is still untested. With `--no-tailnet`, use loopback.
 
 Register exactly the redirect URI the recipe names. Most providers compare it character by character, including the host and the port.
@@ -24,7 +24,7 @@ The redirected URL contains a short-lived authorization code. Paste it only into
 
 **Additional callback and scheduler verification, 2026-11-25:** an isolated broker completed PKCE against the fake issuer through a disposable, publicly trusted HTTPS tunnel. Only that flow's callback route was exposed; the owner page, APIs, other callback routes and POST requests were unreachable. Wrong or missing state was refused without ending the waiting flow, the valid callback completed sign-in, and replay was refused. The same broker automatically rotated and persisted an eight-second token pair twice before expiry, without a manual refresh; each replaced refresh token was rejected by the issuer. The tunnel and test services were stopped afterward. This proves the HTTPS callback transport and short-lived-token scheduler against the fake issuer. No production tailnet, broker or hosted relay was changed.
 
-**Real Linear over HTTPS, 2026-11-26:** the existing private app, with the disposable `trycloudflare.com` callback added as a second redirect beside the loopback one and client credentials still disabled, completed a read-only PKCE sign-in with `--callback broker`. The browser returned straight to the HTTPS callback and vp finished with no pasted address. Tokens were stored in the real 1Password test vault, and a child under `vp run` received only a placeholder and authenticated a GraphQL `viewer` query through the real proxy; a GET outside the POST-only grant was refused. The active tokens and service-account credential were absent from checked state, service logs, listings and owner API responses. The tunnel and test services were stopped, the isolated machine grants revoked and the temporary redirect removed from the app afterward. So Linear accepts a public HTTPS broker callback. It does not prove acceptance of a `ts.net` hostname, which stays unverified.
+**Real Linear over HTTPS, 2026-11-26:** the existing private app, with the disposable `trycloudflare.com` callback added as a second redirect beside the loopback one and client credentials still disabled, completed a read-only PKCE sign-in with `--callback broker`. The browser returned straight to the HTTPS callback and VP finished with no pasted address. Tokens were stored in the real 1Password test vault, and a child under `vp run` received only a placeholder and authenticated a GraphQL `viewer` query through the real proxy; a GET outside the POST-only grant was refused. The active tokens and service-account credential were absent from checked state, service logs, listings and owner API responses. The tunnel and test services were stopped, the isolated machine grants revoked and the temporary redirect removed from the app afterward. So Linear accepts a public HTTPS broker callback. It does not prove acceptance of a `ts.net` hostname, which stays unverified.
 
 ## Linear (OAuth)
 
@@ -70,10 +70,10 @@ This gets a **user token**: the agent acts as you, and its messages show your na
 Limits to know:
 
 - Access tokens last 12 hours. On a PKCE app, refresh tokens expire after 30 days. Until the first month of use, we don't know whether each refresh resets that, or whether you must sign in again every month.
-- Turning on PKCE can't be undone without Slack support. Make a new app for vp.
+- Turning on PKCE can't be undone without Slack support. Make a new app for VP.
 - A Free workspace holds at most 10 apps and integrations, and this app counts as one.
 
-1. Go to [api.slack.com/apps](https://api.slack.com/apps), choose **Create New App**, then **From a manifest**, pick the workspace and paste this. vp will print the same manifest. Remove the scopes the agent doesn't need.
+1. Go to [api.slack.com/apps](https://api.slack.com/apps), choose **Create New App**, then **From a manifest**, pick the workspace and paste this. VP will print the same manifest. Remove the scopes the agent doesn't need.
 
    ```json
    {
@@ -140,7 +140,7 @@ Access tokens last about an hour. Refresh tokens don't rotate. One dies after 6 
    ```
 
    Paste the client secret as the first line. Although Google's documentation describes Desktop apps as public clients, the tested client's refresh without its client secret returned HTTP 400 `invalid_request`, `client_secret is missing.` Keep `--client-secret-stdin` for this verified setup. The secret sits in your store with the tokens and is never granted.
-5. Grant it. vp has no Google preset, and each API has its own host. A machine can hold one grant per variable, so name a different variable for each host:
+5. Grant it. VP has no Google preset, and each API has its own host. A machine can hold one grant per variable, so name a different variable for each host:
 
    ```sh
    vp grant google --machine laptop --host gmail.googleapis.com --var GMAIL_TOKEN --method GET --path '/gmail/v1/users/me/*'
@@ -149,7 +149,7 @@ Access tokens last about an hour. Refresh tokens don't rotate. One dies after 6 
 
 The verified Drive-only token was refused by Gmail's profile endpoint and Calendar's calendar-list endpoint with HTTP 403 `ACCESS_TOKEN_SCOPE_INSUFFICIENT`. Those checks need new read-only consent, not a new app. Enable the APIs in the same test project and approve the Gmail and Calendar scopes above; include `https://www.googleapis.com/auth/drive.metadata.readonly` too if keeping the existing Drive access. Do not treat successful Drive access as verification of either API.
 
-**From 2027-02-01**, Google's quota page says: "AI agents or similar access tools calling Google Workspace data must use MCP servers instead of REST APIs. Starting on that date, AI agents calling REST APIs directly are limited to Standard Tier quotas, regardless of tier." Your own project's Standard Tier is likely enough for one owner. To move to Google's MCP servers, grant their hosts instead, such as `drivemcp.googleapis.com` for Drive. Whether vp counts as an "AI agent" is unclear.
+**From 2027-02-01**, Google's quota page says: "AI agents or similar access tools calling Google Workspace data must use MCP servers instead of REST APIs. Starting on that date, AI agents calling REST APIs directly are limited to Standard Tier quotas, regardless of tier." Your own project's Standard Tier is likely enough for one owner. To move to Google's MCP servers, grant their hosts instead, such as `drivemcp.googleapis.com` for Drive. Whether VP counts as an "AI agent" is unclear.
 
 ## Microsoft 365 (OAuth, public client)
 

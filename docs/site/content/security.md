@@ -1,6 +1,6 @@
 # Trust and limits
 
-vp reduces where credentials live. It does not make an agent trustworthy or remove the need to protect your broker.
+VP reduces where credentials live. It does not make an agent trustworthy or remove the need to protect your broker.
 
 ## Trust the broker and the upstream
 
@@ -10,11 +10,11 @@ An upstream receives the real credential for the requests you allow. The proxy s
 
 ## A grant is permission to act
 
-- Every request within the grant's rules is allowed. vp does not ask a person to approve each allowed request.
-- Programs with access to a machine's token share its grants. vp is not process isolation.
+- Every request within the grant's rules is allowed. VP does not ask a person to approve each allowed request.
+- Programs with access to a machine's token share its grants. VP is not process isolation.
 - Passthrough grants intentionally hand the real value to the program. Prefer proxy grants.
-- An agent can misuse allowed access or send other data out. vp is not a data-loss-prevention boundary.
-- Existing real credentials on the agent machine remain exposed to programs that can read them. vp does not remove them for you.
+- An agent can misuse allowed access or send other data out. VP is not a data-loss-prevention boundary.
+- Existing real credentials on the agent machine remain exposed to programs that can read them. VP does not remove them for you.
 
 Use narrowly scoped provider credentials, hosts, methods, paths and expiry times. [Revoke access](/grants) when a machine is no longer trusted.
 

@@ -1,6 +1,6 @@
 # Make your first request
 
-Install vp, finish its setup page, pair one machine and make one request with the real key swapped in.
+Install VP, finish its setup page, pair one machine and make one request with the real key swapped in.
 
 ## Before you start
 
@@ -33,7 +33,7 @@ Copy the pairing line from the setup page.
 
 ## 4. Make one request
 
-Start Claude Code through vp on the agent machine and send one prompt; the setup page finishes when the broker swaps the real key in.
+Start Claude Code through VP on the agent machine and send one prompt; the setup page finishes when the broker swaps the real key in.
 
 ```sh
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 vp run -- claude

@@ -1,6 +1,6 @@
 # Claude Code and Codex
 
-These integrations use API keys through the broker. Subscription-account sign-ins are separate and are not managed by vp. Enroll the machine and grant the matching provider before starting the harness.
+These integrations use API keys through the broker. Subscription-account sign-ins are separate and are not managed by VP. Enroll the machine and grant the matching provider before starting the harness.
 
 ## Claude Code
 
@@ -10,7 +10,7 @@ With the Anthropic grant from [First request](/start), run on the agent machine:
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 vp run -- claude
 ```
 
-Accept the key it finds. The environment holds a placeholder, not the real API key. Other unrelated credentials already present on the machine are not made safe merely by starting a program under vp.
+Accept the key it finds. The environment holds a placeholder, not the real API key. Other unrelated credentials already present on the machine are not made safe merely by starting a program under VP.
 
 ## Codex
 
@@ -41,6 +41,6 @@ Check the broker's audit output and the provider's response. A successful proxy 
 
 ## Other HTTP clients
 
-Programs must honour the proxy and CA settings supplied by vp. An unsupported client may connect directly with a placeholder and fail. Do not work around that by copying a real key onto the machine; investigate the client's proxy support instead.
+Programs must honour the proxy and CA settings supplied by VP. An unsupported client may connect directly with a placeholder and fail. Do not work around that by copying a real key onto the machine; investigate the client's proxy support instead.
 
 If access fails, use [Troubleshooting](/help). Before adding another integration, review its credential handling against [Trust and limits](/security).

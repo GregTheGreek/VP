@@ -1,4 +1,4 @@
-# vp's crates
+# VP's crates
 
 The root `Cargo.toml` is a Cargo workspace of two crates, with one `Cargo.lock` and one `target/`. Each crate's README says how its modules work, and why.
 

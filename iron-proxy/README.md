@@ -114,11 +114,11 @@ Credential JSON cannot choose the token endpoint: GCP's `token_uri` must be a re
 
 The operator-authenticated `GET /v1/budgets` exposes the existing #29 grant counters under their public grant IDs: applied limits, admitted count, current rolling-window count, conservative next-window-release time, observation time and counter generation. Counter locks serialize each read with admission; inspection never admits a request or changes enforcement. Policy reload reuses existing counters and generation, and a new proxy process starts new counters as before. No credential hash or secret source is returned. The broker relays this state only through its authenticated owner API; absent/mismatched state is unknown. This patch adds no dollar accounting, provider parsing or new persistence.
 
-## What vp does not use
+## What VP does not use
 
 ### The `oauth_token` transform
 
-Upstream v0.57.0 has an `oauth_token` transform (`internal/transform/oauth/grant.go`) that fetches and refreshes an OAuth access token inside the proxy and injects it into matching requests. `refreshTokenTokenSource` keeps the refresh token it was configured with, and every rotated one after it, in memory only. Slack, Linear, Notion and GitHub rotate refresh tokens and make the old one single-use, so after the first refresh the token in the store is dead, and the proxy's next reload (vp reloads on every grant change) starts from it and fails. It would also put the refresh token, which vp never grants, inside the proxy, outside vp's grant patches. So vp renders no `oauth_token` entries: `vp serve` does every exchange and refresh (`crates/vp/src/oauth.rs`), writes the new access and refresh tokens to the connection's store item together, and the proxy reads only the access token through an ordinary `secrets` entry.
+Upstream v0.57.0 has an `oauth_token` transform (`internal/transform/oauth/grant.go`) that fetches and refreshes an OAuth access token inside the proxy and injects it into matching requests. `refreshTokenTokenSource` keeps the refresh token it was configured with, and every rotated one after it, in memory only. Slack, Linear, Notion and GitHub rotate refresh tokens and make the old one single-use, so after the first refresh the token in the store is dead, and the proxy's next reload (VP reloads on every grant change) starts from it and fails. It would also put the refresh token, which VP never grants, inside the proxy, outside VP's grant patches. So VP renders no `oauth_token` entries: `vp serve` does every exchange and refresh (`crates/vp/src/oauth.rs`), writes the new access and refresh tokens to the connection's store item together, and the proxy reads only the access token through an ordinary `secrets` entry.
 
 ## Fuzzing
 
