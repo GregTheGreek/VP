@@ -23,15 +23,11 @@ Before you start:
 
 ### On a Mac
 
-From a clone, with Tailscale connected (Mac App Store, standalone or Homebrew; any of them works) and GitHub's CLI installed (`brew install gh`):
-
-```sh
-git clone https://github.com/GregTheGreek/VP vp && vp/install/broker.sh
-```
+Use the install line above: a Mac doesn't build vp. It asks for your Mac password once, then which password manager holds your keys and its settings, tokens with hidden input (Enter skips any of them; `--store op|bws|vault|aws` asks again later). [Getting started](../docs/getting-started.md) is the short version of this page.
 
 To uninstall, run `/usr/local/lib/vp/broker-macos.sh --uninstall`, a copy the installer keeps.
 
-It asks for your Mac password once, then which password manager holds your keys and its settings, tokens with hidden input (Enter skips any of them; `--store op|bws|vault|aws` asks again later). [Getting started](../docs/getting-started.md) is the short version of this page. Nothing is compiled on the Mac: `broker.sh` hands over to `install/broker-macos.sh`, which downloads the prerelease `broker-<key>` of this repository with `gh` and installs only files whose SHA-256 matches `install/broker-builds.sha256` in the checkout. The key is a hash of the build inputs (`Cargo.*`, `src`, `iron-proxy`, the build scripts and `install/machine.sh`), so the checkout always gets the binaries built from its own sources, and refuses to install when the two disagree. The builds are made on Linux by `install/release.sh` (patched iron-proxy for darwin arm64 and x86_64, and, through `build-dist.sh`, the broker's `vp` and the machine client for every platform), and they are reproducible: `install/release.sh --no-upload` on any Linux machine gives the same checksums. When a change touches the build inputs, run `install/release.sh` on Linux and commit `install/broker-builds.sha256` with it. Without `gh`, `--dist DIR` installs from a directory holding those files (still checked).
+To install your own builds, make them on Linux with `install/release.sh` (patched iron-proxy for darwin arm64 and x86_64, and, through `build-dist.sh`, the broker's `vp` and the machine client for every platform), copy `target/broker-builds` and `install/broker-builds.sha256` to the same paths in a checkout on the Mac, and run `install/broker.sh --dist target/broker-builds` there. `broker.sh` hands over to `install/broker-macos.sh`, which installs only files whose SHA-256 matches `install/broker-builds.sha256`. The builds are reproducible: `install/release.sh` on any Linux machine at the same commit gives the same checksums.
 
 It installs the same layout as on Linux, with launchd instead of systemd:
 
@@ -54,7 +50,7 @@ The address is `tailscale ip -4`, from whichever Tailscale CLI it finds (`PATH`,
 - **OAuth renewals on wake.** `vp serve` checks its connections every second, so after a sleep past an access token's expiry it renews on wake. If GitHub isn't reachable yet (Wi-Fi still joining), the renewal fails, the owner page shows the error, and it retries every minute until it works. The refresh token lasts six months, so a Mac that sleeps for a week loses nothing.
 - **The tailnet address can change** if the Mac is removed from the tailnet and added again. Re-run `install/broker.sh` then, and re-run the installer line on the machines.
 
-Upgrade: `git -C vp pull && vp/install/broker.sh` (state, CA, tokens and settings are kept). Uninstall: `vp/install/broker.sh --uninstall` removes the services, binaries, `/usr/local/bin/vp`, and the `tailscale serve` entry and keeps the state, so a re-install picks up where it left off; `--uninstall --purge` also erases `/var/lib/vp`, `/etc/vp`, the backups and the `_vp` user. Restart a service: `sudo launchctl kickstart -k system/vp.proxy` (or `vp.serve`). Run a backup now: `sudo launchctl kickstart system/vp.backup`. `tests/installer/broker-macos-e2e.sh` runs all of this on a throwaway Mac.
+Upgrade: run the install line again (state, CA, tokens and settings are kept). Uninstall: `/usr/local/lib/vp/broker-macos.sh --uninstall` removes the services, binaries, `/usr/local/bin/vp`, and the `tailscale serve` entry and keeps the state, so a re-install picks up where it left off; `--uninstall --purge` also erases `/var/lib/vp`, `/etc/vp`, the backups and the `_vp` user. Restart a service: `sudo launchctl kickstart -k system/vp.proxy` (or `vp.serve`). Run a backup now: `sudo launchctl kickstart system/vp.backup`. `tests/installer/broker-macos-e2e.sh` runs all of this on a throwaway Mac.
 
 The rest of this section (secrets, owner page, backups) applies to both. On a Mac, read `systemctl restart vp-proxy vp` as `sudo launchctl kickstart -k system/vp.proxy; sudo launchctl kickstart -k system/vp.serve`, and `shred -u` as `rm -P`. The 1Password CLI is `brew install 1password-cli`.
 
@@ -323,7 +319,7 @@ Each script runs from a checkout (`install/…`) unless it says otherwise. The r
 install/broker.sh [--network auto|tailnet|public|private|local] [--ip ADDR] [--no-tailnet [--bind ADDR] [--public-port PORT] [--public-proxy-port PORT]] [--owner LOGIN] [--ui-url URL] [--store op|bws|vault|aws] [--key NAME] [--yes] [--dist DIR]
 ```
 
-`--dist DIR` installs the prebuilt `vp-broker-linux-*`, `iron-proxy-linux-*` and machine clients from DIR instead of building them, after checking each against `install/broker-builds.sha256`, and refuses any that differ. It is what the install line runs, from the files it downloaded, so an owner needs no source and no toolchain. `VP_AGAIN` replaces `install/broker.sh` in the hints it prints.
+`--dist DIR` installs the prebuilt `vp-broker-linux-*`, `iron-proxy-linux-*` and machine clients from DIR instead of building them, after checking each against `install/broker-builds.sha256` (which `install/release.sh` writes next to its builds, and each release holds), and refuses any that differ. It is what the install line runs, from the files it downloaded, so an owner needs no source and no toolchain. `VP_AGAIN` replaces `install/broker.sh` in the hints it prints.
 
 Run it as a user with sudo, not as root: it builds patched iron-proxy (`iron-proxy/build.sh`, rebuilt only when the pinned tag, build number or patches change) and every `vp` build (`build-dist.sh`) as you, then installs as root. On macOS it hands over to `broker-macos.sh` with the same arguments. Besides the table in "On Linux", it writes `/etc/vp/iron-proxy.base.yaml` (the proxy template with absolute state paths and `tunnel_listen` on ADDR), `/etc/vp/backup.key` (the backups' private key, root 0400, until you move it into 1Password), `/etc/vp/backup` (the backup job's home and SSH key) and `vp-backup.service` with `vp-backup.timer`. Only the machine clients listed in `SHA256SUMS` go into `/usr/local/lib/vp/dist`: the broker's own build never reaches machines.
 

@@ -201,19 +201,9 @@ env_get() { sudo sed -n "s/^$1=//p" /etc/vp/broker.env 2>/dev/null | tail -1 | t
 
 if [[ $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then arch=arm64; else arch=x86_64; fi
 sums=$repo/install/broker-builds.sha256
+[[ -n $dist ]] || { echo "a Mac doesn't build vp from a checkout: install the newest release (curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh), or pass --dist DIR with builds from install/release.sh on Linux" >&2; exit 1; }
 want=$(awk '$1 == "key" { print $2 }' "$sums" 2>/dev/null)
-key=$("$repo/install/build-key.sh" 2>/dev/null) || key=
-[[ -n $want ]] || { echo "$sums is missing: this checkout has no prebuilt binaries" >&2; exit 1; }
-if [[ -z $dist ]]; then
-  [[ $key == "$want" ]] || { echo "this checkout's sources (key ${key:-unknown}) are newer than its prebuilt binaries ($want): check out the newest release tag, build the key with release/ship.sh --key, or pass --dist DIR" >&2; exit 1; }
-  command -v gh >/dev/null || { echo "the binaries come from this repository's GitHub releases: brew install gh (or pass --dist DIR)" >&2; exit 1; }
-  slug=$(git -C "$repo" remote get-url origin 2>/dev/null | sed -nE 's#^(https://|git@|ssh://git@)github\.com[:/]([^ ]*)$#\2#p' | sed 's#\.git$##')
-  slug=${VP_RELEASE_REPO:-${slug:-GregTheGreek/VP}}
-  echo "downloading broker-$want from $slug"
-  dist=$tmp/dist
-  gh release download "broker-$want" -R "$slug" -D "$dist" -p 'vp-*' -p "iron-proxy-darwin-$arch" ||
-    { echo "could not download release broker-$want from $slug" >&2; exit 1; }
-fi
+[[ -n $want ]] || { echo "$sums is missing: install/release.sh writes it next to the builds" >&2; exit 1; }
 for f in vp-linux-x86_64 vp-linux-aarch64 vp-darwin-arm64 vp-darwin-x86_64 "vp-broker-darwin-$arch" "iron-proxy-darwin-$arch"; do
   w=$(awk -v f="$f" '$2 == f { print $1 }' "$sums")
   [[ -f $dist/$f ]] || { echo "$dist has no $f" >&2; exit 1; }

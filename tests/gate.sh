@@ -61,7 +61,7 @@ while IFS= read -r f; do
   [[ -n $f ]] || continue
   case $f in
     docs/site/*) ;;
-    *.md | LICENSE | THIRD_PARTY_NOTICES | fuzz/* | .github/* | NOTICE | install/broker-builds.sha256) ;;
+    *.md | LICENSE | THIRD_PARTY_NOTICES | fuzz/* | .github/* | NOTICE) ;;
     tests/smoke/lib.sh | tests/smoke.sh | tests/e2e.sh | tests/parallel.py | tests/gate.sh | tests/setup.sh | tests/start.sh | tests/fakes/upstream.py | Cargo.lock)
       add "${every[@]}"; hashicorp=1 ;;
     tests/smoke/[0-9][0-9]-*.sh)

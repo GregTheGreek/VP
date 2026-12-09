@@ -29,7 +29,7 @@ tests/gate.sh
 - **End-to-end checks, not unit tests.** Extend the section of `tests/smoke/` that your change belongs to.
 - **No comments in code.** Make the code say it with a name, and put the reasons in the nearest README. `tests/lint/no-comments.py` fails CI on a comment.
 - **Keep iron-proxy patches small and upstreamable** ([iron-proxy/README.md](iron-proxy/README.md)).
-- **Do not touch release files.** `install/broker-builds.sha256` and `THIRD_PARTY_NOTICES` are generated before a release. Only the maintainer releases ([release/README.md](release/README.md)).
+- **Do not edit `THIRD_PARTY_NOTICES` by hand.** `install/release.sh` generates it. Only the maintainer releases ([release/README.md](release/README.md)).
 
 ## Pull requests
 

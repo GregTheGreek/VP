@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh
 **Options**
 
 - Flags, password managers and network choices: [install options](#install-options).
-- **From source:** use the [Mac](../install/README.md#on-a-mac) or [Linux](../install/README.md#on-linux) clone path instead.
+- **From source:** use the [Linux](../install/README.md#on-linux) clone path instead. A Mac installs releases, or builds made on Linux ([Mac](../install/README.md#on-a-mac)).
 - **A set version:** put `VP_VERSION=X.Y.Z` immediately before `sh`.
 
 ## 2. Finish the setup page

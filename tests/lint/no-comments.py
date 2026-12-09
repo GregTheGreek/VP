@@ -354,7 +354,7 @@ def checker(path):
     table = {".rs": rust, ".go": go, ".c": go, ".js": js, ".mjs": js, ".ts": js, ".css": css, ".html": html, ".py": python,
              ".sh": shell, ".yml": yaml, ".yaml": yaml, ".toml": hash_lines, ".env": hash_lines,
              ".schema": hash_lines, ".patch": patch, ".sha256": hash_lines, ".sql": sql}
-    if path.name in {".gitignore", "allowed_signers"} or path.name.startswith("Dockerfile"):
+    if path.name in {".gitignore"} or path.name.startswith("Dockerfile"):
         return hash_lines
     if suffix in table:
         return table[suffix]

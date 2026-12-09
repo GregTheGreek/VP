@@ -213,7 +213,6 @@ if [[ $mode == release ]]; then
     sed -i '' "s/^description = .*/description = \"$1\"/" $tr/Cargo.toml
     gitc $tr commit -qam "$1"
     sed -i '' "s/^key .*/key $($tr/install/build-key.sh)/" $tr/install/broker-builds.sha256
-    gitc $tr commit -qam "$1 key"
     $tr/install/build-key.sh
   }
   check "update: the install line pins the release key, loads the daily job, and updates are off" "$(cut -d' ' -f1-2 $t/release-key.pub) 1 off" \

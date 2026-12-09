@@ -40,7 +40,7 @@ Working on vp? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGE
 | `iron-proxy/` | the pinned upstream proxy and vp's patches to it | [iron-proxy/README.md](iron-proxy/README.md) |
 | `fuzz/` | the cargo-fuzz targets over vp's parsers, renderers and checks | [fuzz/README.md](fuzz/README.md) |
 | `tests/` | the end-to-end test bed: smoke sections, fakes, VMs, installer and soak checks, lints | [tests/README.md](tests/README.md), and the READMEs in [fakes/](tests/fakes/README.md), [vm/](tests/vm/README.md) and [installer/](tests/installer/README.md) |
-| `release/` | the scripts that build the release key, tag and sign a release and check its gate, and the keys allowed to sign a release | [release/README.md](release/README.md) |
+| `release/` | the scripts that tag a release and sign its manifest | [release/README.md](release/README.md) |
 | `install/` | the install line, the broker and machine installers, the updater and the release builds | [install/README.md](install/README.md) |
 | `kits/` | one-command setups for Claude Code, Codex, Cursor, containers, CI, sandboxes and MCP | [kits/README.md](kits/README.md) |
 | `docs/` | user guides, the threat model and the public docs site | [docs/README.md](docs/README.md) |
