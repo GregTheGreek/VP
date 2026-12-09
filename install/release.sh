@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-inputs=(Cargo.toml Cargo.lock src crates iron-proxy install/build-dist.sh install/release.sh install/machine.sh)
+inputs=(Cargo.toml Cargo.lock crates iron-proxy install/build-dist.sh install/release.sh install/machine.sh)
 [[ -z $(git -C "$repo" status --porcelain -- "${inputs[@]}") ]] ||
   { echo "commit your changes to ${inputs[*]} first: the release is keyed by HEAD" >&2; exit 1; }
 key=$("$repo/install/build-key.sh")

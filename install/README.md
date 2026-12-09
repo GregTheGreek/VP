@@ -134,19 +134,6 @@ On any other machine, `vp list` shows what that machine has been granted and the
 
 Grant links: when an agent lacks a secret, `vp run`, the catalog and revoked or expired denials print a link such as `Grant it: http://100.64.0.1:9095/grant?machine=vm-3&secret=openai`, which opens the owner page with that grant filled in. The link names only the machine and the secret; you choose the rules and mode. `broker.sh` points it at the `tailscale serve` URL when it sets that up, else the tailnet address (`VP_UI_URL` in `/etc/vp/broker.env`); `--ui-url URL` overrides it.
 
-### A broker on boxd
-
-`install/boxd.sh [MACHINES]` (from any computer with the boxd CLI and a boxd API key) creates the broker machine `vp-broker` and `vp-agent-1…N` on [boxd](https://boxd.sh), installs the broker from this checkout and enrolls the other machines. Every machine is `--isolated`, has SSH off and its public HTTPS name pinned to an unused port. Isolated machines can't reach each other over boxd's network, so they talk over WireGuard through one raw UDP port on the broker (`10.77.0.1`; machine *i* is `10.77.0.(i+1)`), with each private key made on its own machine. The broker never hibernates, drops boxd's TLS-intercepting egress CA, runs no Docker, and reaches only `VP_EGRESS`. The other machines reach only the broker, so programs on them get out only through `vp run`. With a tailnet, run `tailscale up --advertise-tags=tag:vp-broker` on the broker and re-run `broker.sh` without `--ip` instead of WireGuard.
-
-What still rests on boxd: anyone with an API key or a console login for the boxd organization can `boxd machine exec` into the broker as root, fork it or snapshot it with its memory, and so can code on any *non-isolated* machine in that organization: its built-in `boxd` CLI can put the broker on a network it shares, then exec into it. So keep the broker in an organization of its own that holds only isolated machines and no long-lived API keys. boxd's operators can read the broker's memory and disk too. Put on it only keys you would accept boxd seeing.
-
-To add a key without it showing on screen, `boxd connect vp-broker`, then:
-
-```sh
-sudo -u vp sh -c 'umask 077; stty -echo; printf "Key: "; read -r k; stty echo; echo; printf %s "$k" >/var/lib/vp/vault/openai'
-vp secret add openai file:/var/lib/vp/vault/openai
-```
-
 ### Backups
 
 On from the start. `broker.sh` creates the backup key pair and takes the first backup. After that `vp-backup.timer` runs `vp backup run` every hour. Each backup is encrypted and lands in `/var/lib/vp-backups`, which keeps the newest 48. The owner page's top line shows when the last backup worked and where it was copied. If a run failed it shows the reason, and it warns when backups are stale (no success in a day) or stay on the broker only. A failed run also fails `vp-backup.service` and writes `vp: backup run FAILED: …` to `vp.log`.
@@ -380,17 +367,3 @@ The builds are byte-identical on any Linux machine and in any directory, with on
 ### machine.sh
 
 The broker serves it at `/v1/install` with its address, `SHA256SUMS` and the caller's code or token filled in. It needs `curl` and `sudo` (or root). The proxy defaults to the broker's `VP_PROXY` when it sets one (`broker.sh --public-proxy-port`), else the broker's host on port 8080. `VP_BROKER`, `VP_PROXY`, `VP_CA` override the broker, proxy and CA, both for the script and in the installed `/usr/local/bin/vp`. `VP_ENROLL` overrides the code or token and `VP_TOKEN_FILE` the token's path (default `${XDG_CONFIG_HOME:-~/.config}/vp/token`). A `vpe_` code is traded with `vp enroll`; a `vpm_` token (an upgrade) is kept. The block in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.config/amp/AGENTS.md` is replaced on every run; a symlink there is followed (both may share one file, which then gets one block), and a dangling one is replaced by a file of its own. The final check requests `https://pypi.org/simple/` through the proxy, because pypi.org is always on the allowlist, so it proves TLS through the installed CA.
-
-### boxd.sh
-
-```sh
-install/boxd.sh [MACHINES]       # default 2: vp-broker, vp-agent-1, vp-agent-2
-```
-
-It needs the boxd CLI, `BOXD_TOKEN` or `BOXD_API_KEY`, and a Linux x86_64 or aarch64 broker (`broker.sh` builds there from a tarball of this checkout). `VP_PREFIX` (default `vp`) names the machines, `BOXD_REGION` (default `fra`, Frankfurt) pins where they live so a re-run finds them, and `VP_EGRESS` lists what the broker may reach: the stores and the APIs it swaps keys for (later: `boxd machine egress vp-broker HOSTS`). The egress list applies only after the build, which needs the wider internet. Re-running keeps existing machines and keys, and upgrades enrolled machines with their token.
-
-- `--isolated` means no in-machine boxd CLI, no integrations and no synced agent logins (such as boxd's Codex login). A machine that exists but isn't isolated stops the script.
-- The public HTTPS proxy is pinned to port 1, where nothing listens, because boxd's `https://<machine>.boxd.sh` would otherwise auto-detect a port.
-- The broker never hibernates, because hibernation writes a memory image to boxd's disk. It gets no core dumps (`kernel.core_pattern=|/bin/false`), and Docker, containerd and nginx are disabled.
-- boxd's egress CA is removed from the broker, since it could intercept the broker's TLS.
-- On the machines, boxd's skills for its in-machine CLI are removed: isolated machines lack that CLI, and the skills steer agents to boxd's `run` instead of vp. Each machine also gets the `openai-vp` Codex provider (see "Codex").

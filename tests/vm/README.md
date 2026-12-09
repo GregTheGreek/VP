@@ -29,7 +29,7 @@ It takes about four minutes and deletes the VMs at the end. `KEEP=1` keeps them 
 
 ### Test VMs are isolated
 
-Every boxd script (`vm/multivm.sh`, `installer/install-e2e.sh`, `vm/soak.sh`, `vm/backup-offsite-vm.sh`, `vm/backup-vm.sh`) creates its VMs with `--isolated --no-ssh` through `vm/boxd-vms.sh`. An isolated machine has no in-machine `boxd` CLI, so code on a test VM can't use the organization's API to reach other machines, such as a real broker in the same boxd organization (see [A broker on boxd](../../install/README.md#a-broker-on-boxd)). Isolated machines can't reach each other over boxd's network either, so `wg_star` joins them to the first VM over WireGuard through one published UDP port on it, the way `install/boxd.sh` does: that VM is `10.78.0.1` and the others `10.78.0.2` onwards. A VM left from an older run that isn't isolated stops the script; remove it first.
+Every boxd script (`vm/multivm.sh`, `installer/install-e2e.sh`, `vm/soak.sh`, `vm/backup-offsite-vm.sh`, `vm/backup-vm.sh`) creates its VMs with `--isolated --no-ssh` through `vm/boxd-vms.sh`. An isolated machine has no in-machine `boxd` CLI, so code on a test VM can't use the organization's API to reach other machines, such as a real broker in the same boxd organization. Isolated machines can't reach each other over boxd's network either, so `wg_star` joins them to the first VM over WireGuard through one published UDP port on it: that VM is `10.78.0.1` and the others `10.78.0.2` onwards. A VM left from an older run that isn't isolated stops the script; remove it first.
 
 ### Over a real tailnet: `./vm/tailnet.sh`
 
