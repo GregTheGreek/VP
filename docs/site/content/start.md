@@ -9,7 +9,7 @@ Install VP, finish its setup page, pair one machine and make one request with th
 
 ## 1. Install on the broker
 
-Run this in the broker's terminal, so the real key stays off the agent machine; it downloads the newest signed release, then opens the setup page.
+Run this in the broker's terminal, so the real key stays off the agent machine; it downloads the newest signed release, then opens the setup page on a Mac or prints its link on Linux.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh
@@ -33,7 +33,7 @@ Copy the pairing line from the setup page.
 
 ## 4. Make one request
 
-Start Claude Code through VP on the agent machine and send one prompt; the setup page finishes when the broker swaps the real key in.
+On the setup page's First request step, grant the key to the machine. Then start Claude Code through VP on the agent machine and send one prompt; the setup page finishes when the broker swaps the real key in.
 
 ```sh
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 vp run -- claude

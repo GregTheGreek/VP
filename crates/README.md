@@ -11,6 +11,6 @@ The root `Cargo.toml` is a Cargo workspace of two crates, with one `Cargo.lock` 
 
 ## Build layout (Cargo.toml)
 
-One workspace, two builds. `vp` (`crates/vp`) is the broker's full tool: owner commands and `vp serve`. `vp-machine` (`crates/vp-machine`) is what every other machine gets (agents, CI, servers): the `vp_machine` library alone (`run`, `list`, `enroll`), so no owner feature or provider preset is compiled into it. `cargo build --release` puts both at `target/release/vp` and `target/release/vp-machine`. The version and description live in the root `Cargo.toml` (`[workspace.package]`), which both crates inherit and the release scripts read.
+One workspace, two builds. `vp` (`crates/vp`) is the broker's full tool: owner commands and `vp serve`. `vp-machine` (`crates/vp-machine`) is what every other machine gets (agents, CI, servers): the `vp_machine` library alone (the client commands in the table above), so no owner feature or provider preset is compiled into it. `cargo build --release` puts both at `target/release/vp` and `target/release/vp-machine`. The version and description live in the root `Cargo.toml` (`[workspace.package]`), which both crates inherit and the release scripts read.
 
 Its one dependency is rustls (with ring, and rustls-webpki for the key pin), for TLS between machines and a broker without a tailnet; the owner chose it over borrowing TLS from openssl or curl, or tunnelling over SSH. Everything else is std.

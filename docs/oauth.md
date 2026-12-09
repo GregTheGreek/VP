@@ -15,8 +15,8 @@ Use the simplest credential that works:
 
 `vp connect oauth2` prints `Open <URL>`. You open it in any browser, sign in and approve. The provider then sends the browser to the app's redirect URI with a one-time code. VP gets the code one of two ways:
 
-- **Loopback** (the default): the redirect is `http://127.0.0.1:8790/callback` (Slack and Microsoft 365 use `http://localhost:8790/callback`, see their recipes). If the browser runs on the broker, VP's listener catches it. If not, the page fails to load. Copy that page's whole address and paste it into the waiting `vp connect`, or into the owner page. The code is useless without the PKCE secret that only the waiting `vp connect` holds.
-- **Broker:** the redirect is `$VP_UI_URL/oauth/NAME/callback`, the owner page's `ts.net` HTTPS address. The browser has to reach the broker over your tailnet, and the provider never does. It only works for providers that accept an HTTPS redirect for your kind of app. Whether any provider accepts a `ts.net` host is still untested. With `--no-tailnet`, use loopback.
+- **Loopback** (the default, except with `--preset linear` when `VP_UI_URL` is HTTPS; then the broker callback is the default): the redirect is `http://127.0.0.1:8790/callback` (Slack and Microsoft 365 use `http://localhost:8790/callback`, see their recipes). If the browser runs on the broker, VP's listener catches it. If not, the page fails to load. Copy that page's whole address and paste it into the waiting `vp connect`, or into the owner page. The code is useless without the PKCE secret that only the waiting `vp connect` holds.
+- **Broker:** the redirect is `$VP_UI_URL/oauth/NAME/callback`, the owner page's `ts.net` HTTPS address. The browser has to reach the broker over your tailnet, and the provider never does. It only works for providers that accept an HTTPS redirect for your kind of app. The `slack` and `google` presets refuse it. Whether any provider accepts a `ts.net` host is still untested. With `--no-tailnet`, use loopback.
 
 Register exactly the redirect URI the recipe names. Most providers compare it character by character, including the host and the port.
 
@@ -42,7 +42,7 @@ Access tokens last 24 hours. Each refresh returns a new refresh token, good for 
    https://linear.app/settings/api/applications/new?distribution=private&developer.name=vp&oauth.client_name=vp%20broker&oauth.client_uri=https%3A%2F%2Fgithub.com%2FGregTheGreek%2FVP&oauth.redirect_uris=http%3A%2F%2F127.0.0.1%3A8790%2Fcallback&oauth.grant_types=authorization_code
    ```
 
-   For the broker callback, add a second redirect URI first, `$VP_UI_URL/oauth/linear/callback`, as another `oauth.redirect_uris=` parameter.
+   For the broker callback, add a second redirect URI first, `$VP_UI_URL/oauth/linear/callback`, as another `oauth.redirect_uris=` parameter. Without it, add `--callback loopback` in step 3 when `VP_UI_URL` is HTTPS.
 2. Create the app and copy its client ID. You don't need the client secret.
 3. On the broker:
 

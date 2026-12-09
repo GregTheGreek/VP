@@ -1,10 +1,22 @@
 # VP (vault proxy)
 
-**API keys for your agents. Real keys stay on your broker.**
+**One place for your secrets. Every agent, sandbox and CI job gets only the access you grant it.**
 
-VP is a self-hosted credential broker for coding agents, scripts and CI jobs. It works with HTTP(S) tools that honour proxy settings, including Claude Code, Codex and curl.
+[Website](https://vp.gregthegreek.com) · [Documentation](https://docs.vp.gregthegreek.com) · [Latest release](https://github.com/GregTheGreek/VP/releases/latest) · [Changelog](CHANGELOG.md)
 
-Install it in your broker's terminal (an always-on Mac or Linux computer you own, not the one your agents run on). The line downloads the newest signed release from this repository, then opens a setup page that walks you through the rest:
+## The problem
+
+VP started with my own pain. Every time I tried a different personal agent (Grok, Muse) or coding agent (Amp, T3), I had to push the same secrets into yet another box, and it got extremely frustrating. I was already a power user of iron-proxy, but I needed more flexibility than it gave me. VP is what came out of that.
+
+Far more things need credentials than before: personal agents, developer agents, sandboxes, containers, CI jobs. Each one needs API keys, tokens or OAuth sign-ins for many services. Passing those around is clunky. You copy keys into env files, sandbox settings and CI secrets, the same key ends up in a dozen places, and every new box means doing it again.
+
+VP stops you passing keys around at all. Your secrets stay in a single secret manager (1Password, Bitwarden Secrets Manager, HashiCorp Vault or OpenBao, or AWS Secrets Manager), not spread across every box and service that uses them. A broker you host reads them from there and hands out access on the fly, one grant at a time: this machine, this secret, these hosts, methods and paths, for this long. The machine holds only a placeholder, and the broker swaps in the real value as the request passes through. Revoking a grant ends that machine's access, and the key itself never moved. OAuth works the same way: you sign in once through the broker, and it keeps and renews the tokens ([OAuth and API-token services](docs/oauth.md)).
+
+VP takes [iron-proxy](https://github.com/paradigmxyz/iron-proxy), an open-source egress firewall for untrusted workloads, as its base. The broker runs a pinned release with [VP's patches](iron-proxy/README.md), and VP adds the structure around it: machines, grants, secret stores, OAuth connections and an audit log. It works on laptops, containers, CI runners and cloud sandboxes ([integration kits](kits/README.md)), with any HTTP(S) tool that honours proxy settings, including Claude Code, Codex and curl.
+
+## Install
+
+Install it in your broker's terminal (an always-on Mac or Linux computer you own, not the one your agents run on). The line downloads the newest signed release from this repository, then opens a setup page that walks you through the rest (on Linux it prints the page's link):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh
@@ -20,11 +32,12 @@ The agent tells you what to run on the broker. Do not let an agent run on the br
 
 ## How it works
 
-1. A program on the agent machine holds a placeholder, never the real key.
-2. Its requests go through the broker, a computer you own.
-3. The broker swaps in the real key only for the host, method and path you granted, and logs it.
+1. Your secrets stay in one secret manager. The broker, a computer you own, reads them from there.
+2. You grant a machine access to a secret: which hosts, methods and paths, and for how long.
+3. A program on that machine holds a placeholder, never the real key. Its requests go through the broker.
+4. The broker swaps in the real key only for requests the grant allows, and logs each one.
 
-[Getting started](docs/getting-started.md) covers what you need, install options, pairing the agent machine and checking the first request. The [public docs](https://docs.vp.gregthegreek.com) have the same guides.
+The [documentation site](https://docs.vp.gregthegreek.com) walks through installing, granting access, integrations and troubleshooting. In this repository, [Getting started](docs/getting-started.md) covers the same ground in more depth, and [docs/](docs/README.md) lists every guide.
 
 ## Know the boundary
 

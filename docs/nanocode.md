@@ -17,7 +17,7 @@ You need a VP broker ([Getting started](getting-started.md)) and nanocode 0.7 on
    vp grant github-token --machine hand-1 --provider github
    ```
 
-2. **On each hand**, run the install line the broker printed (`curl -sS http://<broker>:9094/v1/install | sh`). It installs `vp`, the proxy CA and the machine's token.
+2. **On each hand**, run the install line the broker printed (`curl -sS -H 'Authorization: Bearer <code>' http://<broker>:9094/v1/install | sh`). It installs `vp`, the proxy CA and the machine's token.
 
 3. **On each hand**, start the nanocode hand under `vp up`:
 

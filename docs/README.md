@@ -2,7 +2,7 @@
 
 Start with [Getting started](getting-started.md) to install a broker, enroll a machine and make your first request through VP. These repository guides cover setup, integrations, operations and implementation details.
 
-The public [documentation site](https://docs.vp.gregthegreek.com) provides task-focused guides. Its [Vocs source](site/README.md) is built and checked locally and in CI, separately from the installer.
+The public [documentation site](https://docs.vp.gregthegreek.com) has the task-focused guides, for the newest release by default, and the [VP website](https://vp.gregthegreek.com) introduces the product. The site's [Vocs source](site/README.md) lives in `site/` and is built and checked in CI, separately from the installer.
 
 ## Use VP
 

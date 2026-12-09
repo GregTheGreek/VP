@@ -64,7 +64,7 @@ Options go after `sh -s --` in the install line, for example `curl -fsSL https:/
 - `--yes`: skip choices; without Tailscale this may select public access.
 - `--network private`: trusted LAN only, using plain HTTP; [all network choices](#choose-the-network).
 - **1Password:** choose it in the setup page, then [register the key](#optional-register-a-1password-key) before continuing.
-- Password managers: choose one in the setup page's Keys step, then register each key it hands out.
+- Password managers: choose one in the setup page's Your keys step, then register each key it hands out.
 
 ### Optional: register a 1Password key
 

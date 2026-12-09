@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh
 
 ## Password managers
 
-Choose one in the setup page's Keys step, which checks the settings before it saves them on the broker.
+Choose one in the setup page's Your keys step, which checks the settings before it saves them on the broker.
 
 **Options**
 
@@ -30,7 +30,7 @@ Choose one in the setup page's Keys step, which checks the settings before it sa
 
 ### Register a 1Password key
 
-Run these on the broker, because connecting the service account does not register its API key.
+Connecting the service account does not register its API key. Pick the field under Add a key from 1Password on the setup page, or run these on the broker:
 
 ```sh
 vp store list op
@@ -68,4 +68,4 @@ vp machine add laptop any --grant anthropic
 
 ## Telemetry
 
-VP sends none. The only request a broker makes on its own is the daily check for a newer release on GitHub; `vp update reminders off` stops it.
+VP sends none. The only request a broker makes on its own is the daily check for a newer release on GitHub; `vp update reminders off` stops it unless automatic updates are on.
