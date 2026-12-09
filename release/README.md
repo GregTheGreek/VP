@@ -1,65 +1,52 @@
 # Releases
 
-How code goes from `main` to a release that the install line serves: shipping, the release key, the signed release tag, the release workflow, the signed manifest and the signed Mac installer. This is maintainer material; [AGENTS.md](../AGENTS.md#releases) has the short version, and [`../install/README.md`](../install/README.md) is for broker owners. Commands are run from the repository root.
+How code goes from `main` to a release that the install line serves: the tag, the release workflow, the signed manifest and the signed Mac installer. This is maintainer material; [AGENTS.md](../AGENTS.md#releases) has the short version, and [`../install/README.md`](../install/README.md) is for broker owners. Commands are run from the repository root.
 
-## Shipping
+## A release, in order
 
-Changes reach `main` by a merged pull request or a maintainer's push. There is no pre-push gate: CI checks each push, and whoever breaks it fixes it. Keep each change small enough to test and to revert on its own.
+1. `release/tag-release.sh vX.Y.Z` on up-to-date `main`. It tags HEAD and pushes the tag.
+2. Approve the `publish` job when the release workflow asks.
+3. `release/sign-release.sh vX.Y.Z` when the workflow has staged the draft. It asks for one touch of the release YubiKey and publishes.
 
-**`release/ship.sh`** fetches, rebases and pushes; on a rejected push it rebases and tries again (`--tries`, default 3). `git push` after a rebase does the same.
-
-**`release/ship.sh --key`** prepares a release. The release key is built once per release, not per commit: the build takes many minutes. `--key` builds the key of HEAD's build inputs, commits `install/broker-builds.sha256` and `THIRD_PARTY_NOTICES` on top and pushes. Between releases the committed key is older than `main`: `install/get.sh` installs the newest release, and `broker-macos.sh` from a checkout asks for a release tag or `--dist`.
-
-- `--local` (the default on Linux) builds the key with `install/release.sh --no-upload`.
-- `--remote` (the default elsewhere, such as macOS, where `build-dist.sh` doesn't run) force-pushes HEAD to `gate/<branch>-<sha>`. `.github/workflows/gate.yml` (the `release-key` workflow) builds the key on a GitHub-hosted runner and uploads it as the `release-key` artifact. `ship.sh` waits with `gh run watch`, commits the key, deletes the branch and pushes. It needs `gh`, signed in, and push access.
-- `--no-push` stops with the key committed and leaves `main` alone.
+Nothing is prepared or committed before a release. Set the version in `Cargo.toml` and write the changelog entry in an ordinary change first.
 
 ## The release tag
 
-**Releases are tags signed with a YubiKey.** `release/tag-release.sh vX.Y.Z [1|2]` refuses a HEAD whose committed release key doesn't match its build inputs (run `release/ship.sh --key` first) and a tag that isn't `v` plus the version in `Cargo.toml`. It then signs the tag with the release YubiKey (key file `~/.ssh/vp-release-tag-1` or `-2`; it asks for a touch), and `git push origin vX.Y.Z` releases it. Signing needs an OpenSSH with security-key support; on macOS that is Homebrew's (`brew install openssh`, then `brew unlink openssh` so the system `ssh` stays the default: Homebrew's rejects `UseKeychain` and has no Keychain access); the script calls it by its full path.
-
-**The keys that may sign.** [`allowed_signers`](allowed_signers) lists the release YubiKeys' public keys, in OpenSSH's allowed-signers format with the `git` namespace. The same keys sign the manifest, so `release_keys` in `install/get.sh` lists them too, and `install/publish.sh` refuses to stage a release when the two lists differ. To enroll another YubiKey, make a key with `ssh-keygen -t ed25519-sk`, add its public key to `allowed_signers` as `NAME namespaces="git" KEY` and to `release_keys`, then add its fingerprint to [SECURITY.md](../SECURITY.md). A broker installed before keeps the keys it has until its owner runs the install line again.
-
-**The whole release, in order:**
-
-1. `release/ship.sh --key`
-2. `release/tag-release.sh vX.Y.Z`, then `git push origin vX.Y.Z` (first touch)
-3. approve the `publish` job when the release workflow asks
-4. `release/sign-release.sh vX.Y.Z` when the workflow has staged the draft (second touch)
+`release/tag-release.sh vX.Y.Z` refuses a tag that isn't `v` plus the version in `Cargo.toml`, a working tree with changes, and a HEAD that isn't `origin/main`. It then makes an annotated tag and pushes it. The tag is not signed: what users trust is the manifest's signature, and a tag by itself only makes a draft.
 
 ## The release workflow
 
 Pushing a `vX.Y.Z` tag starts `.github/workflows/release.yml`, on GitHub-hosted runners.
 
-1. **`build`** fetches the tag and refuses it unless it is annotated, a key in `release/allowed_signers` signed it, its commit is on `main`, it names the version in `Cargo.toml` and the commit carries the release key of its build inputs. It runs `tests/gate.sh --full` (or takes the gate push CI already passed on that commit, see below), then `install/release.sh` builds the binaries and uploads them as the prerelease `broker-<key>`. It restores no build cache.
+1. **`build`** refuses the tag unless its commit is on `main` and it names the version in `Cargo.toml`. It runs `tests/gate.sh --full`, then `install/release.sh` builds the binaries, and it passes them to the next job as the `broker-builds` artifact. It restores no build cache, so nothing an earlier job saved can reach a release.
 2. **`publish`** runs in the `release` environment. `install/publish.sh` stages the release: it signs and notarizes the Mac builds and the Mac installer and writes the manifest, unsigned. `gh release create vX.Y.Z --verify-tag --draft` then uploads the staged files as a draft release. A draft is not served: the install line and every broker's update check still get the release before it.
 
-**Signing and publishing.** `release/sign-release.sh vX.Y.Z [1|2]` is the last step, on the maintainer's computer. It downloads `manifest.unsigned` from the draft and refuses to sign unless the manifest names the tag's version, commit and release key, every script and licence in it is the file the tag's commit holds, and every Linux build has the checksum committed in `install/broker-builds.sha256`. A darwin build may differ, because Apple signing changes it; the script names those, and `install/macho-unsigned.py` compares one with its reproducible build. It then signs the manifest with the release YubiKey (it asks for a touch), checks the signature against `release_keys` in the tag's `install/get.sh`, uploads `manifest`, deletes `manifest.unsigned` and publishes the draft as the latest release. From that moment the install line and every broker's update check get it. It needs `gh`, signed in, and the OpenSSH that `tag-release.sh` uses.
+**Signing and publishing.** `release/sign-release.sh vX.Y.Z [1|2]` is the last step, on the maintainer's computer. It downloads `manifest.unsigned` from the draft and refuses to sign unless the manifest names the version, the commit of your local tag and the build key of that commit's build inputs, every installer script and the licence in it is the file that commit holds, and it lists nothing but release files. It then signs the manifest with the release YubiKey (key file `~/.ssh/vp-release-tag-1` or `-2`; it asks for a touch), checks the signature against `release_keys` in the tag's `install/get.sh`, uploads `manifest`, deletes `manifest.unsigned` and publishes the draft as the latest release. From that moment the install line and every broker's update check get it. It needs `gh`, signed in, and an OpenSSH with security-key support; on macOS that is Homebrew's (`brew install openssh`, then `brew unlink openssh` so the system `ssh` stays the default: Homebrew's rejects `UseKeychain` and has no Keychain access); the script calls it by its full path.
 
-**What protects a release.** No signing key is stored in GitHub: the release keys are the YubiKeys, and each signature needs a touch. A tag carries its own copy of the workflow and of `allowed_signers`, so these settings back it up:
+**What the signature covers, and what it doesn't.** The script checks the installers against the commit, but it can't check the binaries: the release workflow built them, and the maintainer signs what it built. To check them, run `install/release.sh` on Linux at the tagged commit and compare `install/broker-builds.sha256` with the one in the draft before signing; the builds are reproducible (a darwin build that Apple signed differs, and `install/macho-unsigned.py` compares the two).
+
+**The keys that may sign.** `release_keys` in `install/get.sh` lists the release YubiKeys' public keys, one per line. To enroll another YubiKey, make a key with `ssh-keygen -t ed25519-sk`, add its public key there, then add its fingerprint to [SECURITY.md](../SECURITY.md). A broker installed before keeps the keys it has until its owner runs the install line again.
+
+**What protects a release.** No signing key is stored in GitHub: the release keys are the YubiKeys, and each signature needs a touch. These settings back that up:
 
 - Environment `release`: the maintainer as its only required reviewer, and deployment limited to `v*` tags. It holds the Apple signing secrets and gates the job that may write a release.
 - A tag ruleset on `v*`: only the maintainer may create, update or delete those tags.
 - A branch ruleset on `main`: no force pushes or deletions.
 - Actions settings: workflows from fork pull requests need approval, and the default `GITHUB_TOKEN` is read-only.
 
-An agent, a stolen push credential or someone who controls the GitHub account can't put code on a broker: they can change a release's files, but the install line and the updater install only files that a manifest signed by a release YubiKey lists. They can still change `install/get.sh` on `main` for someone who runs the install line for the first time.
+An agent, a stolen push credential or someone who controls the GitHub account can't put code on a broker by changing a release: the install line and the updater install only files that a manifest signed by a release YubiKey lists. Two limits: they can change `install/get.sh` on `main` for someone who runs the install line for the first time, and a release workflow that was tampered with can build a bad binary, which only the rebuild above shows.
 
-## The release gate
-
-Run `tests/gate.sh --full` on the exact commit before any release upload; the fast `push-gate` job is never a substitute. Push CI runs it as the `release-gate` job on each pushed commit that carries the release key of its build inputs, after `push-gate` passes. **`release/gate-passed.sh COMMIT`** prints the push CI run whose `release-gate` job passed on that exact commit and exits 0, or exits 1; it waits while such a job is running (up to `VP_GATE_WAIT` seconds, default 2700). The `release` workflow uses it to skip a gate that already passed, so a tag pushed after the job is green goes straight to the upload. It reads only GitHub's record of a push to `main`.
-
-## release.sh and broker-builds.sha256
+## release.sh and the build key
 
 ```sh
-install/release.sh [--no-upload]
+install/release.sh
 ```
 
-Run it on Linux x86_64 or aarch64 with the build inputs committed: the release is keyed by HEAD. It writes `target/broker-builds/` (`vp-PLATFORM` and `vp-broker-PLATFORM` from `build-dist.sh`, `iron-proxy-{darwin,linux}-*` cross-built by `iron-proxy/build.sh`), `install/broker-builds.sha256` and `THIRD_PARTY_NOTICES` (from `install/notices.py`: the licences of iron-proxy and of every Go module in the shipped iron-proxy binary, read from the Go module cache, and of the Go and Rust standard libraries and musl, read from the pinned toolchains), then uploads the files, `LICENSE` and `THIRD_PARTY_NOTICES` to the prerelease `broker-<key>` (replacing them if it exists). A checkout on a Mac installs from that prerelease.
+Run it on Linux x86_64 or aarch64 with the build inputs committed. It writes `target/broker-builds/` (`vp-PLATFORM` and `vp-broker-PLATFORM` from `build-dist.sh`, `iron-proxy-{darwin,linux}-*` cross-built by `iron-proxy/build.sh`), `install/broker-builds.sha256` (not committed) and `THIRD_PARTY_NOTICES` (from `install/notices.py`: the licences of iron-proxy and of every Go module in the shipped iron-proxy binary, read from the Go module cache, and of the Go and Rust standard libraries and musl, read from the pinned toolchains). It uploads nothing.
 
-`install/broker-builds.sha256` holds a `key <hash>` line, which `install/build-key.sh` computes: the first 12 hex digits of the SHA-256 of one `path mode blob` line for every file under the build inputs except Markdown (`*.md`), sorted by path, so a README edit leaves the key alone. `release.sh`, `release/tag-release.sh`, the release workflow's key check, `install/publish.sh` and `broker-macos.sh` all call it. It's followed by `sha256sum` lines. It is committed once per release, with `THIRD_PARTY_NOTICES`, by `release/ship.sh --key` (AGENTS.md, Releases); between releases `main` is ahead of it, and the tag script and the release workflow refuse a commit whose key doesn't match. Readers look up the `key` line and the lines by file name.
+`install/broker-builds.sha256` holds a `key <hash>` line followed by `sha256sum` lines. `install/build-key.sh` computes the key: the first 12 hex digits of the SHA-256 of one `path mode blob` line for every file under the build inputs (the `inputs=(` line of `install/release.sh`) except Markdown (`*.md`), sorted by path, so a README edit leaves the key alone. The key names a build: the manifest carries it, and a broker shows it as `broker-<key>` in `vp update`. The installers check every build against this file before they install it (`--dist`).
 
-The builds are reproducible: `install/release.sh --no-upload` on any Linux x86_64 or aarch64 machine at the same commit gives the same checksums.
+The builds are reproducible: `install/release.sh` on any Linux x86_64 or aarch64 machine at the same commit gives the same checksums.
 
 ## publish.sh and the signed manifest
 
@@ -67,7 +54,7 @@ The builds are reproducible: `install/release.sh --no-upload` on any Linux x86_6
 install/publish.sh OUT [DIST]
 ```
 
-It stages HEAD's release in the empty directory `OUT`, as the flat set of files a GitHub release holds. It refuses unless HEAD's build inputs hash to the committed key. It takes the builds from `DIST` (default `target/broker-builds`) when their checksums match `install/broker-builds.sha256`, else it downloads the prerelease `broker-<key>`. It writes `OUT/manifest.unsigned` for `release/sign-release.sh`, and refuses when `release_keys` in `install/get.sh` and `release/allowed_signers` list different keys. With `VP_RELEASE_SIGNING_KEY_FILE` set to an OpenSSH private key that `release_keys` lists, it signs and writes `OUT/manifest` instead; the installer tests use that with a throwaway key.
+It stages HEAD's release in the empty directory `OUT`, as the flat set of files a GitHub release holds. It takes the builds from `DIST` (default `target/broker-builds`) and refuses unless `install/broker-builds.sha256` is the build of HEAD and every build matches it: run `install/release.sh` first. It writes `OUT/manifest.unsigned` for `release/sign-release.sh`. With `VP_RELEASE_SIGNING_KEY_FILE` set to an OpenSSH private key that `release_keys` lists, it signs and writes `OUT/manifest` instead; the installer tests use that with a throwaway key.
 
 **The manifest.** A release's `manifest` is a text file followed by its OpenSSH signature (`ssh-keygen -Y sign`, namespace `vp-release`):
 
@@ -101,7 +88,7 @@ How it's built. `install/publish.sh` calls `install/macos-release.sh` on the sta
 4. replaces their checksums in the release's copy of `install/broker-builds.sha256`, so the install line, updates and the package all install the signed binaries and check them as before;
 5. builds `dist/vp-macos.pkg` with `install/macos-pkg.py` (a product archive written directly: xar, a gzipped odc cpio of the scripts, no Bom), signs it with the Developer ID Installer certificate, notarizes it and staples the ticket.
 
-The signed manifest lists the package as `dist/vp-macos.pkg`; `get.sh` and `update.sh` ignore it. Signatures aren't reproducible, so the committed `install/broker-builds.sha256` keeps the reproducible checksums and a release's darwin checksums differ from it. To check a released binary against the source, build it with `install/release.sh --no-upload` and run `python3 install/macho-unsigned.py SIGNED target/broker-builds/NAME`: it exits 0 when the two differ only in their signatures.
+The signed manifest lists the package as `dist/vp-macos.pkg`; `get.sh` and `update.sh` ignore it. Signatures aren't reproducible, so a release's darwin checksums differ from the reproducible ones. To check a released binary against the source, build it with `install/release.sh` and run `python3 install/macho-unsigned.py SIGNED target/broker-builds/NAME`: it exits 0 when the two differ only in their signatures.
 
 The signing needs these, as environment variables (in the release workflow, secrets of the `release` environment):
 

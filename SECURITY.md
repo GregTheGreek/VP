@@ -23,10 +23,7 @@ SHA256:U/ovhcpZrWYPP+9+O2TFeO9RYH5Qpk/f5Ej4QNt8aUw
 SHA256:mitghzBcmuWvcb64lp+zSDOhm7qhYaJD/Cv0re8XISk
 ```
 
-One of them signs two things for each release:
-
-- **The manifest**, which lists the SHA-256 of every released file. The install line carries the two public keys (`release_keys` in [install/get.sh](install/get.sh)) and installs only files that a manifest signed by one of them lists. A broker keeps the keys it was installed with (`/etc/vp/update/release.pub`) and accepts updates signed by one of them only.
-- **The git tag** `vX.Y.Z` of the source commit. The release workflow builds a release only from a tag that one of them signed ([release/allowed_signers](release/allowed_signers)).
+One of them signs each release's **manifest**, which lists the SHA-256 of every released file. The install line carries the two public keys (`release_keys` in [install/get.sh](install/get.sh)) and installs only files that a manifest signed by one of them lists. A broker keeps the keys it was installed with (`/etc/vp/update/release.pub`) and accepts updates signed by one of them only.
 
 To check a broker, run `ssh-keygen -lf /etc/vp/update/release.pub` on it and compare with the fingerprints above, after a first install and after running the install line again. If one differs, stop using that broker and report it.
 
@@ -36,18 +33,17 @@ With git, curl and OpenSSH 8.2 or later:
 
 ```sh
 git clone https://github.com/GregTheGreek/VP vp && cd vp
-awk '{ print $3, $4 }' release/allowed_signers | ssh-keygen -lf -
-git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$PWD/release/allowed_signers" verify-tag vX.Y.Z
-git rev-parse 'vX.Y.Z^{commit}'
 curl -fsSL https://github.com/GregTheGreek/VP/releases/download/vX.Y.Z/manifest >manifest
 grep -E '^(commit|version) ' manifest
+git rev-parse 'vX.Y.Z^{commit}'
 sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' manifest >manifest.text
 sed -n '/^-----BEGIN SSH SIGNATURE-----$/,$p' manifest >manifest.sig
-awk '{ print "vp-release", $3, $4 }' release/allowed_signers >signers
+sed -n "/^release_keys='/,/'\$/p" install/get.sh | sed "s/^release_keys='//; s/'\$//; s/^/vp-release /" >signers
+cut -d' ' -f2-3 signers | ssh-keygen -lf -
 ssh-keygen -Y verify -f signers -I vp-release -n vp-release -s manifest.sig <manifest.text
 ```
 
-Compare the two fingerprints with the ones above. `Good "git" signature` means a touched YubiKey signed that tag, and `Good "vp-release" signature` that one signed the manifest. The commit the tag names and its version must match the `commit` and `version` lines of the manifest. The builds are reproducible, so `install/release.sh --no-upload` on Linux at that commit gives the checksums in `install/broker-builds.sha256` ([release/README.md](release/README.md)).
+Compare the two fingerprints with the ones above. `Good "vp-release" signature` means a touched YubiKey signed that manifest. The commit the tag names must be the manifest's `commit` line. The release workflow built the files; the maintainer checks the installers against that commit before signing. The builds are reproducible, so `install/release.sh` on Linux at that commit gives the checksums in the release's `broker-builds.sha256` (for a darwin build that Apple signed, compare with `install/macho-unsigned.py`; see [release/README.md](release/README.md)).
 
 ## What vp protects, and what it doesn't
 

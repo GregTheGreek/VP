@@ -18,51 +18,31 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
-    permissions:
-      contents: write
-      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
-      - name: The tag is signed by a release key, is on main and carries the release key of its build inputs
+      - name: The tag is on main and names the version in Cargo.toml
         run: |
-          git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          [[ $(git cat-file -t "refs/tags/$GITHUB_REF_NAME") == tag ]] ||
-            { echo "::error::$GITHUB_REF_NAME is not an annotated tag: sign it with release/tag-release.sh"; exit 1; }
-          git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$PWD/release/allowed_signers" verify-tag "$GITHUB_REF_NAME" ||
-            { echo "::error::$GITHUB_REF_NAME is not signed by a key in release/allowed_signers"; exit 1; }
           git merge-base --is-ancestor HEAD origin/main ||
             { echo "::error::$GITHUB_REF_NAME is not on main: tag a commit that main contains"; exit 1; }
           [[ $GITHUB_REF_NAME == "v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)" ]] ||
             { echo "::error::$GITHUB_REF_NAME does not name the version in Cargo.toml"; exit 1; }
-          want=$(install/build-key.sh)
-          have=$(awk '$1 == "key" {print $2}' install/broker-builds.sha256)
-          [[ $want == "$have" ]] ||
-            { echo "::error::$GITHUB_REF_NAME carries key $have, but its build inputs hash to $want: run release/ship.sh --key, then tag the commit it pushes"; exit 1; }
-      - name: Look for a full gate that push CI already passed on this exact commit
-        id: earlier
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          commit=$(git rev-parse HEAD)
-          if run=$(release/gate-passed.sh "$commit"); then
-            echo "::notice::the full gate passed on $commit in ci run $run; this run does not repeat it"
-            echo "run=$run" >>"$GITHUB_OUTPUT"
-          else
-            echo "no full gate has passed on $commit; this run gates it"
-          fi
       - uses: ./.github/actions/e2e-setup
         with:
           cache: 'false'
-      - name: Full gate on the tagged commit, unless it already passed there
-        if: steps.earlier.outputs.run == ''
+      - name: Full gate on the tagged commit
         run: tests/gate.sh --full
-      - name: Upload the broker builds as the GitHub release broker-KEY
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VP_RELEASE_REPO: ${{ github.repository }}
+      - name: Build the release
         run: install/release.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: broker-builds
+          path: |
+            target/broker-builds/
+            install/broker-builds.sha256
+          compression-level: 1
+          if-no-files-found: error
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -81,6 +61,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: broker-builds
       - name: Sign the Mac builds and stage the release as a draft for the maintainer to sign
         env:
           GH_TOKEN: ${{ github.token }}

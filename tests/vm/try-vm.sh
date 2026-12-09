@@ -5,7 +5,7 @@ export PATH="$HOME/.local/bin:$PATH" BOXD_TOKEN="${BOXD_TOKEN:-${BOXD_API_KEY:-}
 [[ -n "$BOXD_TOKEN" ]] || { echo "set BOXD_TOKEN or BOXD_API_KEY to a boxd API key" >&2; exit 1; }
 command -v boxd >/dev/null || { echo "install the boxd CLI first" >&2; exit 1; }
 dist=${VP_DIST:-../target/broker-builds}
-[[ -f $dist/vp-broker-linux-x86_64 ]] || { echo "no broker builds in $dist: run install/release.sh --no-upload, or set VP_DIST" >&2; exit 1; }
+[[ -f $dist/vp-broker-linux-x86_64 ]] || { echo "no broker builds in $dist: run install/release.sh, or set VP_DIST" >&2; exit 1; }
 
 sfx=${VP_VMS:-$(openssl rand -hex 3)}
 try=vp-try-$sfx real=vp-tryreal-$sfx
