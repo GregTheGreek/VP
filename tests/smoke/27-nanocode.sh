@@ -1,0 +1,1 @@
+. ./smoke/nanocode.sh

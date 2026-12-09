@@ -1,0 +1,5 @@
+OPENAI_API_KEY         proxy
+GITHUB_TOKEN           proxy
+STRIPE_SECRET_KEY      withheld
+WEBHOOK_SECRET         passthrough
+AWS_SECRET_ACCESS_KEY  omit

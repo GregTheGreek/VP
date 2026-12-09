@@ -1,0 +1,45 @@
+diff --git a/internal/hostmatch/rule.go b/internal/hostmatch/rule.go
+index 528af2b..2ea1119 100644
+--- a/internal/hostmatch/rule.go
++++ b/internal/hostmatch/rule.go
+@@ -7,6 +7,7 @@ import (
+ 	"slices"
+ 	"strconv"
+ 	"strings"
++	"time"
+ )
+ 
+ // RuleConfig is the YAML-decoded form of a host/method/path matching rule.
+@@ -17,6 +18,7 @@ type RuleConfig struct {
+ 	Paths   []string `yaml:"paths,omitempty"`
+ 	Ports   []int    `yaml:"ports,omitempty"`
+ 	TLS     bool     `yaml:"tls,omitempty"`
++	Expires int64    `yaml:"expires_at,omitempty"`
+ }
+ 
+ // Rule is a compiled matching rule ready for use.
+@@ -26,6 +28,7 @@ type Rule struct {
+ 	Paths   []string        // nil = all paths
+ 	Ports   []int
+ 	TLS     bool
++	Expires int64
+ }
+ 
+ // Matches returns true if the request matches this rule.
+@@ -92,6 +95,7 @@ func CompileRules(configs []RuleConfig, prefix string) ([]Rule, error) {
+ 			r.Ports = rc.Ports
+ 		}
+ 		r.TLS = rc.TLS
++		r.Expires = rc.Expires
+ 
+ 		rules = append(rules, r)
+ 	}
+@@ -106,7 +110,7 @@ func isWildcard(methods []string) bool {
+ func MatchAnyRule(rules []Rule, req *http.Request) bool {
+ 	host := StripPort(req.Host)
+ 	for _, r := range rules {
+-		if r.Matches(host, req.Method, req.URL.EscapedPath()) && (r.Ports == nil || slices.Contains(r.Ports, RequestPort(req))) && (!r.TLS || req.TLS != nil) {
++		if r.Matches(host, req.Method, req.URL.EscapedPath()) && (r.Ports == nil || slices.Contains(r.Ports, RequestPort(req))) && (!r.TLS || req.TLS != nil) && (r.Expires == 0 || time.Now().Unix() < r.Expires) {
+ 			return true
+ 		}
+ 	}

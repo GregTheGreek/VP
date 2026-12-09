@@ -1,0 +1,137 @@
+diff --git a/internal/transform/denytokens/denytokens.go b/internal/transform/denytokens/denytokens.go
+index 844776b..2813875 100644
+--- a/internal/transform/denytokens/denytokens.go
++++ b/internal/transform/denytokens/denytokens.go
+@@ -3,6 +3,10 @@ package denytokens
+ import (
+ 	"bytes"
+ 	"context"
++	"crypto/sha256"
++	"crypto/subtle"
++	"encoding/base64"
++	"encoding/hex"
+ 	"encoding/json"
+ 	"fmt"
+ 	"io"
+@@ -22,11 +26,13 @@ func init() {
+ }
+ 
+ type tokenConfig struct {
+-	Value     string   `yaml:"value"`
+-	ID        string   `yaml:"id"`
+-	Reason    string   `yaml:"reason"`
+-	Message   string   `yaml:"message"`
+-	AllowFrom []string `yaml:"allow_from"`
++	Value             string   `yaml:"value"`
++	ID                string   `yaml:"id"`
++	Reason            string   `yaml:"reason"`
++	Message           string   `yaml:"message"`
++	AllowFrom         []string `yaml:"allow_from"`
++	AllowClient       string   `yaml:"allow_client"`
++	AllowClientSHA256 string   `yaml:"allow_client_sha256"`
+ 
+ 	allowed []netip.Prefix
+ }
+@@ -65,26 +71,46 @@ func factory(cfg yaml.Node, _ *slog.Logger) (transform.Transformer, error) {
+ func (d *DenyTokens) Name() string { return "deny_tokens" }
+ 
+ func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.TransformContext, req *http.Request) (*transform.TransformResult, error) {
++	if req.Method == http.MethodConnect {
++		if h := credentialSHA256(req.Header); h != "" {
++			for _, t := range d.tokens {
++				if t.AllowClientSHA256 != "" && subtle.ConstantTimeCompare([]byte(h), []byte(t.AllowClientSHA256)) == 1 {
++					tctx.Annotate("client", t.AllowClient)
++					tctx.Annotate("client_sha256", h)
++					break
++				}
++			}
++		}
++	}
+ 	for _, t := range d.tokens {
+ 		if !carries(req, t.Value) {
+ 			continue
+ 		}
+ 		tctx.LogRedact = append(tctx.LogRedact, t.Value)
+ 		from := clientAddr(req)
+-		if len(t.AllowFrom) > 0 && from.IsValid() && containsAddr(t.allowed, from) {
++		client := clientSHA256(tctx, req)
++		clientOK := t.AllowClientSHA256 == "" || subtle.ConstantTimeCompare([]byte(client), []byte(t.AllowClientSHA256)) == 1
++		addrOK := len(t.AllowFrom) > 0 && from.IsValid() && containsAddr(t.allowed, from)
++		if addrOK && clientOK {
+ 			return &transform.TransformResult{Action: transform.ActionContinue}, nil
+ 		}
++		reason, message := t.Reason, t.Message
++		if addrOK {
++			reason = "no_client_credential"
++			message = "This credential is bound to client " + t.AllowClient + " and needs that client's proxy credential, which this request did not carry."
++		}
+ 		tctx.Annotate("token_id", t.ID)
+-		tctx.Annotate("reason", t.Reason)
++		tctx.Annotate("reason", reason)
+ 		fields := map[string]string{
+-			"error":   "credential_" + t.Reason,
++			"error":   "credential_" + reason,
+ 			"id":      t.ID,
+-			"message": t.Message,
++			"message": message,
+ 		}
+ 		if len(t.AllowFrom) > 0 {
+ 			tctx.Annotate("from", from.String())
+ 			fields["from"] = from.String()
+ 		}
++
+ 		body, _ := json.Marshal(fields)
+ 		resp := &http.Response{
+ 			StatusCode:    http.StatusForbidden,
+@@ -92,7 +118,7 @@ func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.Transfo
+ 			Proto:         "HTTP/1.1",
+ 			ProtoMajor:    1,
+ 			ProtoMinor:    1,
+-			Header:        http.Header{"Content-Type": {"application/json"}, "X-Iron-Denied": {t.Reason}},
++			Header:        http.Header{"Content-Type": {"application/json"}, "X-Iron-Denied": {reason}},
+ 			Body:          io.NopCloser(bytes.NewReader(body)),
+ 			ContentLength: int64(len(body)),
+ 			Request:       req,
+@@ -150,3 +176,42 @@ func containsAddr(prefixes []netip.Prefix, a netip.Addr) bool {
+ 	}
+ 	return false
+ }
++
++func credentialSHA256(h http.Header) string {
++	scheme, value, ok := strings.Cut(strings.TrimSpace(h.Get("Proxy-Authorization")), " ")
++	if !ok {
++		return ""
++	}
++	value = strings.TrimSpace(value)
++	switch strings.ToLower(scheme) {
++	case "basic":
++		raw, err := base64.StdEncoding.DecodeString(value)
++		if err != nil {
++			return ""
++		}
++		_, pass, ok := strings.Cut(string(raw), ":")
++		if !ok || pass == "" {
++			return ""
++		}
++		value = pass
++	case "bearer":
++	default:
++		return ""
++	}
++	sum := sha256.Sum256([]byte(value))
++	return hex.EncodeToString(sum[:])
++}
++
++func clientSHA256(tctx *transform.TransformContext, req *http.Request) string {
++	if tctx.Tunnel == nil {
++		return credentialSHA256(req.Header)
++	}
++	for _, tr := range tctx.Tunnel.RequestTransforms {
++		if tr.Name == "deny_tokens" {
++			if h, ok := tr.Annotations["client_sha256"].(string); ok {
++				return h
++			}
++		}
++	}
++	return ""
++}

@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+set -euo pipefail
+store=${FAKE_OP_STORE:-$(cd "$(dirname "$0")/.." && pwd)/.fake-op}
+vault=fixture-mock
+mkdir -p "$store/items"
+called() { echo "$1" >>"$store/calls.log"; }
+in_vault() { [[ "$1" == "$vault" ]] || { echo "[ERROR] \"$1\" isn't a vault in this account" >&2; exit 1; }; }
+writable() {
+  local n
+  n=$(cat "$store/fail-writes" 2>/dev/null || echo 0)
+  if ((n > 0)); then
+    echo $((n - 1)) >"$store/fail-writes"
+    echo "[ERROR] fake-op: 1Password is unavailable (fail-writes)" >&2
+    exit 1
+  fi
+}
+save() {
+  jq --arg id "$1" --arg v "$vault" --argjson version "$2" \
+    '{id: $id, title, version: $version, category, tags: (.tags // []), vault: {id: "v1", name: $v},
+      fields: [.fields[] | . + {reference: "op://\($v)/\($id)/\(.label)"}]}' >"$store/items/$1.tmp"
+  mv "$store/items/$1.tmp" "$store/items/$1.json"
+  cat "$store/items/$1.json"
+}
+stored() { cat "$store"/items/*.json 2>/dev/null || true; }
+
+fixed_list() {
+  cat <<'EOF'
+[{"id":"oai1","title":"OpenAI","category":"API_CREDENTIAL","vault":{"id":"v1","name":"fixture-mock"}},
+ {"id":"str1","title":"Stripe ✨","category":"API_CREDENTIAL","vault":{"id":"v1","name":"fixture-mock"}},
+ {"id":"db1","title":"Prod DB","category":"DATABASE","vault":{"id":"v1","name":"fixture-mock"}}]
+EOF
+}
+fixed_items() {
+  cat <<'EOF'
+{
+  "id": "oai1", "title": "OpenAI", "version": 2, "category": "API_CREDENTIAL",
+  "vault": {"id": "v1", "name": "fixture-mock"},
+  "fields": [
+    {"id": "username", "type": "STRING", "label": "username", "reference": "op://fixture-mock/OpenAI/username"},
+    {"id": "expires", "type": "DATE", "label": "expires", "value": "0", "reference": "op://fixture-mock/OpenAI/expires"},
+    {"id": "credential", "type": "CONCEALED", "label": "credential", "value": "MOCK-op-openai-\"q\"\\x", "reference": "op://fixture-mock/OpenAI/credential"},
+    {"id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain", "reference": "op://fixture-mock/OpenAI/notesPlain", "value": ""}
+  ]
+}
+{
+  "id": "str1", "title": "Stripe \u2728", "version": 1, "category": "API_CREDENTIAL", "favorite": false,
+  "vault": {"id": "v1", "name": "fixture-mock"},
+  "sections": [{"id": "live", "label": "live"}],
+  "fields": [
+    {"id": "sk", "section": {"id": "live", "label": "live"}, "type": "CONCEALED", "label": "secret key", "value": "MOCK-op-stripe-\u00e9\ud83d\ude00", "reference": "op://fixture-mock/str1/live/secret key"}
+  ]
+}
+{
+  "id": "db1", "title": "Prod DB", "version": 1, "category": "DATABASE",
+  "vault": {"id": "v1", "name": "fixture-mock"},
+  "fields": [
+    {"id": "port", "type": "STRING", "label": "port", "value": "5432", "reference": "op://fixture-mock/Prod DB/port"},
+    {"id": "password", "type": "CONCEALED", "label": "password", "value": "MOCK-op-db", "reference": "op://fixture-mock/Prod DB/password"}
+  ]
+}
+EOF
+}
+
+case "$*" in
+"item list --vault "*" --format json")
+  in_vault "$4"; called list
+  jq -s '.[0] + [.[1:][] | {id, title, category, tags, vault}]' <(fixed_list) <(stored)
+  ;;
+"item get - --vault "*" --format json")
+  in_vault "$5"; called read
+  cat >/dev/null
+  fixed_items; stored
+  ;;
+"item create --vault "*" --format json")
+  in_vault "$4"; called write; writable
+  save "vpo$(openssl rand -hex 6)" 1
+  ;;
+"item edit "*" --vault "*" --format json")
+  in_vault "$5"; called write; writable
+  [[ -f "$store/items/$3.json" ]] || { echo "[ERROR] \"$3\" isn't an item in the \"$vault\" vault" >&2; exit 1; }
+  save "$3" "$(($(jq .version "$store/items/$3.json") + 1))"
+  ;;
+"item delete "*" --vault "*)
+  in_vault "$5"; called write
+  rm "$store/items/$3.json" 2>/dev/null || { echo "[ERROR] \"$3\" isn't an item in the \"$vault\" vault" >&2; exit 1; }
+  ;;
+"read --no-newline op://"*)
+  called read
+  IFS=/ read -r v id field <<<"${3#op://}"
+  in_vault "$v"
+  value=$(jq -j --arg f "$field" '[.fields[] | select(.label == $f or .id == $f) | .value // empty][0] // empty' "$store/items/$id.json" 2>/dev/null || true)
+  [[ -n "$value" ]] || { echo "[ERROR] could not read secret '$3': no such item or field" >&2; exit 1; }
+  printf '%s' "$value"
+  ;;
+*) echo "fake-op: unsupported: op $*" >&2; exit 1 ;;
+esac

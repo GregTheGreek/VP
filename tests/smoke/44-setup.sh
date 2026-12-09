@@ -1,0 +1,76 @@
+wz=$PWD/.state/wizard
+wz_vp=$PWD/$vp
+rm -rf "$wz" && mkdir -p "$wz/.state/ca" && chmod 700 "$wz" "$wz/.state"
+cp .state/ca/ca.crt .state/ca/ca.key "$wz/.state/ca/"
+openssl rand -hex 24 >"$wz/.state/mgmt-token"
+wz_pasted=MOCK-wizard-pasted-$(openssl rand -hex 8)
+wz_pids=()
+wz_env=(env -u VAULT_ADDR -u VAULT_TOKEN -u VP_VAULT_MOUNT -u VAULT_NAMESPACE -u VP_OP_VAULT -u OP_SERVICE_ACCOUNT_TOKEN -u BWS_ACCESS_TOKEN -u VP_BWS_PROJECT
+  -u VP_AWS_SM_REGION -u VP_FAKE_STORE_A -u VP_FAKE_STORE_B -u VP_UI_URL -u VP_TOKEN_FILE -u VP_OWNER
+  VP_STATE="$wz/.state" VP_BASE="$PWD/iron-proxy.base.yaml" VP_MGMT=127.0.0.1:19392 VP_BROKER=http://127.0.0.1:19394 VP_PROXY=http://127.0.0.1:19380)
+(cd "$wz" && "${wz_env[@]}" VP_NO_RELOAD=1 "$wz_vp" apply >/dev/null)
+(cd "$wz" && exec env HTTPS_PROXY=http://127.0.0.1:18781 HTTP_PROXY=http://127.0.0.1:18781 NO_PROXY=localhost,127.0.0.1 SSL_CERT_FILE="$here/.state/upstream/trust.pem" \
+  IRON_PROXY_UPSTREAM_DENY_CIDRS=169.254.169.254/32 IRON_MANAGEMENT_API_KEY="$(cat "$wz/.state/mgmt-token")" IRON_PROXY_TUNNEL_LISTEN=127.0.0.1:19380 \
+  IRON_PROXY_HTTP_LISTEN=127.0.0.1:19381 IRON_PROXY_HTTPS_LISTEN=127.0.0.1:19382 IRON_METRICS_LISTEN=127.0.0.1:19383 IRON_MANAGEMENT_LISTEN=127.0.0.1:19392 \
+  VP_STATE="$wz/.state" setsid bash -c '"$1" supervise proxy -- "$0" -config .state/iron-proxy.yaml 2>&1 | "$1" log .state/audit.log >/dev/null' "$here/.state/bin/iron-proxy" "$wz_vp") &
+wz_pids+=($!)
+(cd "$wz" && exec "${wz_env[@]}" setsid "$wz_vp" serve --listen 127.0.0.1:19394 --ui 127.0.0.1:19395 --interval 3600 >serve.log 2>&1) &
+wz_pids+=($!)
+for _ in $(seq 60); do port_up 19395 && port_up 19380 && break; sleep 0.25; done
+wui=http://127.0.0.1:19395
+wtok=$(cat "$wz/.state/ui-token")
+wapi() { curl -s -H "Authorization: Bearer $wtok" "$@"; }
+wcode() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $wtok" "$@"; }
+wnext() { wapi $wui/api/setup | jq -r .next; }
+wdone() { wapi $wui/api/setup | jq -r '[.steps[] | select(.done) | .id] | join(" ")'; }
+
+check "setup: /setup serves the owner page, and its API wants the owner token" "200 401" "$(curl -s -o /dev/null -w '%{http_code}' $wui/setup) $(curl -s -o /dev/null -w '%{http_code}' $wui/api/setup)"
+check "setup: an unconfigured broker starts at the keys step, with every step open" "keys|keys network machine request|" \
+  "$(wnext)|$(wapi $wui/api/setup | jq -r '[.steps[].id] | join(" ")')|$(wdone)"
+source .state/bao.env
+check "setup: a store that doesn't connect is refused and nothing is saved" "400 no" \
+  "$(wcode --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode VAULT_TOKEN=wrong-token --data-urlencode VP_VAULT_MOUNT=secret $wui/api/setup/store) $([[ -e $wz/.state/setup/stores.env ]] && echo yes || echo no)"
+check "setup: connecting Vault from the page checks it, then saves its settings privately on the broker" "vault 600 1" \
+  "$(wapi --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode "VAULT_TOKEN=$VAULT_TOKEN" --data-urlencode VP_VAULT_MOUNT=secret $wui/api/setup/store | jq -r .store) $(stat -c %a "$wz/.state/setup/stores.env") $(grep -c "^VAULT_TOKEN=$VAULT_TOKEN$" "$wz/.state/setup/stores.env")"
+wstate=$(wapi $wui/api/setup)
+check "setup: the page shows the connected store and its mount, never its token" "true secret  true 0" \
+  "$(jq -r '.stores[] | select(.scheme == "vault") | "\(.connected) \(.fields[] | select(.key == "VP_VAULT_MOUNT") | .value) \(.fields[] | select(.key == "VAULT_TOKEN") | .value) \(.fields[] | select(.key == "VAULT_TOKEN") | .set)"' <<<"$wstate") $(grep -cF "$VAULT_TOKEN" <<<"$wstate")"
+check "setup: saving again with the token left empty keeps the saved token" "vault 1" \
+  "$(wapi --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode VP_VAULT_MOUNT=secret $wui/api/setup/store | jq -r .store) $(grep -c "^VAULT_TOKEN=$VAULT_TOKEN$" "$wz/.state/setup/stores.env")"
+check "setup: the running broker lists the store's fields without a restart" "1" \
+  "$(wapi $wui/api/op | jq '[.fields[] | select(.store == "vault" and (.ref | test("fixture/openai")))] | length > 0' | grep -c true)"
+check "setup: a key pasted on the page becomes a secret only the broker reads, and the keys step is done" "anthropic 600 network" \
+  "$(wapi --data-urlencode name=anthropic --data-urlencode "value=$wz_pasted" $wui/api/setup/paste | jq -r .secret) $(stat -c %a "$wz/.state/vault/anthropic") $(wnext)"
+check "setup: the network step shows where machines reach the broker" "local http://127.0.0.1:19394" \
+  "$(wapi $wui/api/setup | jq -r '"\(.network.kind) \(.network.address)"')"
+check "setup: the network step is done once seen" "machine" "$(wapi -X POST $wui/api/setup/network >/dev/null; wnext)"
+wm=$(wapi --data-urlencode name=wizard-laptop --data-urlencode address=127.0.0.1 $wui/api/setup/machine)
+check "setup: adding the first machine gives its one-time install line" "wizard-laptop 1" \
+  "$(jq -r .machine <<<"$wm") $(jq -r .install <<<"$wm" | grep -c "Bearer vpe_[0-9a-f]*' http://127.0.0.1:19394/v1/install")"
+check "setup: a second machine under the same name is refused" "409" "$(wcode --data-urlencode name=wizard-laptop $wui/api/setup/machine)"
+check "setup: the machine step waits until the machine enrolls" "machine" "$(wnext)"
+(cd / && "${wz_env[@]}" VP_TOKEN_FILE="$wz/machine-token" VP_CA="$wz/.state/ca/ca.crt" "$wz_vp" enroll "$(jq -r .install <<<"$wm" | grep -oE 'vpe_[0-9a-f]+')" >/dev/null 2>&1)
+check "setup: once it enrolls, the first request is next" "request" "$(wnext)"
+check "setup: the main page's state names the next step too" "request" "$(wapi $wui/api/state | jq -r .setup.next)"
+wg=$(wapi -d secret=anthropic -d machine=wizard-laptop -d host=httpbin.org -d header=Authorization -d var=WIZARD_KEY -d 'path=/anything/wizard/*' $wui/api/grant)
+check "setup: the page grants the pasted key to the machine" "wizard-laptop" "$(jq -r .machine <<<"$wg")"
+wz_out=$(cd / && "${wz_env[@]}" VP_TOKEN_FILE="$wz/machine-token" VP_CA="$wz/.state/ca/ca.crt" "$wz_vp" run -- sh -c 'curl -s -H "Authorization: $WIZARD_KEY" https://httpbin.org/anything/wizard/first' 2>/dev/null)
+check "setup: the first request through vp arrives with the real key swapped in" "$wz_pasted" "$(jq -r '.received.Authorization | @base64d | @base64d' <<<"$wz_out" 2>/dev/null)"
+for _ in $(seq 40); do [[ -z $(wnext) ]] && break; sleep 0.25; done
+wapi --data-urlencode name=wizard-vault --data-urlencode 'ref=vault:secret/fixture/openai#api_key' $wui/api/secret >/dev/null
+wapi -d secret=wizard-vault -d machine=wizard-laptop -d host=httpbin.org -d header=Authorization -d var=WIZARD_VAULT -d 'path=/anything/wizard/*' $wui/api/grant >/dev/null
+wz_out=$(cd / && "${wz_env[@]}" VP_TOKEN_FILE="$wz/machine-token" VP_CA="$wz/.state/ca/ca.crt" "$wz_vp" run -- sh -c 'curl -s -H "Authorization: $WIZARD_VAULT" https://httpbin.org/anything/wizard/vault' 2>/dev/null)
+check "setup: the proxy reads a key from the store connected on the page, with no broker.env entry" "MOCK-bao-openai-" \
+  "$(jq -r '.received.Authorization | @base64d | @base64d' <<<"$wz_out" 2>/dev/null | cut -c1-16)"
+check "setup: after the first swapped request every step is done" "|keys network machine request" "$(wnext)|$(wdone)"
+check "setup: re-running every step on a set-up broker keeps it set up" "|keys network machine request" \
+  "$(wapi -X POST $wui/api/setup/network >/dev/null; wnext)|$(wdone)"
+check "setup: an installer-set store can't be changed from the page" "409" \
+  "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ui_tok" --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode VAULT_TOKEN=x --data-urlencode VP_VAULT_MOUNT=secret $ui/api/setup/store)"
+check "setup: no store token or pasted key in the broker's log, the proxy log, the page or its answers" "0" \
+  "$({ cat "$wz/serve.log" "$wz/.state"/*.log 2>/dev/null; wapi $wui/api/setup; wapi $wui/api/state; wapi $wui/api/op; curl -s $wui/setup $wui/setup.js; } | grep -cF -e "$VAULT_TOKEN" -e "$wz_pasted")"
+(cd "$wz" && "${wz_env[@]}" "$wz_vp" backup init --key "$wz/bk.key" >/dev/null 2>&1 && "${wz_env[@]}" "$wz_vp" backup "$wz/bk.cms" 2>/dev/null)
+(cd "$wz" && "${wz_env[@]}" VP_STATE="$wz/restored" VP_NO_RELOAD=1 "$wz_vp" restore "$wz/bk.cms" --key "$wz/bk.key" >/dev/null 2>&1)
+check "setup: backups leave out the setup directory, so the tokens saved there stay on the broker" "yes no" \
+  "$([[ -f $wz/restored/vault/anthropic ]] && echo yes || echo no) $([[ -e $wz/restored/setup ]] && echo yes || echo no)"
+for p in "${wz_pids[@]}"; do kill -- -"$p" 2>/dev/null; done

@@ -1,0 +1,28 @@
+{
+  "status": "public documentation; noindex retained",
+  "pages": [
+    { "source": "content/index.md", "route": "/", "title": "What is vp?", "evidence": ["README.md", "docs/threat-model.md"] },
+    { "source": "content/start.md", "route": "/start", "title": "First request", "evidence": ["docs/getting-started.md", "install/get.sh", "crates/vp/src/ui/setup.js", "tests/smoke/44-setup.sh"] },
+    { "source": "content/install.md", "route": "/install", "title": "Install options", "evidence": ["install/README.md", "install/get.sh", "crates/vp/src/ui/setup.js", "tests/smoke/44-setup.sh"] },
+    { "source": "content/grants.md", "route": "/grants", "title": "Control access", "evidence": ["crates/vp/src/grants.rs", "crates/vp/src/presets.rs", "tests/smoke/04-grants.sh"] },
+    { "source": "content/integrations.md", "route": "/integrations", "title": "Claude Code and Codex", "evidence": ["kits/README.md", "crates/vp-machine/src/kits.rs", "tests/smoke/31-harnesses.sh"] },
+    { "source": "content/security.md", "route": "/security", "title": "Trust and limits", "evidence": ["SECURITY.md", "docs/threat-model.md", "iron-proxy/README.md", "tests/smoke/01-proxy.sh"] },
+    { "source": "content/help.md", "route": "/help", "title": "Troubleshooting", "evidence": ["docs/getting-started.md", "tests/smoke/37-check.sh"] }
+  ],
+  "assets": [],
+  "externalHosts": ["tailscale.com", "raw.githubusercontent.com", "github.com", "api.openai.com"],
+  "contact": "https://github.com/GregTheGreek/VP/issues",
+  "frameworkFixtures": [
+    {
+      "bundle": "^assets/playground-modal\\.client-[A-Za-z0-9_-]+\\.js$",
+      "sha256": "affaf9fab0a9d52fdc33c5d3b87da94184c7fac94bc04c065683cc89025ebc93",
+      "origin": "@scalar/workspace-store/dist/request-example/random-data.js",
+      "addresses": ["192.168.1.42", "10.0.0.134", "172.16.254.1"]
+    }
+  ],
+  "output": {
+    "pages": ["index.html", "start/index.html", "install/index.html", "grants/index.html", "integrations/index.html", "security/index.html", "help/index.html", "404.html", "404.d/index.html", "_root.d/index.html"],
+    "agentFiles": ["llms.txt", "llms-full.txt", "markdown-manifest.json", "index.md", "start.md", "install.md", "grants.md", "integrations.md", "security.md", "help.md"],
+    "rscFiles": ["RSC/R/start.txt", "RSC/R/install.txt", "RSC/R/grants.txt", "RSC/R/integrations.txt", "RSC/R/security.txt", "RSC/R/help.txt", "RSC/R/404.txt", "RSC/R/404.d.txt", "RSC/R/_root.txt", "RSC/R/__root.d.txt"]
+  }
+}

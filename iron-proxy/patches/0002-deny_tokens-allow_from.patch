@@ -1,0 +1,109 @@
+diff --git a/internal/transform/denytokens/denytokens.go b/internal/transform/denytokens/denytokens.go
+index b21eb79..5b53dad 100644
+--- a/internal/transform/denytokens/denytokens.go
++++ b/internal/transform/denytokens/denytokens.go
+@@ -7,7 +7,9 @@ import (
+ 	"fmt"
+ 	"io"
+ 	"log/slog"
++	"net"
+ 	"net/http"
++	"net/netip"
+ 	"strings"
+ 
+ 	"gopkg.in/yaml.v3"
+@@ -20,10 +22,13 @@ func init() {
+ }
+ 
+ type tokenConfig struct {
+-	Value   string `yaml:"value"`
+-	ID      string `yaml:"id"`
+-	Reason  string `yaml:"reason"`
+-	Message string `yaml:"message"`
++	Value     string   `yaml:"value"`
++	ID        string   `yaml:"id"`
++	Reason    string   `yaml:"reason"`
++	Message   string   `yaml:"message"`
++	AllowFrom []string `yaml:"allow_from"`
++
++	allowed []netip.Prefix
+ }
+ 
+ type config struct {
+@@ -46,6 +51,13 @@ func factory(cfg yaml.Node, _ *slog.Logger) (transform.Transformer, error) {
+ 		if t.Reason == "" {
+ 			c.Tokens[i].Reason = "denied"
+ 		}
++		for _, a := range t.AllowFrom {
++			p, err := parsePrefix(a)
++			if err != nil {
++				return nil, fmt.Errorf("deny_tokens: tokens[%d]: allow_from %q: %w", i, a, err)
++			}
++			c.Tokens[i].allowed = append(c.Tokens[i].allowed, p)
++		}
+ 	}
+ 	return &DenyTokens{tokens: c.Tokens}, nil
+ }
+@@ -57,13 +69,22 @@ func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.Transfo
+ 		if !carries(req, t.Value) {
+ 			continue
+ 		}
++		from := clientAddr(req)
++		if len(t.AllowFrom) > 0 && from.IsValid() && containsAddr(t.allowed, from) {
++			return &transform.TransformResult{Action: transform.ActionContinue}, nil
++		}
+ 		tctx.Annotate("token_id", t.ID)
+ 		tctx.Annotate("reason", t.Reason)
+-		body, _ := json.Marshal(map[string]string{
++		fields := map[string]string{
+ 			"error":   "credential_" + t.Reason,
+ 			"id":      t.ID,
+ 			"message": t.Message,
+-		})
++		}
++		if len(t.AllowFrom) > 0 {
++			tctx.Annotate("from", from.String())
++			fields["from"] = from.String()
++		}
++		body, _ := json.Marshal(fields)
+ 		resp := &http.Response{
+ 			StatusCode:    http.StatusForbidden,
+ 			Status:        "403 " + http.StatusText(http.StatusForbidden),
+@@ -94,3 +115,37 @@ func carries(req *http.Request, token string) bool {
+ 	}
+ 	return req.URL != nil && (strings.Contains(req.URL.RawQuery, token) || strings.Contains(req.URL.EscapedPath(), token))
+ }
++
++func parsePrefix(s string) (netip.Prefix, error) {
++	if strings.Contains(s, "/") {
++		p, err := netip.ParsePrefix(s)
++		return p.Masked(), err
++	}
++	a, err := netip.ParseAddr(s)
++	if err != nil {
++		return netip.Prefix{}, err
++	}
++	a = a.Unmap()
++	return netip.PrefixFrom(a, a.BitLen()), nil
++}
++
++func clientAddr(req *http.Request) netip.Addr {
++	host, _, err := net.SplitHostPort(req.RemoteAddr)
++	if err != nil {
++		host = req.RemoteAddr
++	}
++	a, err := netip.ParseAddr(host)
++	if err != nil {
++		return netip.Addr{}
++	}
++	return a.Unmap()
++}
++
++func containsAddr(prefixes []netip.Prefix, a netip.Addr) bool {
++	for _, p := range prefixes {
++		if p.Contains(a) {
++			return true
++		}
++	}
++	return false
++}

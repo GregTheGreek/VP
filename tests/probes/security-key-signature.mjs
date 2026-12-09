@@ -1,0 +1,18 @@
+import { generateKeyPairSync, sign, createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+const [, , file, namespace, out, flagsArg] = process.argv;
+const str = (b) => { const l = Buffer.alloc(4); l.writeUInt32BE(b.length); return Buffer.concat([l, Buffer.from(b)]); };
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+const raw = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
+const type = "sk-ssh-ed25519@openssh.com", app = "ssh:";
+const blob = Buffer.concat([str(type), str(raw), str(app)]);
+const h = createHash("sha512").update(readFileSync(file)).digest();
+const inner = Buffer.concat([Buffer.from("SSHSIG"), str(namespace), str(""), str("sha512"), str(h)]);
+const flags = Buffer.from([Number(flagsArg ?? 1), 0, 0, 0, 7]);
+const msg = Buffer.concat([createHash("sha256").update(app).digest(), flags, createHash("sha256").update(inner).digest()]);
+const sig = sign(null, msg, privateKey);
+const sigBlob = Buffer.concat([str(type), str(sig), flags]);
+const v = Buffer.alloc(4); v.writeUInt32BE(1);
+const all = Buffer.concat([Buffer.from("SSHSIG"), v, str(blob), str(namespace), str(""), str("sha512"), str(sigBlob)]);
+writeFileSync(out, "-----BEGIN SSH SIGNATURE-----\n" + all.toString("base64").match(/.{1,70}/g).join("\n") + "\n-----END SSH SIGNATURE-----\n");
+writeFileSync(out + ".pub", `${type} ${blob.toString("base64")}\n`);

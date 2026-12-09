@@ -1,0 +1,194 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: "0 3,9,15,21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VP_NO_SUDO: 1
+
+concurrency:
+  group: ci-refs/heads/main
+  cancel-in-progress: false
+
+jobs:
+  due:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.passed.outputs.run }}
+    steps:
+      - name: A scheduled run is due unless nightly already passed on this commit
+        id: passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=0
+          if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq .total_count)
+          fi
+          if ((passed > 0)); then
+            echo "nightly already passed on $GITHUB_SHA; nothing to run"
+            echo "run=0" >>"$GITHUB_OUTPUT"
+          else
+            echo "run=1" >>"$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: due
+    if: needs.due.outputs.run == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: ./.github/actions/e2e-setup
+      - uses: ./.github/actions/fuzz-setup
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked
+      - run: VP_E2E_PREBUILT=1 tests/setup.sh
+      - run: bash fuzz/build.sh
+      - run: GOFLAGS=-trimpath iron-proxy/fuzz.sh build
+      - name: Public docs source, links, static build and publication scan
+        run: cd docs/site && npm ci --ignore-scripts --no-fund && npm run build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: suite-release
+          compression-level: 1
+          include-hidden-files: true
+          path: |
+            target/release/vp
+            target/release/vp-machine
+            tests/.state/bin/iron-proxy
+            tests/.state/bin/VERSION
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: suite-fuzz-rust
+          compression-level: 1
+          path: fuzz/target/fuzz-vp
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: suite-fuzz-go
+          compression-level: 1
+          path: fuzz/target/iron-proxy-*
+
+  e2e:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: ./.github/actions/e2e-setup
+        with:
+          cache: 'false'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: suite-release
+      - run: chmod +x target/release/vp target/release/vp-machine tests/.state/bin/*
+      - name: Every section on openbao, then the backend sections on hashicorp
+        run: VP_E2E_PREBUILT=1 tests/e2e.sh
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: e2e
+          path: tests/.state/e2e/
+          if-no-files-found: ignore
+
+  fuzz:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [refs, listings, json, http, names, openapi, iron-proxy, iron-proxy-binding, iron-proxy-placeholders, iron-proxy-rules]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ startsWith(matrix.target, 'iron-proxy') && 'suite-fuzz-go' || 'suite-fuzz-rust' }}
+          path: fuzz/target
+      - run: chmod +x fuzz/target/*
+      - name: Grow the corpus, restored from the newest run and saved under this run's ID
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            fuzz/corpus/${{ matrix.target }}
+            iron-proxy/fuzz/corpus*
+            ~/.cache/go-build/fuzz
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - run: VP_FUZZ_PREBUILT=1 fuzz/run.sh 600 ${{ matrix.target }}
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fuzz-failure-${{ matrix.target }}
+          path: |
+            fuzz/artifacts/
+            iron-proxy/fuzz/corpus*/
+          if-no-files-found: ignore
+
+  real-accounts:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        store: [1password, bitwarden]
+    env:
+      VP_E2E_PREBUILT: 1
+      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+      VP_OP_VAULT: ${{ secrets.VP_OP_VAULT }}
+      BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+      VP_BWS_PROJECT: ${{ secrets.VP_BWS_PROJECT }}
+    steps:
+      - id: have
+        run: |
+          case ${{ matrix.store }} in
+            1password) need=(OP_SERVICE_ACCOUNT_TOKEN VP_OP_VAULT) ;;
+            bitwarden) need=(BWS_ACCESS_TOKEN VP_BWS_PROJECT) ;;
+          esac
+          for v in "${need[@]}"; do
+            if [[ -z ${!v} ]]; then
+              echo "::notice::${{ matrix.store }}: skipped, repository secret $v is not set (see tests/README.md)"
+              echo "skip=1" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+      - if: steps.have.outputs.skip != '1'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - if: steps.have.outputs.skip != '1'
+        uses: ./.github/actions/e2e-setup
+        with:
+          cache: 'false'
+      - if: steps.have.outputs.skip != '1'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: suite-release
+      - if: steps.have.outputs.skip != '1'
+        run: chmod +x target/release/vp target/release/vp-machine tests/.state/bin/*
+      - if: steps.have.outputs.skip != '1' && matrix.store == '1password'
+        run: |
+          curl -fsSL https://downloads.1password.com/linux/keys/1password.asc | sudo gpg --dearmor -o /usr/share/keyrings/1password-archive-keyring.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/1password-archive-keyring.gpg] https://downloads.1password.com/linux/debian/amd64 stable main" | sudo tee /etc/apt/sources.list.d/1password.list
+          sudo apt-get update -q && sudo apt-get install -yq 1password-cli
+          op --version
+          VP_REAL_OP=1 tests/e2e.sh openbao
+      - if: steps.have.outputs.skip != '1' && matrix.store == 'bitwarden'
+        run: |
+          curl -fsSL https://bws.bitwarden.com/install | sh
+          bws --version
+          VP_REAL_BWS=1 tests/e2e.sh openbao
+      - if: always() && steps.have.outputs.skip != '1'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: real-${{ matrix.store }}
+          path: tests/.state/e2e/
+          if-no-files-found: ignore

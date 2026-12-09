@@ -1,0 +1,9 @@
+name: fuzz setup
+description: The pinned fuzz Rust toolchain and cargo-fuzz.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: rustup toolchain install "$(awk -F'"' '/^channel =/ {print $2}' fuzz/rust-toolchain.toml)" --profile minimal
+    - shell: bash
+      run: command -v cargo-fuzz >/dev/null || cargo install cargo-fuzz --locked

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+status=${FAKE_TS_STATUS:-$(cd "$(dirname "$0")/.." && pwd)/.state/tailscale-status.json}
+if [[ "$*" == "status --json" && -f "$status" ]]; then exec cat "$status"; fi
+exec tailscale "$@"

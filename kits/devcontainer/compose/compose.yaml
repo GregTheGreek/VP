@@ -1,0 +1,33 @@
+services:
+  vp:
+    build:
+      context: ../..
+      dockerfile: devcontainer/compose/Dockerfile.sidecar
+    environment:
+      VP_BROKER: https://203.0.113.7:9094
+      VP_PIN: sha256//REPLACE_WITH_THE_PIN_VP_MACHINE_ADD_PRINTS
+    secrets:
+      - vp_enroll
+    volumes:
+      - vp-machine:/vp
+      - vp-shared:/vp-shared
+    restart: unless-stopped
+  agent:
+    image: node:22-alpine
+    user: "1000"
+    network_mode: service:vp
+    depends_on: [vp]
+    environment:
+      BASH_ENV: /vp-shared/env
+      ENV: /vp-shared/env
+    volumes:
+      - vp-shared:/vp-shared:ro
+      - ./work:/work
+    working_dir: /work
+    command: sleep infinity
+secrets:
+  vp_enroll:
+    file: ./vp-enroll-code
+volumes:
+  vp-machine:
+  vp-shared:

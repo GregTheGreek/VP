@@ -1,0 +1,1148 @@
+'use strict';
+
+const $ = (s) => document.querySelector(s);
+const KEY = 'vp-owner-token';
+const SORT_KEY = 'vp-machine-sort';
+let token = '';
+let state = null;
+let audit = { rows: [], total: 0 };
+let op = { connected: false, error: '', fields: [] };
+let opForm = null;
+let tailnet = null;
+const view = { tab: 'machines', machine: '', menu: '', confirm: '', selected: new Set(), revoking: null, secretRevoke: '', adding: false, installs: {}, opAdd: false, ended: false, filter: 'all', fmachine: '', fgrant: '', usageMachine: '', usageGrant: '', usageDays: 1, machineSort: JSON.parse(sessionStorage.getItem(SORT_KEY)) };
+let pendingGrant = null;
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat(Infinity)) if (k !== null && k !== undefined && k !== false) e.append(k instanceof Node ? k : String(k));
+  return e;
+}
+const dot = (tone) => el('span', { class: 'dot' + (tone ? ' ' + tone : '') });
+
+async function api(path, init = {}) {
+  const headers = { ...(init.headers || {}) };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const res = await fetch(path, { ...init, headers });
+  const body = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    const had = !!token;
+    localStorage.removeItem(KEY);
+    token = '';
+    showLogin(had ? 'That token was not accepted.' : body.error && body.error !== 'owner token required' ? body.error : '');
+    throw new Error('unauthorized');
+  }
+  if (!res.ok) {
+    const e = new Error(body.error || res.status + ' ' + res.statusText);
+    e.status = res.status;
+    throw e;
+  }
+  return body;
+}
+const post = (path, params) => api(path, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  body: params,
+});
+
+const pad = (n) => String(n).padStart(2, '0');
+function when(secs) {
+  const d = new Date(secs * 1000);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function dur(s) {
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return 'under a minute';
+  if (s < 3600) return Math.floor(s / 60) + ' min';
+  if (s < 86400) { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h + ' h' + (m && h < 10 ? ' ' + m + ' min' : ''); }
+  const d = Math.floor(s / 86400);
+  return d + (d === 1 ? ' day' : ' days');
+}
+const ago = (t) => (state.now - t < 60 ? 'just now' : dur(state.now - t) + ' ago');
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+const allGrants = (n) => (n === 1 ? '1 grant' : `all ${n} grants`);
+
+function methodsWords(m) {
+  if (m === '*') return 'any method';
+  const ms = m.split(',');
+  return ms.length === 1 ? ms[0] : ms.slice(0, -1).join(', ') + ' and ' + ms[ms.length - 1];
+}
+function rulesWords(host, rules) {
+  return rules.split('; ').map((r) => {
+    const [m, p = '*'] = r.split(' ');
+    const paths = p.split(',');
+    const where = p === '*' || p === '/*' ? '' : paths.length === 1 ? ' at ' + paths[0] : ` on ${paths.length} paths`;
+    return `${methodsWords(m)} to ${host || 'the host you name'}${where}`;
+  }).join('; ');
+}
+function presetOf(g) {
+  for (const p of state.providers) {
+    if (p.host && p.host !== g.host) continue;
+    if (p.rules === g.rules) return [p, false];
+    if (p.read_only === g.rules) return [p, true];
+  }
+  return [null, false];
+}
+const NAMES = { openai: 'OpenAI', github: 'GitHub' };
+const cap = (s) => NAMES[s] || s.charAt(0).toUpperCase() + s.slice(1);
+function grantWords(g) {
+  if (g.mode === 'passthrough') return 'Real value, handed to vp run';
+  const [p, ro] = presetOf(g);
+  const label = p ? `${cap(p.name)}${ro ? ' read-only' : ' preset'}: ` : 'Custom: ';
+  return label + rulesWords(g.host, g.rules) + (g.rate ? ` · ${g.rate}/min` : '') + (g.max_requests ? ` · ${g.max_requests} requests total` : '');
+}
+function grantStatus(g) {
+  if (g.state === 'revoked') return `Revoked ${ago(g.revoked)}`;
+  if (g.state === 'expired') return `Expired ${ago(g.expires)}`;
+  return g.expires ? `Expires in ${dur(g.expires - state.now)}` : 'No expiry';
+}
+function usedWords(g) {
+  if (g.used === undefined) return null;
+  if (!g.used) return 'Not used yet';
+  return (g.mode === 'passthrough' ? 'Released ' : 'Used ') + ago(g.used);
+}
+function seen(m) {
+  if (m.seen === undefined) return null;
+  if (m.token === 'revoked') return ['warn', 'Token revoked'];
+  if (m.token === 'expired') return ['warn', 'Enrollment code expired — get a new install command'];
+  if (m.token === 'invalid') return ['warn', 'Invalid credential — get a new install command'];
+  if (m.token === 'pending' || (!m.seen && m.installed === 0 && state.install)) return ['warn', 'Waiting for the installer'];
+  if (!m.seen) return [null, 'No requests yet'];
+  const s = state.now - m.seen;
+  return [s < 600 ? 'ok' : null, (s < 600 ? 'Active ' : 'Last request ') + ago(m.seen), m.seen];
+}
+const collate = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
+const MACHINE_COLUMNS = [
+  { key: 'name', label: 'Machine', first: 'ascending', value: (m) => m.name },
+  { key: 'address', label: 'Address', first: 'ascending', value: (m) => m.ips[0] ?? null },
+  { key: 'holds', label: 'Holds', first: 'descending', value: (m, holds) => holds },
+  { key: 'seen', label: 'Last request', first: 'descending', value: (m) => seen(m)?.[2] ?? null },
+];
+function sortMachines(ms, holds, sort) {
+  const col = MACHINE_COLUMNS.find((c) => c.key === sort?.key);
+  if (!col) return ms;
+  const dir = sort.dir === 'descending' ? -1 : 1;
+  const v = (m) => col.value(m, holds(m));
+  return [...ms].sort((a, b) => {
+    const x = v(a), y = v(b);
+    if ((x === null) !== (y === null)) return x === null ? 1 : -1;
+    const by = x === null ? 0 : typeof x === 'number' ? x - y : collate(x, y);
+    return dir * by || collate(a.name, b.name);
+  });
+}
+function nextSort(sort, key) {
+  const col = MACHINE_COLUMNS.find((c) => c.key === key);
+  if (sort?.key !== key) return { key, dir: col.first };
+  return sort.dir === col.first ? { key, dir: col.first === 'ascending' ? 'descending' : 'ascending' } : null;
+}
+
+let toastTimer;
+function toast(msg, opts = {}) {
+  const t = $('#toast');
+  t.replaceChildren(...[el('span', {}, msg), opts.action ? el('button', { type: 'button', onclick: () => { t.className = ''; opts.action[1](); } }, opts.action[0]) : null].filter(Boolean));
+  t.className = 'show' + (opts.bad ? ' bad' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.className = ''), Math.max(5000, msg.length * 60));
+}
+function report(e) {
+  if (e.message !== 'unauthorized') toast(e.message, { bad: true });
+}
+
+async function revoke(kind, value, button) {
+  button.disabled = true;
+  try {
+    const q = new URLSearchParams();
+    for (const v of [value].flat()) q.append(kind, v);
+    const r = await post('/api/revoke', q);
+    if (kind === 'machine') {
+      toast(`Revoked ${plural(r.revoked, 'grant')} on ${value}. Every placeholder there now fails.`);
+    } else if (value.length === 1) {
+      const g = state.grants.find((x) => x.id === value[0]);
+      toast(`Revoked ${g.secret} on ${g.machine}. Its placeholder now fails with credential_revoked.`,
+        { action: ['Grant again…', () => openSheet({ machine: g.machine, secret: 's:' + g.secret })] });
+    } else {
+      const gs = state.grants.filter((g) => value.includes(g.id));
+      const ms = [...new Set(gs.map((g) => g.machine))];
+      const ss = [...new Set(gs.map((g) => g.secret))];
+      toast(`Revoked ${ms.length > 1 && ss.length === 1 ? ss[0] : plural(r.revoked, 'grant')} on ${ms.length === 1 ? ms[0] : plural(ms.length, 'machine')}. Their placeholders now fail with credential_revoked.`);
+    }
+    view.confirm = '';
+    view.revoking = null;
+    view.secretRevoke = '';
+    view.selected.clear();
+    await load();
+  } catch (e) {
+    report(e);
+    button.disabled = false;
+  }
+}
+
+function problemOf(x) {
+  return x.event.startsWith('rejected') || x.event.startsWith('not-swapped');
+}
+const pendingAsks = () => (state.asks || []).filter((a) => a.status === 'pending');
+function askWords(a) {
+  const what = a.secret ? `${a.secret} (${a.var})` : a.var;
+  return a.method ? `${a.machine} asks to use ${what} for ${a.method} ${a.host}${a.path}` : `${a.machine} asks for ${what}${a.host ? ' on ' + a.host : ''}`;
+}
+function attention() {
+  const out = [];
+  if (state.setup && state.setup.next) out.push(['warn', `Setup isn't finished: ${STEP_NAMES[state.setup.next].toLowerCase()} is next.`, 'setup']);
+  for (const a of pendingAsks()) out.push(['warn', `${askWords(a)} (${ago(a.created)})`, 'ask/' + a.id]);
+  const b = state.backup;
+  if (b.state === 'failed') out.push(['bad', `Backup failed ${ago(b.finished)}: ${b.error}`, 'broker']);
+  else if (b.state === 'stale') out.push(['bad', 'Backups have stopped. Check vp-backup.timer on the broker.', 'broker']);
+  else if (b.state === 'off') out.push(['bad', 'Backups are off. A lost disk loses every grant.', 'broker']);
+  else if (b.state === 'local') out.push(['warn', 'Backups stay on this broker, so a lost disk loses them too.', 'broker']);
+  if (b.key) out.push(['warn', 'The backup key is still on the broker. Save it in 1Password, then delete it.', 'broker']);
+  const u = state.update;
+  if (u && u.newer) out.push(['warn', `vp ${u.version || 'broker-' + u.latest} is out.` + (u.auto ? ' Automatic updates install it within a day.' : ' Run the install line again, or turn on automatic updates.'), 'broker']);
+  if (u && /rolled back|failed/.test(u.result) && state.now - u.at < 7 * 86400) out.push(['bad', `Update: ${u.result}`, 'broker']);
+  const h = state.health;
+  if (h) {
+    if (h.proxy && !h.proxy.ok) out.push(['bad', 'The proxy is not running the latest grants' + (h.proxy.error ? ': ' + h.proxy.error : '.'), 'broker']);
+    for (const st of h.stores || []) if (st.error) out.push(['bad', st.name + ': ' + st.error, 'broker']);
+    for (const o of h.oauth || []) if (o.error) out.push(['bad', `${o.name}: ${o.error}`, 'broker']);
+    for (const n of h.oauth_waiting || []) out.push(['warn', `vp connect oauth2 ${n} waits for its sign-in.`, 'broker']);
+  }
+  const recent = audit.rows.filter((x) => problemOf(x) && state.now - x.time < 86400);
+  if (recent.length) {
+    const s = sentence(recent[0]);
+    out.push([s.tone, `${s.title} ${ago(recent[0].time)}` + (recent.length > 1 ? ` (and ${plural(recent.length - 1, 'other problem')} today)` : ''), 'activity']);
+  }
+  return out;
+}
+function renderHealth() {
+  const items = attention();
+  const bad = items.filter((i) => i[0] === 'bad').length;
+  const h = $('#health');
+  h.hidden = false;
+  h.replaceChildren(dot(bad ? 'bad' : items.length ? 'warn' : 'ok'), bad ? plural(bad, 'problem') : items.length ? plural(items.length, 'thing') + ' to check' : 'Healthy');
+  h.onclick = () => go(items.length ? (items.some((i) => i[2] === 'broker') ? 'broker' : 'activity') : 'broker');
+  const who = $('#who');
+  who.hidden = !(state.owner && state.owner.login);
+  if (!who.hidden) who.textContent = state.owner.login;
+}
+
+function sentence(x) {
+  const g = state.grants.find((g) => g.id === x.grant);
+  const secret = g ? g.secret : 'grant ' + x.grant;
+  const m = (x.machine || 'an unknown address') + (x.run ? ` (run ${x.run})` : '');
+  const req = x.detail;
+  const [kind, reason] = x.event.split(':');
+  switch (kind) {
+    case 'swapped': return { tone: 'ok', title: `${m} used ${secret}`, detail: `${req} → ${x.status}` };
+    case 'released': return { tone: 'warn', title: `${m} received the real ${secret}`, detail: 'Handed to vp run (real value grant)' };
+    case 'issued': return { tone: '', title: `${secret} granted to ${m}`, detail: g ? grantWords(g) + (g.expires ? ', ' + (g.expires > state.now ? 'expires in ' + dur(g.expires - state.now) : 'expired') : '') : x.detail };
+    case 'revoked': return { tone: '', title: `${secret} revoked on ${m}`, detail: '' };
+    case 'expired': return { tone: '', title: `${secret} expired on ${m}`, detail: '' };
+    case 'widened': return { tone: 'warn', title: `${secret} on ${m} allowed one more request by an ask`, detail: x.detail };
+    case 'not-swapped': return { tone: 'warn', title: `${m} sent ${secret} outside its rules`, detail: `${req}. The grant doesn't allow this request, so the placeholder went out unswapped and the API saw no real key.` };
+    case 'rejected': {
+      const owner = g ? g.machine : '';
+      const why = {
+        revoked: [`${m} used ${secret} after it was revoked`, 'Blocked by the broker. Something there still holds the old placeholder.'],
+        expired: [`${m} used ${secret} after it expired`, 'Blocked by the broker. Grant it again if it is still needed.'],
+        wrong_machine: [`${m} used ${secret}'s placeholder, which belongs to ${owner || 'another machine'}`, 'Blocked: a placeholder works only from its own machine. It may have been copied.'],
+        secret_unavailable: [`${m} couldn't use ${secret}: the broker couldn't read it`, 'Its secret store did not return the value. Check the Broker tab.'],
+        store_unavailable: [`${m} couldn't use ${secret}: the broker couldn't read it`, 'Its secret store did not return the value, so the broker refused the request. Check the Broker tab.'],
+        no_client_credential: [`${m} sent ${secret} without its machine credential`, 'Blocked by the broker: the request came from the right address but without the proxy credential vp run adds. Start the program with vp run.'],
+        run_expired: [`${m}'s run session expired`, 'Blocked before reading the credential. Start a new vp run; its parent must stay running to renew the lease.'],
+        run_ended: [`${m}'s run session ended`, 'Blocked before reading the credential. The run ended or its machine token changed. Start a new vp run.'],
+        paused: [`${m} couldn't use ${secret}: every grant is paused`, 'The proxy refused the broker\'s config, so the broker refuses every placeholder until it is fixed. Run vp apply on the broker to see why.'],
+        outside_rules: [`${m} sent ${secret} outside its rules`, 'Blocked by the broker: the grant doesn\'t allow this request, so the API saw no key.'],
+        trace_refused: [`${m} sent ${secret} on a TRACE request`, 'Blocked by the broker: TRACE asks the API to echo the request back, real key included, so it is never sent with a placeholder.'],
+        rate_limited: [`${m} reached ${secret}'s request rate limit`, 'Wait 60 seconds before retrying. The grant counts admissions in a rolling window.'],
+        max_requests: [`${m} used ${secret}'s total request allowance`, 'Ask the owner for a new grant if more requests are needed.'],
+        budget_unavailable: [`${m} could not use ${secret}'s request budget`, 'The proxy refused the request before reading the credential. Ask the owner to run vp apply.'],
+      }[reason] || [`${m}'s request with ${secret} was blocked`, `Reason: ${reason || 'unknown'}.`];
+      return { tone: 'bad', title: why[0], detail: `${req ? req + '. ' : ''}${why[1]}` };
+    }
+    default: return { tone: '', title: `${x.event}: ${secret} on ${m}`, detail: req };
+  }
+}
+function eventRow(x) {
+  const s = sentence(x);
+  return el('div', { class: 'row' }, dot(s.tone), el('span', {}, s.title),
+    el('span', { class: 'muted small', title: when(x.time) }, ago(x.time)),
+    s.detail ? el('span', { class: 'detail' }, s.detail) : null);
+}
+
+function go(tab, machine = '') {
+  location.hash = machine ? '#/machine/' + encodeURIComponent(machine) : '#/' + tab;
+}
+function route() {
+  const [, tab, arg] = location.hash.split('/');
+  view.tab = ['machines', 'machine', 'secrets', 'activity', 'usage', 'broker', 'ask'].includes(tab) ? tab : 'machines';
+  view.machine = tab === 'machine' ? decodeURIComponent(arg || '') : '';
+  view.ask = tab === 'ask' ? decodeURIComponent(arg || '') : '';
+  view.answered = null;
+  view.menu = '';
+  view.confirm = view.confirmNext || '';
+  view.confirmNext = '';
+  view.selected.clear();
+  view.revoking = null;
+  view.secretRevoke = '';
+  view.ended = false;
+  if (view.tab === 'machines' && view.adding) loadTailnet();
+  render();
+  window.scrollTo(0, 0);
+}
+function render() {
+  if (!state) return;
+  for (const a of document.querySelectorAll('nav a')) {
+    const on = a.dataset.tab === view.tab || ((view.tab === 'machine' || view.tab === 'ask') && a.dataset.tab === 'machines');
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  renderHealth();
+  const focus = document.activeElement && document.activeElement.dataset.key;
+  const expanded = new Set([...document.querySelectorAll('[data-usage-key][open]')].map((e) => e.dataset.usageKey));
+  const views = { machines: machinesView, machine: machineView, secrets: secretsView, activity: activityView, usage: usageView, broker: brokerView, ask: askView };
+  $('#app').replaceChildren(...views[view.tab]().flat().filter(Boolean));
+  for (const e of document.querySelectorAll('[data-usage-key]')) if (expanded.has(e.dataset.usageKey)) e.open = true;
+  if (focus) document.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus();
+}
+
+const active = () => state.grants.filter((g) => g.state === 'active');
+function grantChip(g) {
+  return el('span', { class: 'chip', title: `${g.var} · ${grantWords(g)}` }, g.secret, g.mode === 'passthrough' ? dot('warn') : null);
+}
+
+function attentionBox() {
+  const items = attention();
+  if (!items.length) return null;
+  return el('div', { class: 'card attn' }, items.map(([tone, text, to]) =>
+    el('div', { class: 'line' }, dot(tone), el('span', { class: 'grow' }, text),
+      el('button', { type: 'button', 'data-key': 'attn-' + to + text.length, onclick: () => { if (to === 'setup') { location.href = '/setup'; return; } if (to === 'activity') view.filter = 'problems'; if (to.startsWith('ask/')) location.hash = '#/' + to; else go(to); } }, to === 'setup' ? 'Continue setup' : to === 'broker' ? 'Fix' : to.startsWith('ask/') ? 'Review' : 'See why'))));
+}
+
+function machineMenu(m, n) {
+  const open = view.menu === m.name;
+  return el('div', { class: 'menu-wrap', role: 'cell' },
+    el('button', { type: 'button', class: 'icon', 'aria-label': `Actions for ${m.name}`, 'aria-expanded': String(open), 'data-key': 'menu-' + m.name,
+      onclick: (e) => { e.stopPropagation(); view.menu = open ? '' : m.name; render(); } }, '⋯'),
+    open ? el('div', { class: 'menu', role: 'menu' },
+      el('button', { type: 'button', role: 'menuitem', onclick: () => openSheet({ machine: m.name }) }, 'Grant a secret…'),
+      el('button', { type: 'button', role: 'menuitem', onclick: () => go('machine', m.name) }, 'Details and activity'),
+      el('button', { type: 'button', role: 'menuitem', onclick: () => newCode(m.name) }, 'New install command…'),
+      el('hr'),
+      el('button', { type: 'button', role: 'menuitem', class: 'bad', disabled: !n, onclick: () => { view.confirmNext = m.name; go('machine', m.name); } },
+        n ? `Revoke ${allGrants(n)}…` : 'Nothing to revoke')) : null);
+}
+
+function sortHeader(col, label) {
+  if (!label) return el('span', { role: 'columnheader' });
+  const sort = view.machineSort?.key === col.key ? view.machineSort.dir : '';
+  return el('span', { role: 'columnheader', 'aria-sort': sort || 'none' },
+    el('button', { type: 'button', class: 'sort' + (sort ? ' on' : ''), 'data-key': 'sort-' + col.key, onclick: () => {
+      view.machineSort = nextSort(view.machineSort, col.key);
+      sessionStorage.setItem(SORT_KEY, JSON.stringify(view.machineSort));
+      render();
+    } }, label, el('span', { class: 'sort-mark', 'aria-hidden': 'true' }, sort === 'ascending' ? '▲' : sort === 'descending' ? '▼' : '↕')));
+}
+function machinesView() {
+  const holds = (m) => active().filter((g) => g.machine === m.name);
+  const ms = sortMachines(state.machines, (m) => holds(m).length, view.machineSort);
+  const rows = ms.map((m) => {
+    const gs = holds(m);
+    const s = seen(m);
+    return el('div', { class: 'row', role: 'row' },
+      el('span', { class: 'name', role: 'cell' }, dot(s ? s[0] : null), el('a', { href: '#/machine/' + encodeURIComponent(m.name) }, m.name)),
+      el('span', { class: 'c-ip mono muted', role: 'cell' }, m.ips.join(', ')),
+      el('span', { class: 'c-holds chips', role: 'cell' }, gs.length ? gs.map(grantChip) : el('span', { class: 'muted' }, 'No secrets')),
+      el('span', { class: 'c-seen muted small', role: 'cell' }, s ? s[1] : ''),
+      machineMenu(m, gs.length));
+  });
+  const labels = [...MACHINE_COLUMNS.slice(0, 3).map((c) => c.label), ms.some((m) => m.seen !== undefined) ? 'Last request' : ''];
+  return [
+    attentionBox(),
+    el('div', { class: 'bar' },
+      el('span', { class: 'grow muted' }, `${plural(ms.length, 'machine')} · ${plural(active().length, 'active grant')}`),
+      el('button', { type: 'button', 'data-key': 'add-machine', 'aria-expanded': String(view.adding), onclick: () => { view.adding = !view.adding; if (view.adding) loadTailnet(); render(); } }, '+ Add machine'),
+      el('button', { type: 'button', class: 'primary', 'data-key': 'grant-top', onclick: () => openSheet({}) }, 'Grant a secret')),
+    view.adding ? addMachinePanel() : null,
+    rows.length ? el('div', { class: 'list machines', role: 'table', 'aria-label': 'Machines' },
+      el('div', { class: 'row head', role: 'row' }, MACHINE_COLUMNS.map((c, i) => sortHeader(c, labels[i])), el('span', { role: 'columnheader' }, el('span', { class: 'sr' }, 'Actions'))),
+      rows)
+      : el('div', { class: 'list machines' }, el('p', { class: 'empty' }, 'No machines yet. Add one from your tailnet with Add machine.')),
+  ];
+}
+
+async function loadTailnet() {
+  try {
+    tailnet = await api('/api/tailnet');
+  } catch (e) {
+    tailnet = e.status === 404 ? { missing: true } : { peers: [], error: e.message };
+  }
+  render();
+}
+function addMachinePanel() {
+  const parts = [];
+  if (!tailnet) parts.push(el('p', { class: 'muted' }, 'Looking at your tailnet…'));
+  else if (tailnet.missing) {
+    parts.push(el('p', {}, 'On the broker, add the machines on your tailnet (tagged ', el('code', {}, 'tag:agent'), '):'),
+      cmd('vp machine import'));
+  } else {
+    parts.push(el('p', {}, 'On your tailnet with ', el('code', {}, 'tag:agent'), ', not added yet'));
+    if (tailnet.error) parts.push(el('p', { class: 'muted' }, tailnet.error));
+    else if (!tailnet.peers.length) parts.push(el('p', { class: 'muted' }, 'None. Tag a machine tag:agent in Tailscale and it shows up here.'));
+    for (const p of tailnet.peers || []) {
+      parts.push(el('div', { class: 'bar' }, dot(), el('strong', {}, p.name), el('span', { class: 'mono muted' }, p.ips.join(', ')), el('span', { class: 'grow muted small' }, p.os || ''),
+        el('button', { type: 'button', class: 'primary', 'data-key': 'add-' + p.name, onclick: (e) => addMachine(p.name, e.currentTarget) }, 'Add')));
+    }
+  }
+  const issued = Object.entries(view.installs);
+  if (!issued.length) parts.push(el('p', { class: 'muted small' }, 'Adding a machine gives you the command to run on it, with a one-time code. It installs the machine client: vp run, vp list and vp enroll; granting stays here.'));
+  for (const [name, line] of issued) {
+    parts.push(el('p', { class: 'small' }, 'On ', el('strong', {}, name), ', run this within an hour. Its code works once, from that machine only:'), cmd(line));
+  }
+  return el('div', { class: 'card panelbox' }, parts);
+}
+function cmd(text) {
+  return el('div', { class: 'cmd' }, el('code', {}, text),
+    el('button', { type: 'button', class: 'icon', 'aria-label': 'Copy', title: 'Copy', onclick: () => navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast('Copy failed; select the text instead', { bad: true })) }, '⧉'));
+}
+async function addMachine(name, button) {
+  button.disabled = true;
+  try {
+    const r = await post('/api/machine', new URLSearchParams({ name }));
+    view.installs[name] = r.install;
+    toast(`Added ${name}. Run its install command there; it turns green on its first request.`);
+    await load();
+    await loadTailnet();
+  } catch (e) {
+    report(e);
+    button.disabled = false;
+  }
+}
+
+async function newCode(name) {
+  view.menu = '';
+  if (!confirm(`New install command for ${name}? Its current token stops working at once, until it runs the new command.`)) return render();
+  try {
+    const r = await post('/api/machine/code', new URLSearchParams({ name }));
+    view.installs[name] = r.install;
+    view.adding = true;
+    toast(`New install command for ${name}; run it there within an hour.`);
+    await load();
+    await loadTailnet();
+  } catch (e) {
+    report(e);
+  }
+}
+
+function machineView() {
+  const m = state.machines.find((x) => x.name === view.machine);
+  const back = el('div', { class: 'bar' }, el('a', { href: '#/machines' }, '← Machines'));
+  if (!m) return [back, el('p', { class: 'muted' }, `No machine named ${view.machine}.`)];
+  const gs = state.grants.filter((g) => g.machine === m.name);
+  const live = gs.filter((g) => g.state === 'active');
+  const ended = gs.filter((g) => g.state !== 'active');
+  const s = seen(m);
+  const pickable = live.length > 1;
+  const picked = live.filter((g) => view.selected.has(g.id));
+  const going = view.revoking ? live.filter((g) => view.revoking.includes(g.id)) : [];
+  const ask = (ids) => {
+    view.confirm = '';
+    view.revoking = ids;
+    render();
+    document.querySelector('[data-key="confirm-revoke"]')?.focus();
+  };
+  const pick = (ids, on) => {
+    for (const id of ids) if (on) view.selected.add(id); else view.selected.delete(id);
+    view.revoking = null;
+    render();
+  };
+  const as = (g) => el('span', {}, grantChip(g), el('span', { class: 'muted' }, ' as '), el('span', { class: 'mono' }, g.var));
+  const item = (g) => {
+    const limited = g.state === 'active' && (g.rate || g.max_requests);
+    const b = state.budgets?.[g.id];
+    const known = limited && b?.available && b.rate === g.rate && b.max_requests === g.max_requests;
+    const use = known ? [g.max_requests ? `${b.requests} of ${g.max_requests} requests used` : '', g.rate ? `${b.window_requests} of ${g.rate} this minute` : ''].filter(Boolean).join(' · ') : '';
+    const warning = known && g.max_requests && b.requests >= g.max_requests ? 'At its request limit. Resets when the proxy restarts.'
+      : known && g.rate && b.window_requests >= g.rate ? `Next request allowed at ${when(b.retry_at).slice(11)}.` : '';
+    const lines = el('div', { class: 'lines' }, as(g),
+      el('span', { class: 'muted small' }, [grantWords(g), grantStatus(g), usedWords(g), use].filter(Boolean).join(' · ')));
+    const left = !pickable ? lines
+      : g.state === 'active'
+        ? el('label', { class: 'pick' }, el('input', { type: 'checkbox', 'data-key': 'pick-' + g.id, 'aria-label': `Select ${g.secret} as ${g.var}`, checked: view.selected.has(g.id),
+          onchange: (e) => pick([g.id], e.target.checked) }), lines)
+        : el('div', { class: 'pick' }, el('span', { class: 'pick-pad' }), lines);
+    return el('div', { class: 'row item' + (g.state === 'active' ? '' : ' ended') }, el('div', { class: 'lines' }, left,
+      limited && !known ? el('p', { class: 'muted small' }, "Request use unknown: the proxy didn't report it.") : null,
+      warning ? el('p', { class: 'callout warn small', 'data-budget': g.id }, warning) : null),
+      g.state === 'active'
+        ? el('button', { type: 'button', 'data-key': 'revoke-' + g.id, 'aria-label': `Revoke ${g.secret} on ${m.name}…`, onclick: () => ask([g.id]) }, 'Revoke…')
+        : null);
+  };
+  const all = el('input', { type: 'checkbox', 'data-key': 'pick-all', 'aria-label': 'Select all active grants', checked: picked.length === live.length,
+    onchange: (e) => pick(live.map((g) => g.id), e.target.checked) });
+  all.indeterminate = picked.length > 0 && picked.length < live.length;
+  const pickHead = pickable ? el('div', { class: 'row item head' },
+    el('label', { class: 'pick' }, all, el('span', {}, picked.length ? `${picked.length} of ${live.length} selected` : 'Select grants to revoke several at once')),
+    picked.length ? el('div', { class: 'bar' },
+      el('button', { type: 'button', class: 'link', 'data-key': 'pick-clear', onclick: () => pick(live.map((g) => g.id), false) }, 'Clear'),
+      el('button', { type: 'button', class: 'outline-danger', 'data-key': 'revoke-picked', onclick: () => ask(picked.map((g) => g.id)) },
+        picked.length === 1 ? 'Revoke…' : `Revoke ${picked.length}…`)) : null) : null;
+  const confirmGrants = () => {
+    const one = going.length === 1;
+    const real = going.filter((g) => g.mode === 'passthrough');
+    return el('div', { class: 'callout bad', role: 'alertdialog', 'aria-label': 'Confirm revoke' },
+      el('p', {}, one
+        ? [`Revoke ${going[0].secret} on ${m.name}? Programs there lose `, el('span', { class: 'mono' }, going[0].var), ' now, and the grant can\'t be brought back.']
+        : `Revoke ${going.length} grants on ${m.name}? Programs there lose these now, and these grants can't be brought back:`),
+      one ? null : el('ul', { class: 'losing' }, going.map((g) => el('li', {}, as(g)))),
+      realWarning(real),
+      el('div', { class: 'bar gap-top' },
+        el('button', { type: 'button', class: 'danger', 'data-key': 'confirm-revoke', onclick: (e) => revoke('grant', going.map((g) => g.id), e.currentTarget) }, one ? 'Revoke it' : `Revoke ${going.length}`),
+        el('button', { type: 'button', 'data-key': 'cancel-revoke', onclick: () => { view.revoking = null; render(); } }, 'Cancel')));
+  };
+  const recent = audit.rows.filter((x) => x.machine === m.name).slice(0, 6);
+  return [
+    back,
+    el('div', { class: 'title' },
+      el('div', { class: 'bar' }, dot(s ? s[0] : null), el('h1', {}, m.name)),
+      el('span', { class: 'muted' }, el('span', { class: 'mono' }, m.ips.join(', ')), s ? ' · ' + s[1] : '')),
+    el('div', { class: 'bar' }, el('h2', { class: 'grow' }, 'Secrets on this machine'),
+      el('button', { type: 'button', class: 'primary', 'data-key': 'grant-m', onclick: () => openSheet({ machine: m.name }) }, 'Grant a secret')),
+    el('div', { class: 'list' }, pickHead,
+      live.length ? live.map(item) : el('p', { class: 'empty' }, 'Holds no secrets. Programs here get nothing from vp run.'),
+      ended.length ? el('div', { class: 'row' }, el('button', { type: 'button', class: 'link', 'data-key': 'ended', onclick: () => { view.ended = !view.ended; render(); } },
+        (view.ended ? 'Hide ' : 'Show ') + plural(ended.length, 'ended grant'))) : null,
+      view.ended ? ended.map(item) : null),
+    going.length ? confirmGrants() : view.confirm === m.name
+      ? el('div', { class: 'callout bad' }, el('p', {}, `Revoke ${allGrants(live.length)} on ${m.name}? Programs there lose every secret now, and these grants can't be brought back.`),
+        el('div', { class: 'bar gap-top' },
+          el('button', { type: 'button', class: 'danger', 'data-key': 'confirm-all', onclick: (e) => revoke('machine', m.name, e.currentTarget) }, live.length === 1 ? 'Revoke it' : 'Revoke all'),
+          el('button', { type: 'button', 'data-key': 'cancel-all', onclick: () => { view.confirm = ''; render(); } }, 'Cancel')))
+      : el('div', { class: 'bar' }, el('span', { class: 'grow muted small' }, 'Lost this machine, or think it is compromised?'),
+        el('button', { type: 'button', class: 'outline-danger', 'data-key': 'revoke-all', disabled: !live.length, onclick: () => { view.revoking = null; view.confirm = m.name; render(); } },
+          live.length ? `Revoke ${allGrants(live.length)}…` : 'Nothing to revoke')),
+    el('div', { class: 'bar' }, el('h2', { class: 'grow' }, 'Recent activity'),
+      el('button', { type: 'button', class: 'link', onclick: () => { view.filter = 'all'; view.fmachine = m.name; view.fgrant = ''; go('activity'); } }, 'All activity')),
+    el('div', { class: 'list events' }, recent.length ? recent.map(eventRow) : el('p', { class: 'empty' }, 'Nothing yet.')),
+  ];
+}
+
+function secretsView() {
+  const live = active();
+  const real = live.filter((g) => g.mode === 'passthrough').length;
+  const notAdded = op.fields.filter((f) => f.ref);
+  const rows = state.secrets.map((s) => {
+    const gs = live.filter((g) => g.secret === s.name);
+    const open = view.secretRevoke === s.name && gs.length > 0;
+    return [el('div', { class: 'row item' },
+      el('div', { class: 'lines' }, el('strong', {}, s.name),
+        gs.length ? el('span', { class: 'chips' }, gs.map((g) => el('a', { class: 'chip', href: '#/machine/' + encodeURIComponent(g.machine), title: grantWords(g) }, g.machine, g.mode === 'passthrough' ? dot('warn') : null)))
+          : el('span', { class: 'muted small' }, 'No machine holds it')),
+      el('div', { class: 'bar' },
+        gs.length ? el('button', { type: 'button', class: 'outline-danger', 'data-key': 'revoke-s-' + s.name, 'aria-expanded': String(open), onclick: () => {
+          view.secretRevoke = open ? '' : s.name;
+          view.selected = new Set(open ? [] : gs.map((g) => g.id));
+          render();
+          document.querySelector('[data-key="confirm-revoke"]')?.focus();
+        } }, 'Revoke…') : null,
+        el('button', { type: 'button', 'data-key': 'grant-s-' + s.name, onclick: () => openSheet({ secret: 's:' + s.name }) }, 'Grant…'))),
+    open ? el('div', { class: 'row' }, secretRevokeBox(s, gs)) : null];
+  });
+  return [
+    el('div', { class: 'bar' },
+      el('span', { class: 'grow' }, live.length ? `${live.length - real} of ${plural(live.length, 'active grant')} hand out placeholders.` : 'No active grants.',
+        real ? el('span', { class: 'muted' }, ` ${real} ${real === 1 ? 'hands' : 'hand'} out a real value.`) : null),
+      el('button', { type: 'button', 'data-key': 'op-add', 'aria-expanded': String(view.opAdd), onclick: () => { view.opAdd = !view.opAdd; opForm = null; render(); } }, '+ Add from ' + storesWord())),
+    view.opAdd ? (opForm ||= opPanel(notAdded)) : null,
+    el('div', { class: 'list' }, rows.length ? rows.flat() : el('p', { class: 'empty' }, 'No secrets yet. Add one from ' + storesWord() + '.')),
+    ...notAddedByStore(notAdded).flatMap(([heading, fields]) => [el('h2', {}, heading),
+      el('div', { class: 'list' }, fields.map((f) => el('div', { class: 'row item' },
+        el('div', { class: 'lines' }, el('span', {}, f.name), el('span', { class: 'mono muted small' }, f.ref)),
+        el('button', { type: 'button', onclick: () => openSheet({ secret: 'r:' + f.ref }) }, 'Grant…'))))]),
+  ];
+}
+function secretRevokeBox(s, gs) {
+  const picked = gs.filter((g) => view.selected.has(g.id));
+  const real = picked.filter((g) => g.mode === 'passthrough');
+  const close = () => { view.secretRevoke = ''; view.selected.clear(); render(); };
+  return el('div', { class: 'callout bad', role: 'alertdialog', 'aria-label': `Revoke ${s.name}` },
+    el('p', {}, `Revoke ${s.name} on these machines? Programs there lose it now, and these grants can't be brought back. Untick any that should keep it.`),
+    el('ul', { class: 'losing picks' }, gs.map((g) => el('li', {}, el('label', { class: 'pick' },
+      el('input', { type: 'checkbox', 'data-key': 'pick-' + g.id, checked: view.selected.has(g.id),
+        onchange: (e) => { if (e.target.checked) view.selected.add(g.id); else view.selected.delete(g.id); render(); } }),
+      el('span', { class: view.selected.has(g.id) ? '' : 'muted' }, el('strong', {}, g.machine), view.selected.has(g.id) ? ' loses ' : ' keeps ',
+        el('span', { class: 'mono' }, g.var), g.mode === 'passthrough' ? ' (real value)' : ''))))),
+    realWarning(real),
+    el('div', { class: 'bar gap-top' },
+      el('button', { type: 'button', class: 'danger', 'data-key': 'confirm-revoke', disabled: !picked.length, onclick: (e) => revoke('grant', picked.map((g) => g.id), e.currentTarget) },
+        !picked.length ? 'Nothing picked' : picked.length === 1 ? `Revoke on ${picked[0].machine}` : `Revoke ${picked.length}`),
+      el('button', { type: 'button', 'data-key': 'cancel-revoke', onclick: close }, 'Cancel')));
+}
+function realWarning(real) {
+  if (!real.length) return null;
+  const where = [...new Set(real.map((g) => g.machine))];
+  const secrets = [...new Set(real.map((g) => g.secret))];
+  return el('p', { class: 'gap-top' }, `${secrets.join(', ')} ${secrets.length === 1 ? 'hands' : 'hand'} out the real value. Revoking stops new copies but doesn't take back ${where.length === 1 ? `one ${where[0]} already has` : 'copies those machines already have'}; rotate it in ${stores().length > 1 ? 'its store' : storesWord()} if that matters.`);
+}
+function oauthPaste(waiting) {
+  const url = el('input', { name: 'url', spellcheck: 'false', placeholder: 'http://127.0.0.1:8790/callback?code=…&state=…', 'data-key': 'oauth-url' });
+  const err = el('p', { class: 'error', role: 'alert' });
+  return el('form', { class: 'card panelbox', autocomplete: 'off', onsubmit: async (ev) => {
+    ev.preventDefault();
+    err.textContent = '';
+    try {
+      const r = await api('/api/oauth/paste', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url.value.trim() }) });
+      url.value = '';
+      toast(r.message);
+      await load();
+    } catch (e) {
+      if (e.message !== 'unauthorized') err.textContent = e.message;
+    }
+  } },
+  el('p', { class: 'muted small' }, `vp connect oauth2 ${waiting.join(', ')} waits for its sign-in. If the browser ended on a page that doesn't load, paste that page's address here.`),
+  el('div', { class: 'form-row' },
+    el('label', { class: 'field grow' }, 'Address the sign-in ended on', url),
+    el('button', { type: 'submit', class: 'primary' }, 'Finish sign-in')),
+  err);
+}
+function opPanel(notAdded) {
+  const field = el('select', { name: 'field', 'aria-label': storesWord() + ' field', 'data-key': 'op-field' },
+    el('option', { value: '' }, notAdded.length ? 'pick a field…' : 'none to add'), notAdded.map((f) => el('option', { value: f.ref }, f.name)));
+  const ref = el('input', { name: 'ref', spellcheck: 'false', placeholder: 'op://vault/item/field', 'data-key': 'op-ref' });
+  const name = el('input', { name: 'name', spellcheck: 'false', placeholder: 'e.g. openai-key', 'data-key': 'op-name' });
+  const err = el('p', { class: 'error', role: 'alert' });
+  field.addEventListener('change', () => {
+    const f = op.fields.find((x) => x.ref === field.value);
+    ref.value = !f ? '' : f.store === 'vault' ? f.ref + '#' : f.ref;
+    if (f) name.value = slug(f.name);
+    if (f && f.store === 'vault') { ref.focus(); ref.setSelectionRange(ref.value.length, ref.value.length); }
+  });
+  const multi = stores().length > 1;
+  const status = multi ? `${plural(op.fields.length, 'field')} in ${stores().map((s) => s.name).join(', ')}; ${notAdded.length} not added yet. A secret keeps only the reference; the value stays in its store.`
+    : !op.connected && !stores().length ? '1Password is not connected on this broker (VP_OP_VAULT). You can still paste a reference.'
+      : op.error ? '1Password listing failed: ' + op.error
+        : `${plural(op.fields.length, 'field')} in the ${op.connected ? 'vault' : 'store'}, ${notAdded.length} not added yet. A secret keeps only the reference; the value stays in ${storesWord()}.`;
+  return el('form', { class: 'card panelbox', autocomplete: 'off', onsubmit: async (ev) => {
+    ev.preventDefault();
+    err.textContent = '';
+    try {
+      const r = await post('/api/secret', new URLSearchParams({ name: name.value.trim(), ref: ref.value.trim() }));
+      view.opAdd = false;
+      opForm = null;
+      await loadOp();
+      await load();
+      toast(`Added ${r.secret}. Now grant it to a machine.`);
+      openSheet({ secret: 's:' + r.secret });
+    } catch (e) {
+      if (e.message !== 'unauthorized') err.textContent = e.message;
+    }
+  } },
+  el('p', { class: 'muted small' }, status),
+  el('div', { class: 'form-row' },
+    el('label', { class: 'field' }, storesWord().replace(/^a s/, 'S') + ' field', field),
+    el('label', { class: 'field grow' }, 'Reference', ref),
+    el('label', { class: 'field' }, 'Name', name),
+    el('button', { type: 'submit', class: 'primary' }, 'Add secret')),
+  err);
+}
+
+function askMethods(asked) {
+  const methods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'];
+  return asked && !methods.includes(asked) ? [...methods, asked] : methods;
+}
+function askView() {
+  const a = (state.asks || []).find((x) => x.id === view.ask);
+  const back = el('p', {}, el('a', { href: '#/machines' }, '← Machines'));
+  if (view.answered) {
+    const r = view.answered;
+    return [back, el('div', { class: 'card ask granted' },
+      el('div', { class: 'bar' }, dot(r.status === 'approved' ? 'ok' : null), el('h2', {}, r.status === 'approved' ? `${r.machine} has ${r.secret}` : 'Declined')),
+      el('p', {}, r.status === 'approved'
+        ? (r.widened ? `Grant ${r.grant} on ${r.machine} also allows this until ${when(r.expires)}; what it had before, and its expiry, are unchanged.` : `Grant ${r.grant} gives ${r.machine} ${r.var} until ${when(r.expires)}.`) + ' The agent picks it up when it retries; nothing to restart.'
+        : 'The machine sees that you declined and stops asking for this for an hour.'),
+      el('button', { type: 'button', class: 'primary wide', onclick: () => go('machines') }, 'Done'))];
+  }
+  if (!a) return [back, el('p', { class: 'empty' }, `There is no ask ${view.ask} any more: it was answered or expired more than a day ago.`)];
+  const head = [back, el('div', { class: 'title' }, el('h1', {}, askWords(a)),
+    el('span', { class: 'muted' }, `${a.kind === 'not_granted' ? 'Refused: no grant' : 'Refused: outside its grant\'s rules'} · ${ago(a.created)}${a.count > 1 ? ` · ${a.count} tries` : ''}`))];
+  if (a.status !== 'pending') {
+    return [...head, el('p', { class: 'callout' }, a.status === 'approved' ? `Approved ${ago(a.decided)} as grant ${a.grant}.` : a.status === 'declined' ? `Declined ${ago(a.decided)}.` : 'Expired unanswered. The machine asks again if it still needs it.')];
+  }
+  const p = a.proposal;
+  const ttls = [['15m', '15 min'], ['1h', '1 hour'], ['4h', '4 hours'], ['1d', '1 day']];
+  const f = el('form', { class: 'card ask', id: 'ask-form', autocomplete: 'off' });
+  const secretField = a.secret ? null : el('label', { class: 'field' }, 'Secret', el('select', { name: 'secret', required: true },
+    option('', 'a secret…', ''), ...state.secrets.map((s) => option(s.name, s.name, ''))));
+  const keep = p.keep ? el('p', { class: 'muted small' }, `It keeps what it has (${p.keep}) and its expiry. This adds one rule that ends by itself.`) : null;
+  f.append(...[
+    p.other_host ? el('p', { class: 'callout warn' }, `Its grant is for another host. This would let ${a.machine} send ${a.var} to ${p.host} as well.`) : null,
+    secretField,
+    el('label', { class: 'field' }, 'Host', el('input', { name: 'host', value: p.host, required: true, spellcheck: 'false', placeholder: 'api.example.com' })),
+    keep,
+    el('div', { class: 'field' }, el('span', {}, p.keep ? 'And allow' : 'Allow'),
+      el('div', { class: 'form-row' },
+        el('select', { name: 'method', 'aria-label': 'Method' }, option('', 'no method', p.method), ...askMethods(p.method).map((m) => option(m, m, p.method))),
+        el('input', { name: 'path', value: p.path, spellcheck: 'false', placeholder: '/v1/exact/path', 'aria-label': 'Path' })),
+      el('small', { class: 'muted' }, p.path ? 'Just this path, as the machine asked. /x/* widens it to /x and below.' : 'Name the path; /x/* means /x and below.')),
+    el('div', { class: 'field' }, el('span', {}, 'For'),
+      el('div', { class: 'chips-choice', role: 'radiogroup', 'aria-label': 'For' },
+        ttls.map(([v, t]) => el('label', {}, el('input', { type: 'radio', name: 'ttl', value: v, checked: v === state.ask_ttl }), el('span', {}, t))))),
+    el('p', { class: 'muted small' }, `A placeholder grant: ${a.machine} never gets the real value, and the grant ends by itself.`),
+    el('button', { type: 'submit', class: 'primary wide', 'data-key': 'ask-approve' }, `Approve for ${a.machine}`),
+    el('button', { type: 'button', class: 'wide', 'data-key': 'ask-decline', onclick: (e) => answerAsk(a, 'decline', e.currentTarget) }, 'Decline'),
+    el('p', { id: 'ask-error', class: 'error', role: 'alert' })].filter(Boolean));
+  f.addEventListener('submit', (e) => { e.preventDefault(); answerAsk(a, 'approve', f.querySelector('button[type=submit]')); });
+  return [...head, f];
+}
+async function answerAsk(a, action, button) {
+  const f = $('#ask-form');
+  const q = new URLSearchParams({ id: a.id, action });
+  if (action === 'approve') {
+    for (const k of ['secret', 'host', 'method', 'path']) if (f.elements[k] && f.elements[k].value.trim()) q.set(k, f.elements[k].value.trim());
+    q.set('ttl', (f.querySelector('input[name=ttl]:checked') || {}).value || state.ask_ttl);
+  }
+  button.disabled = true;
+  try {
+    view.answered = await post('/api/ask', q);
+    await load();
+  } catch (e) {
+    if (e.message !== 'unauthorized') $('#ask-error').textContent = e.message;
+    button.disabled = false;
+  }
+}
+
+function usageView() {
+  const u = audit.usage;
+  const out = [el('h1', {}, 'Request usage')];
+  if (!u?.available) return [...out, el('p', { class: 'callout warn' }, 'Usage unknown. No readable proxy history is available; missing history is not zero use.')];
+  const utc = (t) => new Date(t * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const since = view.usageDays === 1 ? Math.floor(u.as_of / 86400) * 86400 : u.since;
+  const names = [...new Set([...u.machines.map((r) => r.machine), ...(view.usageMachine ? [view.usageMachine] : [])])].sort();
+  const ids = [...new Set([...u.grants.filter((r) => !view.usageMachine || r.machine === view.usageMachine).map((r) => r.grant), ...(view.usageGrant ? [view.usageGrant] : [])])].sort();
+  const select = (key, label, values, change) => el('select', { 'aria-label': label, 'data-key': key, onchange: change }, values);
+  out.push(el('div', { class: 'bar usage-filters' },
+    select('usage-days', 'Usage period', [el('option', { value: '1', selected: view.usageDays === 1 }, 'Today (UTC)'), el('option', { value: '7', selected: view.usageDays === 7 }, 'Last 7 UTC days')], (e) => { view.usageDays = Number(e.target.value); render(); }),
+    select('usage-machine', 'Usage machine', [el('option', { value: '' }, 'All machines'), ...names.map((n) => el('option', { value: n, selected: n === view.usageMachine }, n))], (e) => { view.usageMachine = e.target.value; view.usageGrant = ''; render(); }),
+    select('usage-grant', 'Usage grant', [el('option', { value: '' }, 'All grants'), ...ids.map((id) => el('option', { value: id, selected: id === view.usageGrant }, id))], (e) => { view.usageGrant = e.target.value; render(); })));
+  out.push(el('p', { class: 'muted small' }, `From retained proxy logs${u.first ? ' since ' + utc(Math.max(since, u.first)) : ''}. Older requests aren't counted.`));
+  if (u.skipped) out.push(el('p', { class: 'muted small' }, `${u.skipped} unreadable request records skipped.`));
+  if (u.partial) out.push(el('p', { class: 'muted small' }, `${u.partial} unfinished request records deferred.`));
+  out.push(el('p', { class: 'muted small' }, 'Grant-related requests only; outcomes can overlap.'));
+  const keep = (r) => r.hour >= since && (!view.usageMachine || r.machine === view.usageMachine) && (!view.usageGrant || r.grant === view.usageGrant);
+  const grantRows = u.grants.filter(keep);
+  const machineRows = view.usageGrant ? grantRows : u.machines.filter(keep);
+  const words = (r) => `${r.requests} requests · ${r.swapped} swapped · ${r.rejected} rejected · ${r.outside_rules} outside rules`;
+  const groups = (rows, grant) => {
+    const grouped = new Map();
+    for (const r of rows) {
+      const key = grant ? r.grant : r.machine;
+      if (!grouped.has(key)) grouped.set(key, { ...r, requests: 0, swapped: 0, rejected: 0, outside_rules: 0, hours: [] });
+      const total = grouped.get(key);
+      for (const k of ['requests', 'swapped', 'rejected', 'outside_rules']) total[k] += r[k];
+      total.hours.push(r);
+    }
+    return [...grouped.entries()].map(([key, r]) => {
+      const g = grant && state.grants.find((g) => g.id === r.grant);
+      return el('div', { class: 'card usage-group' },
+        el('h3', {}, grant ? `${g?.secret || 'Historical grant'} · ${r.grant}` : r.machine),
+        el('p', { 'data-usage-counts': key }, words(r)),
+        g ? el('p', { class: 'muted small' }, `Granted to ${g.machine}`) : null,
+        !grant && state.machines.find((m) => m.name === r.machine)?.seen ? el('p', { class: 'muted small' }, `Last seen ${when(state.machines.find((m) => m.name === r.machine).seen)}`) : null,
+        g?.used ? el('p', { class: 'muted small' }, `Last used ${when(g.used)}`) : null,
+        el('details', { 'data-usage-key': (grant ? 'grant-' : 'machine-') + key },
+          el('summary', { 'data-key': 'hours-' + key }, grant ? 'Hourly requests by caller (UTC)' : 'Hours with retained requests (UTC)'),
+          r.hours.map((h) => el('p', { class: 'small' }, `${utc(h.hour)} · ${grant ? h.machine + ' · ' : ''}${words(h)}`))));
+    });
+  };
+  if (!grantRows.length) out.push(el('p', { class: 'muted' }, 'No matching grant-related requests in retained history for this window.'));
+  else out.push(el('h2', {}, 'By machine'), ...groups(machineRows, false), el('h2', {}, 'By grant'), ...groups(grantRows, true));
+  return out;
+}
+
+function activityView() {
+  let rows = audit.rows;
+  if (view.fmachine) rows = rows.filter((x) => x.machine === view.fmachine);
+  if (view.fgrant) rows = rows.filter((x) => x.grant === view.fgrant);
+  if (view.filter === 'problems') rows = rows.filter(problemOf);
+  if (view.filter === 'changes') rows = rows.filter((x) => ['issued', 'revoked', 'expired', 'released'].includes(x.event));
+  const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Show' }, [['all', 'Everything'], ['problems', 'Problems'], ['changes', 'Grant changes']].map(([v, t]) =>
+    el('button', { type: 'button', 'aria-pressed': String(view.filter === v), 'data-key': 'f-' + v, onclick: () => { view.filter = v; render(); } }, t)));
+  const names = [...new Set([...state.machines.map((m) => m.name), ...audit.rows.map((x) => x.machine)])].filter(Boolean).sort();
+  const pick = el('select', { 'aria-label': 'Machine', 'data-key': 'f-machine', onchange: (e) => { view.fmachine = e.target.value; render(); } },
+    el('option', { value: '' }, 'All machines'), names.map((n) => el('option', { value: n, selected: n === view.fmachine }, n)));
+  const out = [el('div', { class: 'bar' }, seg, el('span', { class: 'grow' }), pick,
+    view.fgrant ? el('button', { type: 'button', onclick: () => { view.fgrant = ''; render(); } }, `Grant ${view.fgrant} ✕`) : null)];
+  const problems = view.filter === 'all' && !view.fgrant ? rows.filter((x) => problemOf(x) && state.now - x.time < 86400).slice(0, 5) : [];
+  if (problems.length) out.push(el('h2', {}, 'Needs a look'), el('div', { class: 'list events' }, problems.map(eventRow)));
+  if (!rows.length) out.push(el('p', { class: 'muted' }, view.filter === 'problems' ? 'No problems. Every request a grant covered went through.' : 'Nothing here yet.'));
+  let day = '';
+  let list = null;
+  for (const x of rows) {
+    const d = new Date(x.time * 1000).toDateString();
+    if (d !== day) {
+      day = d;
+      out.push(el('p', { class: 'day' }, d === new Date(state.now * 1000).toDateString() ? 'Today' : d));
+      list = el('div', { class: 'list events' });
+      out.push(list);
+    }
+    list.append(eventRow(x));
+  }
+  if (audit.total > audit.rows.length) out.push(el('p', { class: 'muted small' }, `Showing the newest ${audit.rows.length} of ${audit.total} events. vp audit on the broker has them all.`));
+  return out;
+}
+
+function brokerView() {
+  const b = state.backup;
+  const rows = [];
+  const row = (tone, title, ...detail) => rows.push(el('div', { class: 'row' }, dot(tone), el('span', {}, title), el('span'), el('span', { class: 'detail' }, ...detail)));
+  const last = b.ok ? `Last good backup ${ago(b.ok)}` : 'No backup has worked yet';
+  if (b.state === 'failed') row('bad', 'Backup failed', `${ago(b.finished)}: `, el('span', { class: 'mono' }, b.error), `. ${last}.`);
+  else if (b.state === 'stale') row('bad', 'Backups have stopped', `${last}. Check vp-backup.timer on the broker.`);
+  else if (b.state === 'off') row('bad', 'Backups are off', 'On the broker run ', el('code', {}, 'vp backup init --key FILE'), ', then keep FILE off the broker (in 1Password).');
+  else if (b.state === 'never') row('warn', 'No backup has run yet', 'vp-backup.timer runs one every hour.');
+  else if (b.state === 'local') row('warn', 'Backups stay on this broker', `${last}. Set `, el('code', {}, 'VP_BACKUP_TO'), ' in /etc/vp/broker.env to another machine (', el('code', {}, 'nas:vp-backups'), ') or a bucket.');
+  else row('ok', 'Backups OK', `${last} (${b.file})${b.to ? ', copied to ' + b.to : ''}.`);
+  if (b.key) row('warn', 'The backup key is still on the broker', 'Save ', el('code', {}, b.key), ' in 1Password, then delete it from the broker (', el('code', {}, `sudo shred -u ${b.key}`), '). No backup restores without it.');
+  const u = state.update;
+  if (u) {
+    const auto = !u.available ? 'Automatic updates aren\'t available on this install (no pinned release key); run the install line again to upgrade.'
+      : u.auto ? 'Automatic updates are on: a newer signed release is installed within a day, and rolled back by itself if the broker fails its check. Turn off: '
+      : 'Automatic updates are off. Turn on: ';
+    const cmd = u.available ? el('code', {}, u.auto ? 'vp update off' : 'vp update on') : null;
+    const last = u.result ? ` Last update: ${u.result}${u.at ? ' (' + ago(u.at) + ')' : ''}.` : '';
+    if (u.newer) row('warn', `vp ${u.version || 'broker-' + u.latest} is out`, auto, cmd, last);
+    else row(u.error ? null : 'ok', u.checked ? 'vp is up to date' : 'Version not checked yet', u.error ? `Last check failed: ${u.error}. ` : '', auto, cmd, last);
+  }
+  const h = state.health;
+  if (h && h.proxy) row(h.proxy.ok ? 'ok' : 'bad', h.proxy.state === 'paused' ? 'Every grant is paused' : h.proxy.state === 'saved_not_live' ? 'Changes saved but not live' : h.proxy.ok ? 'Proxy running' : 'Proxy not up to date', h.proxy.error || (h.proxy.reloaded ? `Config reloaded ${ago(h.proxy.reloaded)}` : ''), ` · ${plural(active().length, 'active grant')}`);
+  const opc = h && h.op ? h.op : { connected: op.connected, error: op.error };
+  row(opc.error ? 'bad' : opc.connected ? 'ok' : null, opc.connected ? '1Password connected' : '1Password not connected',
+    opc.error || (opc.connected ? `${opc.vault ? 'Vault ' + opc.vault + ' · ' : ''}${plural(op.fields.length, 'field')}, ${op.fields.filter((f) => f.secret).length} added as secrets` : 'Set OP_SERVICE_ACCOUNT_TOKEN and VP_OP_VAULT in /etc/vp/broker.env.'));
+  for (const s of stores().filter((s) => s.scheme !== 'op')) row(s.error ? 'bad' : 'ok', `${s.name} connected`, s.error || `${s.label}${s.active ? ' · active: new OAuth connections go here' : ''}`);
+  if (stores().length > 1 && stores().some((s) => s.scheme === 'op' && s.active)) row(null, '1Password is the active store', 'New OAuth connections go there. vp store switch moves everything to another store.');
+  for (const o of (h && h.oauth) || []) row(o.error ? 'bad' : 'ok', `${o.name}: signed in${o.login ? ' as ' + o.login : ''}`, o.error || (o.expires ? `Renews by itself; current token valid for ${dur(o.expires - state.now)}` : ''));
+  const waiting = (h && h.oauth_waiting) || [];
+  if (waiting.length) rows.push(oauthPaste(waiting));
+  row(null, 'This page', state.owner && state.owner.via === 'tailnet' ? `Signed in as ${state.owner.login} through the tailnet. ` : 'Signed in with the owner token. ', 'Machines never reach it.');
+  return [el('div', { class: 'list events' }, rows),
+    el('div', { class: 'bar' }, el('span', { class: 'grow' }),
+      token ? el('button', { type: 'button', onclick: () => { localStorage.removeItem(KEY); token = ''; showLogin('Signed out.'); } }, 'Sign out') : null)];
+}
+
+const RUN_VARS = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy', 'VP_CATALOG', 'VP_TOKEN',
+  'NODE_USE_ENV_PROXY', 'NODE_EXTRA_CA_CERTS', 'DENO_CERT', 'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE',
+  'CURL_CA_BUNDLE', 'GIT_SSL_CAINFO', 'AWS_CA_BUNDLE', 'CODEX_CA_CERTIFICATE'];
+const SHELL_VARS = ['_', 'BASHOPTS', 'BASH_VERSINFO', 'EUID', 'PPID', 'SHELLOPTS', 'UID'];
+const HIJACK_VARS = ['PATH', 'HOME', 'SHELL', 'ENV', 'BASH_ENV', 'BASH_LOADABLES_PATH', 'BASH_XTRACEFD', 'BASH_COMPAT',
+  'PROMPT_COMMAND', 'PS1', 'PS2', 'PS3', 'PS4', 'IFS', 'CDPATH', 'FPATH', 'ZDOTDIR', 'HISTFILE', 'INPUTRC',
+  'GLOBIGNORE', 'EXECIGNORE', 'EDITOR', 'VISUAL', 'FCEDIT', 'PAGER', 'MANPAGER', 'BROWSER', 'LESSOPEN',
+  'LESSCLOSE', 'SUDO_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'SSH_AUTH_SOCK', 'GCONV_PATH', 'LOCPATH',
+  'NLSPATH', 'HOSTALIASES', 'RES_OPTIONS', 'LOCALDOMAIN', 'GLIBC_TUNABLES', 'NODE_OPTIONS', 'NODE_PATH',
+  'NODE_REPL_EXTERNAL_MODULE', 'NODE_TLS_REJECT_UNAUTHORIZED', 'ELECTRON_RUN_AS_NODE', 'DENO_DIR',
+  'DENO_TLS_CA_STORE', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'JAVA_OPTS', 'JAVA_HOME',
+  'CLASSPATH', 'MAVEN_OPTS', 'GRADLE_OPTS', 'GRADLE_USER_HOME', 'SBT_OPTS', 'GEM_HOME', 'GEM_PATH',
+  'BUNDLE_GEMFILE', 'PHPRC', 'PHP_INI_SCAN_DIR', 'GOFLAGS', 'GOTOOLCHAIN', 'GOROOT', 'GOPATH', 'GOENV',
+  'GOEXPERIMENT', 'GODEBUG', 'GOINSECURE', 'GONOSUMDB', 'GONOSUMCHECK', 'GOSUMDB', 'GOPRIVATE', 'GONOPROXY',
+  'RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'RUSTDOCFLAGS', 'RUSTUP_HOME',
+  'RUSTUP_TOOLCHAIN', 'CARGO_HOME', 'CARGO_BUILD_RUSTC', 'CARGO_BUILD_RUSTC_WRAPPER', 'CARGO_BUILD_RUSTFLAGS',
+  'CARGO_HTTP_CAINFO', 'CC', 'CXX', 'AR', 'LD', 'CFLAGS', 'CXXFLAGS', 'CPPFLAGS', 'LDFLAGS', 'MAKE',
+  'MAKEFLAGS', 'YARN_RC_FILENAME', 'PIP_CONFIG_FILE', 'PIP_CERT', 'PIP_TRUSTED_HOST', 'UV_CONFIG_FILE',
+  'UV_INSECURE_HOST', 'SSL_CERT_DIR', 'SSLKEYLOGFILE', 'OPENSSL_CONF', 'OPENSSL_MODULES', 'OPENSSL_ENGINES',
+  'CURL_HOME', 'WGETRC', 'NETRC', 'GRPC_DEFAULT_SSL_ROOTS_FILE_PATH', 'HTTPLIB2_CA_CERTS', 'NIX_SSL_CERT_FILE',
+  'SOCKS_SERVER', 'SOCKS5_SERVER', 'KUBECONFIG', 'DOCKER_HOST', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH',
+  'AWS_CONFIG_FILE', 'AWS_SHARED_CREDENTIALS_FILE', 'AWS_ENDPOINT_URL', 'BOTO_CONFIG', 'CLOUDSDK_CONFIG',
+  'GNUPGHOME'];
+const HIJACK_PREFIXES = ['LD_', 'DYLD_', 'GIT_', 'PYTHON', 'PERL', 'RUBY', 'CGO_', 'NPM_CONFIG_', 'XDG_', 'AWS_ENDPOINT_URL_',
+  'BASH_FUNC_'];
+const hijacks = (name) => { const up = name.toUpperCase(); return HIJACK_VARS.includes(up) || HIJACK_PREFIXES.some((p) => up.startsWith(p)) || up.endsWith('_PROXY'); };
+const PASSTHROUGH_SUFFIXES = ['_KEY', '_TOKEN', '_SECRET', '_PASSWORD'];
+const PASSTHROUGH_NAMES = ['PIP_INDEX_URL', 'PIP_EXTRA_INDEX_URL', 'UV_INDEX_URL', 'UV_EXTRA_INDEX_URL', 'UV_DEFAULT_INDEX', 'GOPROXY'];
+const passthroughProblem = (name) => (PASSTHROUGH_NAMES.includes(name.toUpperCase()) || PASSTHROUGH_SUFFIXES.some((s) => name.length > s.length && name.toUpperCase().endsWith(s))) ? ''
+  : `${name} would hold the real value, and only names shaped like a credential may: ending in _KEY, _TOKEN, _SECRET or _PASSWORD, or a package index URL (${PASSTHROUGH_NAMES.join(', ')}). A program may run, load or trust what any other variable holds, so the real value could run as code. Use such a name, or, only if every program on the machine reads ${name} as nothing but a credential, grant it on the broker with vp grant --unsafe-passthrough-name`;
+const fallbackVar = (secret) => secret.toUpperCase().replace(/-/g, '_');
+function varProblem(name) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || name.length > 128) return `${JSON.stringify(name)} is not a valid variable name: use letters, digits and _, not starting with a digit, such as STRIPE_SECRET_KEY`;
+  if (SHELL_VARS.includes(name)) return `${name} is one bash sets itself, so programs started from bash never see the grant's value; pick another variable name`;
+  if (RUN_VARS.includes(name) || name.startsWith('VP_')) return `${name} is set by vp run itself (the proxy, its CA and vp's own VP_* variables); pick another variable name`;
+  if (hijacks(name)) return `${name} changes what a program runs, loads or trusts, or where it connects (shell, loader, runtime, compiler, git, TLS or proxy settings), so a secret's value doesn't belong in it; pick another variable name`;
+  return '';
+}
+
+function slug(name) {
+  const parts = name.split(' › ');
+  return (parts.length > 1 ? parts.slice(1) : parts).join(' ').toLowerCase()
+    .normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'secret';
+}
+const notAdded = () => op.fields.filter((f) => f.ref);
+const stores = () => (state && state.health && state.health.stores) || [];
+const storeName = (scheme) => (stores().find((s) => s.scheme === scheme) || {}).name || (scheme === 'op' || !scheme ? '1Password' : scheme);
+const storesWord = () => (stores().length > 1 ? 'a secret store' : storeName(stores()[0] && stores()[0].scheme));
+const notAddedByStore = (fields) => [...new Set(fields.map((f) => f.store || 'op'))].map((sc) => [`In ${storeName(sc)}, not added yet`, fields.filter((f) => (f.store || 'op') === sc)]);
+const form = () => $('#grant-form').elements;
+const preset = () => state.providers.find((p) => p.name === form().provider.value);
+function option(value, label, selected) {
+  return el('option', { value, selected: value === selected }, label);
+}
+function fillSelect(sel, groups) {
+  const cur = sel.value;
+  sel.replaceChildren(...groups.filter(([, opts]) => opts.length).map(([label, opts]) => {
+    const items = opts.map(([v, t]) => option(v, t, cur));
+    return label ? el('optgroup', { label }, items) : items;
+  }).flat());
+  if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
+}
+function secretName() {
+  const f = form();
+  return f.secret.value.startsWith('r:') ? (notAdded().find((x) => 'r:' + x.ref === f.secret.value)?.name || '') : f.secret.value.slice(2);
+}
+function guessPreset() {
+  const f = form();
+  if (f.provider.dataset.touched) return;
+  const words = secretName().toLowerCase().split(/[^a-z0-9]+/);
+  const p = state.providers.find((p) => words.includes(p.name));
+  f.provider.value = p ? p.name : '';
+}
+function fillSheet() {
+  const f = form();
+  fillSelect(f.machine, [[null, [['', 'a machine…'], ...state.machines.map((m) => [m.name, m.name])]]]);
+  if (!f.machine.value && state.machines.length === 1) f.machine.value = state.machines[0].name;
+  fillSelect(f.secret, [
+    [null, [['', 'a secret…']]],
+    ['Secrets', state.secrets.map((s) => ['s:' + s.name, s.name])],
+    ...notAddedByStore(notAdded()).map(([heading, fields]) => [heading.replace(/^In /, ''), fields.map((x) => ['r:' + x.ref, x.name])]),
+  ]);
+  if (!f.provider.options.length) {
+    fillSelect(f.provider, [[null, [['', 'Custom host and rules']]], ['Provider preset', state.providers.map((p) => [p.name, `${cap(p.name)} preset`])]]);
+  }
+}
+function openSheet(pick, fromLink = '') {
+  const gf = $('#grant-form');
+  gf.reset();
+  for (const k of ['provider', 'secret_name']) delete gf.elements[k].dataset.touched;
+  view.menu = '';
+  fillSheet();
+  const f = form();
+  for (const [k, v] of Object.entries(pick)) if (v) f[k].value = v;
+  guessPreset();
+  $('#rules').open = false;
+  $('#grant-error').textContent = '';
+  const link = $('#from-link');
+  link.hidden = !fromLink;
+  link.textContent = fromLink;
+  $('#granted').hidden = true;
+  gf.hidden = false;
+  $('#sheet').hidden = false;
+  syncSheet();
+  (f.machine.value ? (f.secret.value ? gf.querySelector('button[type=submit]') : f.secret) : f.machine).focus();
+}
+function closeSheet() {
+  $('#sheet').hidden = true;
+}
+function syncSheet() {
+  const f = form();
+  const fromOp = f.secret.value.startsWith('r:');
+  $('#as-name').hidden = !fromOp;
+  if (fromOp && !f.secret_name.dataset.touched) f.secret_name.value = slug(secretName());
+  const real = f.mode.value === 'passthrough';
+  const p = preset();
+  const machine = f.machine.value || 'the machine';
+  const secret = fromOp ? f.secret_name.value : f.secret.value.slice(2);
+  const variable = f.var.value.trim() || (!real && p ? p.var : fallbackVar(secret || 'SECRET_NAME'));
+  f.var.placeholder = !real && p ? p.var : fallbackVar(secret || 'SECRET_NAME');
+  const problem = f.secret.value ? (varProblem(variable) || (real ? passthroughProblem(variable) : '')) : '';
+  f.var.setCustomValidity(problem && f.var.value.trim() ? problem : '');
+  f.provider.closest('label').hidden = real;
+  f.host.closest('label').hidden = real;
+  $('#custom-rules').hidden = real || !!p;
+  $('#header-field').hidden = real;
+  $('#read-only-field').hidden = real || !p;
+  f.host.required = !real && !p;
+  f.host.placeholder = p ? p.host : 'api.example.com';
+  f.header.placeholder = p ? p.placement.replace(/ header$/, '') : 'Authorization';
+
+  const summary = $('#summary');
+  if (!f.secret.value) {
+    summary.replaceChildren();
+  } else if (problem) {
+    summary.replaceChildren(el('span', {}, problem + (f.var.value.trim() ? '.' : `. Name the variable programs read under Variable.`)));
+  } else if (real) {
+    summary.replaceChildren(el('span', {}, `${machine} gets the real value in `, el('span', { class: 'mono' }, variable), '.'),
+      el('span', { class: 'muted small' }, 'Use this only for secrets a program uses itself, such as webhook or signing secrets. API keys work better as placeholders.'));
+  } else {
+    const host = f.host.value.trim() || (p && p.host) || '';
+    let rules;
+    if (p) rules = `${cap(p.name)}${f.read_only.checked ? ' read-only' : ' preset'}: ` + rulesWords(host, f.read_only.checked ? p.read_only : p.rules);
+    else {
+      const ms = [...document.querySelectorAll('#grant-form input[name=method]:checked')].map((m) => m.value);
+      const ps = f.paths.value.split('\n').map((s) => s.trim()).filter(Boolean);
+      rules = host ? 'Custom: ' + rulesWords(host, `${ms.length ? ms.join(',') : '*'} ${ps.length ? ps.join(',') : '*'}`) : 'Custom rules: name a host under Edit rules.';
+    }
+    summary.replaceChildren(
+      el('span', {}, `Programs on ${machine} get a placeholder in `, el('span', { class: 'mono' }, variable), `. The broker swaps in the real value only on requests these rules allow.`),
+      el('span', { class: 'muted small' }, rules));
+  }
+  const warn = $('#real-warning');
+  warn.hidden = !real;
+  warn.textContent = `Root on ${machine} can read the real value. Revoking stops new copies but doesn't take this one back; if ${machine} is compromised, rotate the secret in 1Password.`;
+  $('#mode-switch').textContent = real ? 'Use a placeholder instead' : 'Hand over the real value instead…';
+  const submit = $('#grant-form button[type=submit]');
+  submit.className = (real ? 'danger' : 'primary') + ' wide';
+  submit.textContent = real ? `Give ${machine} the real value` : `Grant ${secret || 'the secret'} to ${machine}`;
+}
+
+async function createGrant(ev) {
+  ev.preventDefault();
+  const gf = ev.currentTarget;
+  const f = gf.elements;
+  const button = gf.querySelector('button[type=submit]');
+  $('#grant-error').textContent = '';
+  button.disabled = true;
+  try {
+    let secret = f.secret.value.slice(2);
+    if (f.secret.value.startsWith('r:')) {
+      secret = (await post('/api/secret', new URLSearchParams({ name: f.secret_name.value.trim(), ref: secret }))).secret;
+      await loadOp();
+      await load();
+      delete f.secret_name.dataset.touched;
+      fillSheet();
+      f.secret.value = 's:' + secret;
+    }
+    const q = new URLSearchParams({ secret, machine: f.machine.value, mode: f.mode.value, ttl: f.ttl.value, var: f.var.value.trim() });
+    if (f.mode.value === 'proxy') {
+      q.set('host', f.host.value.trim());
+      q.set('header', f.header.value.trim());
+      if (preset()) {
+        q.set('provider', preset().name);
+        if (f.read_only.checked) q.set('read_only', '1');
+      } else {
+        for (const m of gf.querySelectorAll('input[name=method]:checked')) q.append('method', m.value);
+        for (const p of f.paths.value.split('\n').map((s) => s.trim()).filter(Boolean)) q.append('path', p);
+      }
+    }
+    const g = await post('/api/grant', q);
+    gf.hidden = true;
+    const done = $('#granted');
+    done.hidden = false;
+    done.replaceChildren(el('div', { class: 'granted' },
+      el('div', { class: 'bar' }, dot('ok'), el('h2', {}, `${g.machine} has ${g.secret}`)),
+      el('p', {}, g.mode === 'passthrough'
+        ? `The next vp run on ${g.machine} gets the real value in ${g.var}.`
+        : `Programs started with vp run on ${g.machine} now get a placeholder in ${g.var}. Already running? Restart them.`),
+      g.replaces ? el('p', { class: 'muted' }, `It replaces grant ${g.replaces} for ${g.var}, which is revoked: its placeholder stopped working.`) : null,
+      el('div', { class: 'bar' },
+        el('button', { type: 'button', onclick: () => openSheet({ machine: g.machine }) }, 'Grant another'),
+        el('button', { type: 'button', class: 'primary', onclick: closeSheet }, 'Done'))));
+    done.querySelector('button.primary').focus();
+    await load();
+  } catch (e) {
+    if (e.message !== 'unauthorized') $('#grant-error').textContent = e.message;
+    await load().catch(report);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function loadOp() {
+  op = await api('/api/op');
+}
+async function load() {
+  state = await api('/api/state');
+  audit = await api('/api/audit').catch((e) => { audit = { rows: [], total: 0 }; render(); throw e; });
+  $('#nav').hidden = false;
+  if (!$('#sheet').hidden && !$('#grant-form').hidden) { fillSheet(); syncSheet(); }
+  render();
+}
+
+function showLogin(msg = '') {
+  $('#app').hidden = true;
+  $('#nav').hidden = true;
+  $('#health').hidden = true;
+  $('#login').hidden = false;
+  $('#login-error').textContent = msg;
+  $('#token').focus();
+}
+
+async function start() {
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  try {
+    await loadOp().catch((e) => { if (e.message === 'unauthorized') throw e; report(e); });
+    await load();
+  } catch (e) {
+    return report(e);
+  }
+  if (pendingGrant) {
+    const { machine, secret } = pendingGrant;
+    pendingGrant = null;
+    const known = state.secrets.some((s) => s.name === secret);
+    openSheet({ machine: state.machines.some((m) => m.name === machine) ? machine : '', secret: known ? 's:' + secret : '' },
+      `Opened from a grant link for ${secret || 'a secret'} on ${machine || 'a machine'}, such as one vp run printed there. Only the machine and the secret come from the link; check them, then grant or close.` +
+      (secret && !known ? ` There is no secret named ${secret}; pick one.` : ''));
+  }
+}
+
+function takeToken() {
+  const m = location.hash.match(/token=([0-9a-fA-F]+)/);
+  if (!m) return false;
+  localStorage.setItem(KEY, m[1]);
+  history.replaceState(null, '', location.pathname + location.search);
+  return true;
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  $('#host').textContent = location.host;
+  takeToken();
+  if (location.pathname === '/grant') {
+    const q = new URLSearchParams(location.search);
+    pendingGrant = { machine: q.get('machine') || '', secret: q.get('secret') || '' };
+    history.replaceState(null, '', '/#/machines');
+  }
+  if (location.pathname === '/ask') {
+    const id = new URLSearchParams(location.search).get('id') || '';
+    history.replaceState(null, '', '/#/ask/' + encodeURIComponent(id));
+  }
+  token = localStorage.getItem(KEY) || '';
+  const setup = location.pathname === '/setup';
+  $('#login').addEventListener('submit', (e) => {
+    e.preventDefault();
+    token = $('#token').value.trim();
+    localStorage.setItem(KEY, token);
+    $('#token').value = '';
+    if (setup) setupStart(); else start();
+  });
+  if (setup) return setupStart();
+  const gf = $('#grant-form');
+  gf.addEventListener('change', (e) => {
+    if (e.target.name === 'provider') e.target.dataset.touched = '1';
+    if (e.target.name === 'secret') guessPreset();
+    syncSheet();
+  });
+  gf.addEventListener('input', (e) => { if (e.target.name === 'secret_name') e.target.dataset.touched = '1'; syncSheet(); });
+  gf.addEventListener('submit', createGrant);
+  gf.addEventListener('invalid', (e) => {
+    const rules = e.target.closest('details');
+    if (!rules || rules.open) return;
+    rules.open = true;
+    e.target.focus();
+    $('#grant-error').textContent = `${e.target.closest('label').firstChild.textContent.trim()}: ${e.target.validationMessage}`;
+  }, true);
+  $('#mode-switch').addEventListener('click', () => {
+    const f = form();
+    f.mode.value = f.mode.value === 'proxy' ? 'passthrough' : 'proxy';
+    syncSheet();
+  });
+  for (const c of document.querySelectorAll('[data-close]')) c.addEventListener('click', closeSheet);
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('#sheet').hidden) closeSheet();
+    else if (view.menu) { view.menu = ''; render(); }
+    else if (view.revoking || view.confirm || view.secretRevoke) { view.revoking = null; view.confirm = ''; view.secretRevoke = ''; view.selected.clear(); render(); }
+  });
+  document.addEventListener('click', (e) => { if (view.menu && !e.target.closest('.menu-wrap')) { view.menu = ''; render(); } });
+  window.addEventListener('hashchange', () => { if (takeToken()) { token = localStorage.getItem(KEY); start(); } route(); });
+  route();
+  setInterval(() => { if (!document.hidden && !$('#app').hidden && view.menu === '' && view.tab !== 'ask') load().catch(report); }, 15000);
+  start();
+});

@@ -1,0 +1,17 @@
+{
+  "name": "vp-docs-hosting",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "cf build",
+    "check": "node smoke.mjs",
+    "dev": "cf dev",
+    "preview": "vite preview",
+    "deploy": "cf deploy --prebuilt --mode production --no-provision"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.0-rc.3",
+    "cf": "1.0.0-rc.2",
+    "vite": "8.3.8"
+  }
+}

@@ -1,0 +1,70 @@
+name: red-main
+
+on:
+  workflow_run:
+    workflows: [ci, nightly]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: red-main
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Open, update or close the red-main issue for this workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_PATH: ${{ github.event.workflow_run.path }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          title="main is red: $RUN_NAME"
+          issue=$(gh issue list --state open --label red-main --limit 50 --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+          stopped_not_superseded=0
+          for job in $(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" and (.steps | length) > 0) | .id'); do
+            gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message' |
+              grep -q 'higher priority waiting request' || stopped_not_superseded=$((stopped_not_superseded + 1))
+          done
+          case $CONCLUSION in
+            success)
+              [[ -z $issue ]] || gh issue close "$issue" --comment "Green again at $RUN_SHA: $RUN_URL"
+              exit 0 ;;
+            skipped | neutral) exit 0 ;;
+            cancelled)
+              job_failures=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
+                --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length')
+              ((stopped_not_superseded + job_failures > 0)) || { echo "superseded by a newer run; not a failure"; exit 0; } ;;
+          esac
+          failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
+            --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.name) (\(.conclusion))"] | join(", ")')
+          green=$(gh run list --workflow "$(basename "$RUN_PATH")" --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // empty')
+          if [[ -n $green ]]; then
+            authors=$(gh api "repos/$GH_REPO/compare/$green...$RUN_SHA" \
+              --jq '[.commits[].commit.author.name] | unique | join(", ")')
+            range="Commits since the last green run: https://github.com/$GH_REPO/compare/${green:0:12}...${RUN_SHA:0:12} (authors: $authors)"
+          else
+            range="No earlier green run of $RUN_NAME on main."
+          fi
+          body=$(printf '%s %s at %s\n\nJobs: %s\n\n%s\n\nA cancelled job counts as a failure unless a newer run superseded it: a timeout shows as cancelled.\nWhoever broke it fixes it first (AGENTS.md, Workflow). This issue closes when %s is green again.' \
+            "$RUN_NAME" "$CONCLUSION" "$RUN_URL" "${failed:-none listed}" "$range" "$RUN_NAME")
+          gh label create red-main --color B60205 --description "A check on main is failing" >/dev/null 2>&1 || true
+          if [[ -n $issue ]]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --label red-main --body "$body"
+          fi

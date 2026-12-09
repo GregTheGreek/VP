@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""A stand-in for the Bitwarden Secrets Manager CLI (`bws`), for test runs
+without a Bitwarden organization. vp and iron-proxy (BWS_CLI) both run it, so
+unlike ./fake-op it also proves that the proxy swaps the stored value in. It
+answers only what they call:
+
+  bws secret list [PROJECT_ID]
+  bws secret get ID
+  bws secret create KEY VALUE PROJECT_ID [--note NOTE]
+  bws secret edit ID [--key K] [--value V] [--note N] [--project-id P]
+  bws secret delete ID...
+  bws project get ID | bws project list
+
+with --output json (the default) and --color ignored, and prints JSON like the
+real CLI, values included (`secret list` returns them too). It needs
+BWS_ACCESS_TOKEN set, as the real CLI does, and refuses any other token than
+the one in .fake-bws/token when that file exists (a revoked machine account).
+
+The machine account sees project fixture-mock (fixed secrets, values start
+with MOCK-bws so smoke.sh can check none leak) and project other-team.
+Secrets it creates live in .fake-bws/secrets/ (FAKE_BWS_STORE). Each call
+appends read, write or list to .fake-bws/calls.log. A number N in
+.fake-bws/fail-writes refuses the next N writes, like an outage.
+"""
+import json, os, sys, uuid
+
+store = os.environ.get("FAKE_BWS_STORE") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".fake-bws")
+os.makedirs(os.path.join(store, "secrets"), exist_ok=True)
+ORG = "0d6f0d5e-4b8e-4c55-9a51-6a3b1c2d3e4f"
+PROJECTS = {"5f1c0a8e-1d2b-4c3d-8e4f-5a6b7c8d9e0f": "fixture-mock", "77777777-1d2b-4c3d-8e4f-5a6b7c8d9e0f": "other-team"}
+MOCK, OTHER = list(PROJECTS)
+
+
+def fixed(id, key, value, note="", project=MOCK):
+    return {"object": "secret", "id": id, "organizationId": ORG, "projectId": project, "key": key, "value": value,
+            "note": note, "creationDate": "2026-11-01T10:00:00.000000Z", "revisionDate": "2026-11-01T10:00:00.000000Z"}
+
+
+FIXED = [
+    fixed("b1a2c3d4-0001-4a5b-8c6d-7e8f9a0b1c2d", "ANTHROPIC_API_KEY", "MOCK-bws-anthropic-\"q\"\\x", "prod key"),
+    fixed("b1a2c3d4-0002-4a5b-8c6d-7e8f9a0b1c2d", "SendGrid ✨ live", "MOCK-bws-sendgrid-é😀"),
+    fixed("b1a2c3d4-0003-4a5b-8c6d-7e8f9a0b1c2d", "EMPTY_PLACEHOLDER", ""),
+    fixed("b1a2c3d4-0004-4a5b-8c6d-7e8f9a0b1c2d", "OTHER_TEAM_TOKEN", "MOCK-bws-other", project=OTHER),
+]
+
+
+def fail(msg, code=1):
+    print(f"Error: \n   0: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def called(kind):
+    with open(os.path.join(store, "calls.log"), "a") as f:
+        f.write(kind + "\n")
+
+
+def stored():
+    d = os.path.join(store, "secrets")
+    out = []
+    for n in sorted(os.listdir(d)):
+        if n.endswith(".json"):
+            with open(os.path.join(d, n)) as f:
+                out.append(json.load(f))
+    return out
+
+
+def save(s):
+    p = os.path.join(store, "secrets", s["id"] + ".json")
+    with open(p + ".tmp", "w") as f:
+        json.dump(s, f)
+    os.replace(p + ".tmp", p)
+
+
+def writable():
+    p = os.path.join(store, "fail-writes")
+    n = int(open(p).read().strip() or 0) if os.path.exists(p) else 0
+    if n > 0:
+        open(p, "w").write(str(n - 1))
+        fail("fake-bws: Bitwarden is unavailable (fail-writes)")
+
+
+def find(id):
+    for s in FIXED + stored():
+        if s["id"] == id.lower():
+            return s
+    fail("Resource not found.")
+
+
+def flags(args, names):
+    pos, opts = [], {}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("--") and "=" in a:
+            k, v = a[2:].split("=", 1)
+            opts[k] = v
+        elif a.startswith("--") or a in ("-o", "-c", "-t", "-u"):
+            k = {"-o": "output", "-c": "color", "-t": "access-token", "-u": "server-url"}.get(a, a[2:])
+            if i + 1 >= len(args):
+                fail(f"a value is required for '{a}'", 2)
+            opts[k] = args[i + 1]
+            i += 1
+        else:
+            pos.append(a)
+        i += 1
+    for k in opts:
+        if k not in names + ["output", "color", "access-token", "server-url"]:
+            fail(f"unexpected argument '--{k}' found", 2)
+    if opts.get("output", "json") != "json":
+        fail("fake-bws prints JSON only", 2)
+    return pos, opts
+
+
+def out(v):
+    print(json.dumps(v, indent=2, ensure_ascii=False))
+
+
+def uid(s):
+    try:
+        return str(uuid.UUID(s))
+    except ValueError:
+        fail(f"invalid value '{s}': invalid UUID", 2)
+
+
+args = sys.argv[1:]
+pos, opts = flags(args, ["key", "value", "note", "project-id"])
+token = opts.get("access-token") or os.environ.get("BWS_ACCESS_TOKEN", "")
+if not token:
+    fail("Missing access token")
+want = os.path.join(store, "token")
+if os.path.exists(want) and open(want).read().strip() != token:
+    fail("Access token is not in a valid format or has been revoked")
+
+cmd, rest = pos[:2], pos[2:]
+if cmd == ["secret", "list"]:
+    called("list")
+    project = uid(rest[0]) if rest else None
+    out([s for s in FIXED + stored() if project in (None, s["projectId"])])
+elif cmd == ["secret", "get"] and len(rest) == 1:
+    called("read")
+    out(find(uid(rest[0])))
+elif cmd == ["secret", "create"] and len(rest) == 3:
+    called("write")
+    writable()
+    project = uid(rest[2])
+    if project not in PROJECTS:
+        fail("Resource not found.")
+    now = "2026-11-19T00:00:00.000000Z"
+    s = {"object": "secret", "id": str(uuid.uuid4()), "organizationId": ORG, "projectId": project, "key": rest[0],
+         "value": rest[1], "note": opts.get("note", ""), "creationDate": now, "revisionDate": now}
+    save(s)
+    out(s)
+elif cmd == ["secret", "edit"] and len(rest) == 1:
+    called("write")
+    s = find(uid(rest[0]))
+    if s in FIXED:
+        fail("fake-bws: the fixed secrets are read-only")
+    if not any(k in opts for k in ("key", "value", "note", "project-id")):
+        fail("the following required arguments were not provided: <--key <KEY>|--value <VALUE>|--note <NOTE>|--project-id <PROJECT_ID>>", 2)
+    writable()
+    for k, f in (("key", "key"), ("value", "value"), ("note", "note"), ("project-id", "projectId")):
+        if k in opts:
+            s[f] = opts[k]
+    save(s)
+    out(s)
+elif cmd == ["secret", "delete"] and rest:
+    called("write")
+    writable()
+    ids = [uid(i) for i in rest]
+    for i in ids:
+        p = os.path.join(store, "secrets", i + ".json")
+        if not os.path.exists(p):
+            fail("Resource not found.")
+        os.remove(p)
+    print(f"{len(ids)} secret{'s' if len(ids) > 1 else ''} deleted successfully.")
+elif cmd == ["project", "get"] and len(rest) == 1:
+    called("read")
+    p = uid(rest[0])
+    if p not in PROJECTS:
+        fail("Resource not found.")
+    out({"object": "project", "id": p, "organizationId": ORG, "name": PROJECTS[p]})
+elif cmd == ["project", "list"]:
+    called("list")
+    out([{"object": "project", "id": i, "organizationId": ORG, "name": n} for i, n in PROJECTS.items()])
+else:
+    fail(f"fake-bws does not answer: bws {' '.join(pos)}", 2)

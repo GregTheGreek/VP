@@ -1,0 +1,90 @@
+diff --git a/internal/transform/denytokens/denytokens.go b/internal/transform/denytokens/denytokens.go
+index 2813875..6f1173b 100644
+--- a/internal/transform/denytokens/denytokens.go
++++ b/internal/transform/denytokens/denytokens.go
+@@ -15,6 +15,7 @@ import (
+ 	"net/http"
+ 	"net/netip"
+ 	"strings"
++	"time"
+ 
+ 	"gopkg.in/yaml.v3"
+ 
+@@ -33,6 +34,8 @@ type tokenConfig struct {
+ 	AllowFrom         []string `yaml:"allow_from"`
+ 	AllowClient       string   `yaml:"allow_client"`
+ 	AllowClientSHA256 string   `yaml:"allow_client_sha256"`
++	ExpiresAt         int64    `yaml:"expires_at"`
++	ExpiredMessage    string   `yaml:"expired_message"`
+ 
+ 	allowed []netip.Prefix
+ }
+@@ -91,11 +94,14 @@ func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.Transfo
+ 		client := clientSHA256(tctx, req)
+ 		clientOK := t.AllowClientSHA256 == "" || subtle.ConstantTimeCompare([]byte(client), []byte(t.AllowClientSHA256)) == 1
+ 		addrOK := len(t.AllowFrom) > 0 && from.IsValid() && containsAddr(t.allowed, from)
+-		if addrOK && clientOK {
++		expired := t.ExpiresAt > 0 && now().Unix() >= t.ExpiresAt
++		if addrOK && clientOK && !expired {
+ 			return &transform.TransformResult{Action: transform.ActionContinue}, nil
+ 		}
+ 		reason, message := t.Reason, t.Message
+-		if addrOK {
++		if expired {
++			reason, message = "expired", t.ExpiredMessage
++		} else if addrOK {
+ 			reason = "no_client_credential"
+ 			message = "This credential is bound to client " + t.AllowClient + " and needs that client's proxy credential, which this request did not carry."
+ 		}
+@@ -132,10 +138,12 @@ func (d *DenyTokens) TransformResponse(_ context.Context, _ *transform.Transform
+ 	return &transform.TransformResult{Action: transform.ActionContinue}, nil
+ }
+ 
++var now = time.Now
++
+ func carries(req *http.Request, token string) bool {
+ 	for _, vs := range req.Header {
+ 		for _, v := range vs {
+-			if strings.Contains(v, token) {
++			if strings.Contains(v, token) || strings.Contains(basicPayload(v), token) {
+ 				return true
+ 			}
+ 		}
+@@ -143,6 +151,21 @@ func carries(req *http.Request, token string) bool {
+ 	return req.URL != nil && (strings.Contains(req.URL.RawQuery, token) || strings.Contains(req.URL.EscapedPath(), token))
+ }
+ 
++func basicPayload(v string) string {
++	scheme, cred, ok := strings.Cut(strings.TrimSpace(v), " ")
++	if !ok || !strings.EqualFold(scheme, "basic") {
++		return ""
++	}
++	cred = strings.TrimSpace(cred)
++	if raw, err := base64.StdEncoding.DecodeString(cred); err == nil {
++		return string(raw)
++	}
++	if raw, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(cred, "=")); err == nil {
++		return string(raw)
++	}
++	return ""
++}
++
+ func parsePrefix(s string) (netip.Prefix, error) {
+ 	if strings.Contains(s, "/") {
+ 		p, err := netip.ParsePrefix(s)
+diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
+index 0cec7f6..d5d6eab 100644
+--- a/internal/transform/secrets/secrets.go
++++ b/internal/transform/secrets/secrets.go
+@@ -632,9 +632,9 @@ func carriesValue(req *http.Request, v string) bool {
+ 	if v == "" {
+ 		return false
+ 	}
+-	for _, vs := range req.Header {
++	for name, vs := range req.Header {
+ 		for _, h := range vs {
+-			if strings.Contains(h, v) {
++			if strings.Contains(h, v) || headerContains(name, h, v) {
+ 				return true
+ 			}
+ 		}

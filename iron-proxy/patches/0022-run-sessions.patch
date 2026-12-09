@@ -1,0 +1,368 @@
+diff --git a/cmd/iron-proxy/main.go b/cmd/iron-proxy/main.go
+index d408846..a78b51a 100644
+--- a/cmd/iron-proxy/main.go
++++ b/cmd/iron-proxy/main.go
+@@ -16,6 +16,8 @@ import (
+ 	"syscall"
+ 	"time"
+ 
++	"gopkg.in/yaml.v3"
++
+ 	"github.com/ironsh/iron-proxy/internal/certcache"
+ 	"github.com/ironsh/iron-proxy/internal/config"
+ 	"github.com/ironsh/iron-proxy/internal/controlplane"
+@@ -289,6 +291,13 @@ func main() {
+ 			mgmtOpts.SyncNow = poller.Poke
+ 		} else {
+ 			mgmtOpts.Reload = newReloadFunc(*configPath, holder, mcpHolder, gatewayHolder, pgManager, bodyLimits, logger)
++			mgmtOpts.UpdateClients = func(body []byte) error {
++				var cfg yaml.Node
++				if err := yaml.Unmarshal(body, &cfg); err != nil {
++					return err
++				}
++				return holder.UpdateClients(cfg)
++			}
+ 		}
+ 		mgmtServer = management.New(mgmtOpts)
+ 	}
+diff --git a/internal/management/server.go b/internal/management/server.go
+index ac02fd0..9e91149 100644
+--- a/internal/management/server.go
++++ b/internal/management/server.go
+@@ -6,6 +6,7 @@ import (
+ 	"crypto/subtle"
+ 	"encoding/json"
+ 	"errors"
++	"io"
+ 	"log/slog"
+ 	"net"
+ 	"net/http"
+@@ -47,7 +48,8 @@ type Options struct {
+ 	APIKey string
+ 	// Reload rebuilds the pipeline from the on-disk config. Standalone mode
+ 	// only; nil disables /v1/reload (managed proxies have no file to re-read).
+-	Reload ReloadFunc
++	Reload        ReloadFunc
++	UpdateClients func([]byte) error
+ 	// Status returns a JSON-encodable snapshot of the applied control-plane
+ 	// state. Managed mode only; nil disables /v1/status.
+ 	Status func() any
+@@ -65,13 +67,14 @@ type Options struct {
+ 
+ // Server serves the management API.
+ type Server struct {
+-	server  *http.Server
+-	apiKey  string
+-	reload  ReloadFunc
+-	status  func() any
+-	syncNow func()
+-	logger  *slog.Logger
+-	ctx     context.Context
++	server        *http.Server
++	apiKey        string
++	reload        ReloadFunc
++	updateClients func([]byte) error
++	status        func() any
++	syncNow       func()
++	logger        *slog.Logger
++	ctx           context.Context
+ }
+ 
+ // New creates a Server bound to opts.Addr. The caller starts it with
+@@ -83,14 +86,16 @@ func New(opts Options) *Server {
+ 		ctx = context.Background()
+ 	}
+ 	s := &Server{
+-		apiKey:  opts.APIKey,
+-		reload:  opts.Reload,
+-		status:  opts.Status,
+-		syncNow: opts.SyncNow,
+-		logger:  opts.Logger,
+-		ctx:     ctx,
++		apiKey:        opts.APIKey,
++		reload:        opts.Reload,
++		updateClients: opts.UpdateClients,
++		status:        opts.Status,
++		syncNow:       opts.SyncNow,
++		logger:        opts.Logger,
++		ctx:           ctx,
+ 	}
+ 	mux.HandleFunc("/v1/reload", s.handleReload)
++	mux.HandleFunc("/v1/clients", s.handleClients)
+ 	mux.HandleFunc("/v1/status", s.handleStatus)
+ 	mux.HandleFunc("/v1/sync", s.handleSync)
+ 	s.server = &http.Server{
+@@ -115,6 +120,28 @@ func (s *Server) Shutdown(ctx context.Context) error {
+ 	return s.server.Shutdown(ctx)
+ }
+ 
++func (s *Server) handleClients(w http.ResponseWriter, r *http.Request) {
++	if !s.authorize(r) {
++		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "unauthorized"})
++		return
++	}
++	if r.Method != http.MethodPost {
++		w.Header().Set("Allow", http.MethodPost)
++		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
++		return
++	}
++	if s.updateClients == nil {
++		writeJSON(w, http.StatusNotFound, errorResponse{Error: "client registry unavailable"})
++		return
++	}
++	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
++	if err != nil || s.updateClients(body) != nil {
++		writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: "client registry not activated"})
++		return
++	}
++	writeJSON(w, http.StatusOK, statusResponse{Status: "ok"})
++}
++
+ func (s *Server) handleReload(w http.ResponseWriter, r *http.Request) {
+ 	if !s.authorize(r) {
+ 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "unauthorized"})
+diff --git a/internal/transform/denytokens/denytokens.go b/internal/transform/denytokens/denytokens.go
+index d8676aa..5587520 100644
+--- a/internal/transform/denytokens/denytokens.go
++++ b/internal/transform/denytokens/denytokens.go
+@@ -16,6 +16,7 @@ import (
+ 	"net/netip"
+ 	"net/url"
+ 	"strings"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"gopkg.in/yaml.v3"
+@@ -43,13 +44,31 @@ type tokenConfig struct {
+ }
+ 
+ type config struct {
+-	Tokens        []tokenConfig `yaml:"tokens"`
+-	ClientsSHA256 []string      `yaml:"clients_sha256"`
++	Tokens        []tokenConfig  `yaml:"tokens"`
++	ClientsSHA256 []clientConfig `yaml:"clients_sha256"`
++}
++
++type clientConfig struct {
++	SHA256    string   `yaml:"sha256"`
++	Parent    string   `yaml:"parent"`
++	Client    string   `yaml:"client"`
++	Run       string   `yaml:"run"`
++	ExpiresAt int64    `yaml:"expires_at"`
++	AllowFrom []string `yaml:"allow_from"`
++	allowed   []netip.Prefix
++}
++
++func (c *clientConfig) UnmarshalYAML(n *yaml.Node) error {
++	if n.Kind == yaml.ScalarNode {
++		return n.Decode(&c.SHA256)
++	}
++	type plain clientConfig
++	return n.Decode((*plain)(c))
+ }
+ 
+ type DenyTokens struct {
+ 	tokens  []tokenConfig
+-	clients map[string]bool
++	clients atomic.Pointer[map[string]clientConfig]
+ }
+ 
+ func factory(cfg yaml.Node, _ *slog.Logger) (transform.Transformer, error) {
+@@ -72,11 +91,45 @@ func factory(cfg yaml.Node, _ *slog.Logger) (transform.Transformer, error) {
+ 			c.Tokens[i].allowed = append(c.Tokens[i].allowed, p)
+ 		}
+ 	}
+-	clients := map[string]bool{}
+-	for _, h := range c.ClientsSHA256 {
+-		clients[strings.ToLower(h)] = true
++	d := &DenyTokens{tokens: c.Tokens}
++	if err := d.replaceClients(cfg); err != nil {
++		return nil, err
++	}
++	return d, nil
++}
++
++func (d *DenyTokens) UpdateClients(cfg yaml.Node) error {
++	for _, token := range d.tokens {
++		if token.Reason == "paused" {
++			return fmt.Errorf("deny_tokens: grants are paused")
++		}
++	}
++	return d.replaceClients(cfg)
++}
++
++func (d *DenyTokens) replaceClients(cfg yaml.Node) error {
++	var c config
++	if err := cfg.Decode(&c); err != nil {
++		return fmt.Errorf("deny_tokens: invalid client registry")
++	}
++	clients := map[string]clientConfig{}
++	for _, client := range c.ClientsSHA256 {
++		if client.Run != "" {
++			if client.Parent == "" || client.Client == "" || client.ExpiresAt <= 0 || len(client.AllowFrom) == 0 {
++				return fmt.Errorf("deny_tokens: incomplete run session")
++			}
++			for _, a := range client.AllowFrom {
++				p, err := parsePrefix(a)
++				if err != nil {
++					return fmt.Errorf("deny_tokens: invalid run address")
++				}
++				client.allowed = append(client.allowed, p)
++			}
++		}
++		clients[strings.ToLower(client.SHA256)] = client
+ 	}
+-	return &DenyTokens{tokens: c.Tokens, clients: clients}, nil
++	d.clients.Store(&clients)
++	return nil
+ }
+ 
+ func (d *DenyTokens) Name() string { return "deny_tokens" }
+@@ -93,19 +146,54 @@ func (d *DenyTokens) BudgetKeys() []string {
+ 
+ func (d *DenyTokens) KnownClient(h http.Header) (string, bool) {
+ 	sum := credentialSHA256(h)
+-	return sum, sum != "" && d.clients[sum]
++	c, ok := (*d.clients.Load())[sum]
++	return sum, sum != "" && ok && (c.Run == "" || now().Unix() < c.ExpiresAt)
+ }
+ 
+ func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.TransformContext, req *http.Request) (*transform.TransformResult, error) {
++	clients := *d.clients.Load()
++	client := clientSHA256(tctx, req)
++	sessionReason := ""
++	if c, ok := clients[client]; ok && c.Run != "" {
++		tctx.Annotate("client", c.Client)
++		tctx.Annotate("run", c.Run)
++		tctx.Annotate("client_sha256", client)
++		parent, present := clients[c.Parent]
++		if now().Unix() >= c.ExpiresAt {
++			sessionReason = "run_expired"
++		} else if !present || parent.Run != "" {
++			sessionReason = "run_ended"
++		} else if !containsAddr(c.allowed, clientAddr(req)) {
++			sessionReason = "wrong_machine"
++		} else {
++			client = c.Parent
++		}
++	} else if tctx.Tunnel != nil {
++		for _, tr := range tctx.Tunnel.RequestTransforms {
++			if tr.Name == "deny_tokens" {
++				if run, ok := tr.Annotations["run"].(string); ok && run != "" {
++					tctx.Annotate("run", run)
++					tctx.Annotate("client", tr.Annotations["client"])
++					sessionReason = "run_ended"
++				}
++			}
++		}
++	}
++	if sessionReason != "" {
++		client = ""
++	}
+ 	if req.Method == http.MethodConnect {
+ 		if h := credentialSHA256(req.Header); h != "" {
+ 			for _, t := range d.tokens {
+-				if t.AllowClientSHA256 != "" && subtle.ConstantTimeCompare([]byte(h), []byte(t.AllowClientSHA256)) == 1 {
++				if t.AllowClientSHA256 != "" && subtle.ConstantTimeCompare([]byte(client), []byte(t.AllowClientSHA256)) == 1 {
+ 					tctx.Annotate("client", t.AllowClient)
+ 					tctx.Annotate("client_sha256", h)
+ 					break
+ 				}
+ 			}
++			if c, known := clients[h]; known && c.Run == "" {
++				tctx.Annotate("client_sha256", h)
++			}
+ 		}
+ 	}
+ 	for _, t := range d.tokens {
+@@ -119,7 +207,6 @@ func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.Transfo
+ 			return transform.Denial(req, "trace_refused", t.ID, traceRefusedMessage), nil
+ 		}
+ 		from := clientAddr(req)
+-		client := clientSHA256(tctx, req)
+ 		clientOK := t.AllowClientSHA256 == "" || subtle.ConstantTimeCompare([]byte(client), []byte(t.AllowClientSHA256)) == 1
+ 		addrOK := len(t.AllowFrom) > 0 && from.IsValid() && containsAddr(t.allowed, from)
+ 		expired := t.ExpiresAt > 0 && now().Unix() >= t.ExpiresAt
+@@ -133,6 +220,10 @@ func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.Transfo
+ 		} else if addrOK {
+ 			reason = "no_client_credential"
+ 			message = "This credential is bound to client " + t.AllowClient + " and needs that client's proxy credential, which this request did not carry."
++			if sessionReason != "" {
++				reason = sessionReason
++				message = "This run session ended, expired or no longer belongs to this machine. Start a new vp run."
++			}
+ 		}
+ 		tctx.Annotate("token_id", t.ID)
+ 		tctx.Annotate("reason", reason)
+@@ -160,6 +251,9 @@ func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.Transfo
+ 		}
+ 		return &transform.TransformResult{Action: transform.ActionReject, Response: resp}, nil
+ 	}
++	if sessionReason != "" {
++		return transform.Denial(req, sessionReason, "", "This run session ended or expired. Start a new vp run."), nil
++	}
+ 	return &transform.TransformResult{Action: transform.ActionContinue}, nil
+ }
+ 
+diff --git a/internal/transform/holder.go b/internal/transform/holder.go
+index dfc62e7..1caec2e 100644
+--- a/internal/transform/holder.go
++++ b/internal/transform/holder.go
+@@ -3,6 +3,8 @@ package transform
+ import (
+ 	"sync"
+ 	"sync/atomic"
++
++	"gopkg.in/yaml.v3"
+ )
+ 
+ // PipelineHolder holds an atomically swappable Pipeline pointer. It is safe
+@@ -28,6 +30,12 @@ func (h *PipelineHolder) Load() *Pipeline {
+ 	return h.p.Load()
+ }
+ 
++func (h *PipelineHolder) UpdateClients(cfg yaml.Node) error {
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	return h.p.Load().updateClients(cfg)
++}
++
+ // Store atomically replaces the current pipeline with next. The previous
+ // pipeline is closed to release resources (background goroutines, connections).
+ func (h *PipelineHolder) Store(next *Pipeline) {
+diff --git a/internal/transform/pipeline.go b/internal/transform/pipeline.go
+index 8eedaf5..67b218e 100644
+--- a/internal/transform/pipeline.go
++++ b/internal/transform/pipeline.go
+@@ -8,6 +8,8 @@ import (
+ 	"net/http"
+ 	"strings"
+ 	"time"
++
++	"gopkg.in/yaml.v3"
+ )
+ 
+ // AuditFunc is called after every request completes with the full pipeline result.
+@@ -42,6 +44,22 @@ func (p *Pipeline) SetAuditFunc(f AuditFunc) {
+ 	p.onComplete = f
+ }
+ 
++func (p *Pipeline) updateClients(cfg yaml.Node) error {
++	var update func(yaml.Node) error
++	for _, t := range p.transforms {
++		if client, ok := t.(interface{ UpdateClients(yaml.Node) error }); ok {
++			if update != nil {
++				return fmt.Errorf("multiple client registries")
++			}
++			update = client.UpdateClients
++		}
++	}
++	if update == nil {
++		return fmt.Errorf("client registry unavailable")
++	}
++	return update(cfg)
++}
++
+ // ProcessRequest runs all request transforms in order. Returns a non-nil
+ // *http.Response if the pipeline short-circuits the request (ActionReject or
+ // ActionStub). Callers can use ShortCircuitAction(traces) to tell which.

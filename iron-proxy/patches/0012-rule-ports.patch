@@ -1,0 +1,77 @@
+diff --git a/internal/hostmatch/rule.go b/internal/hostmatch/rule.go
+index a75ada2..8de33e3 100644
+--- a/internal/hostmatch/rule.go
++++ b/internal/hostmatch/rule.go
+@@ -2,7 +2,10 @@ package hostmatch
+ 
+ import (
+ 	"fmt"
++	"net"
+ 	"net/http"
++	"slices"
++	"strconv"
+ 	"strings"
+ )
+ 
+@@ -12,6 +15,8 @@ type RuleConfig struct {
+ 	CIDR    string   `yaml:"cidr,omitempty"`
+ 	Methods []string `yaml:"methods,omitempty"`
+ 	Paths   []string `yaml:"paths,omitempty"`
++	Ports   []int    `yaml:"ports,omitempty"`
++	TLS     bool     `yaml:"tls,omitempty"`
+ }
+ 
+ // Rule is a compiled matching rule ready for use.
+@@ -19,6 +24,8 @@ type Rule struct {
+ 	Matcher *Matcher
+ 	Methods map[string]bool // nil = all methods
+ 	Paths   []string        // nil = all paths
++	Ports   []int
++	TLS     bool
+ }
+ 
+ // Matches returns true if the request matches this rule.
+@@ -76,6 +83,15 @@ func CompileRules(configs []RuleConfig, prefix string) ([]Rule, error) {
+ 		if len(rc.Paths) > 0 {
+ 			r.Paths = rc.Paths
+ 		}
++		for _, port := range rc.Ports {
++			if port < 1 || port > 65535 {
++				return nil, fmt.Errorf("%s: rules[%d]: port %d out of range", prefix, i, port)
++			}
++		}
++		if len(rc.Ports) > 0 {
++			r.Ports = rc.Ports
++		}
++		r.TLS = rc.TLS
+ 
+ 		rules = append(rules, r)
+ 	}
+@@ -90,9 +106,26 @@ func isWildcard(methods []string) bool {
+ func MatchAnyRule(rules []Rule, req *http.Request) bool {
+ 	host := StripPort(req.Host)
+ 	for _, r := range rules {
+-		if r.Matches(host, req.Method, req.URL.Path) {
++		if r.Matches(host, req.Method, req.URL.Path) && (r.Ports == nil || slices.Contains(r.Ports, RequestPort(req))) && (!r.TLS || req.TLS != nil) {
+ 			return true
+ 		}
+ 	}
+ 	return false
+ }
++
++func RequestPort(req *http.Request) int {
++	if _, port, err := net.SplitHostPort(req.Host); err == nil {
++		if port == "" || strings.Trim(port, "0123456789") != "" {
++			return 0
++		}
++		n, err := strconv.Atoi(port)
++		if err != nil || n < 1 || n > 65535 {
++			return 0
++		}
++		return n
++	}
++	if req.TLS != nil {
++		return 443
++	}
++	return 80
++}

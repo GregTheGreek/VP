@@ -1,0 +1,44 @@
+name: kit-actions
+
+on:
+  workflow_dispatch:
+    inputs:
+      fail:
+        description: Fail the job after the granted call, to see the runner's token revoked anyway
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kit-actions
+  cancel-in-progress: false
+
+jobs:
+  granted-call:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VP_KIT_BROKER: ${{ secrets.VP_KIT_BROKER }}
+    steps:
+      - name: Skip until the broker secrets exist
+        if: env.VP_KIT_BROKER == ''
+        run: echo "::notice::Set VP_KIT_BROKER, VP_KIT_PIN and VP_KIT_KEY (Settings, Secrets and variables, Actions) to run this kit; see kits/README.md"
+      - if: env.VP_KIT_BROKER != ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Enroll this runner as a vp machine for this job
+        if: env.VP_KIT_BROKER != ''
+        uses: ./kits/github-actions
+        with:
+          broker: ${{ secrets.VP_KIT_BROKER }}
+          pin: ${{ secrets.VP_KIT_PIN }}
+          key: ${{ secrets.VP_KIT_KEY }}
+      - name: Call the GitHub API with the granted placeholder only
+        if: env.VP_KIT_BROKER != ''
+        run: |
+          case $GH_TOKEN in ph_*) ;; *) echo "::error::GH_TOKEN is not a vp placeholder"; exit 1 ;; esac
+          curl -sS -f -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/rate_limit | jq '{core: .resources.core.limit}'
+      - name: Fail on purpose
+        if: env.VP_KIT_BROKER != '' && inputs.fail
+        run: exit 1

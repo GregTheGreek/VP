@@ -1,0 +1,98 @@
+diff --git a/internal/transform/secrets/bitwarden_resolver.go b/internal/transform/secrets/bitwarden_resolver.go
+new file mode 100644
+index 0000000..baa6801
+--- /dev/null
++++ b/internal/transform/secrets/bitwarden_resolver.go
+@@ -0,0 +1,80 @@
++package secrets
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"fmt"
++	"log/slog"
++	"os"
++	"os/exec"
++	"regexp"
++	"strings"
++
++	"gopkg.in/yaml.v3"
++)
++
++type bitwardenBuilder struct {
++	getenv func(string) string
++	logger *slog.Logger
++}
++
++type bitwardenConfig struct {
++	Type       string `yaml:"type"`
++	SecretID   string `yaml:"secret_id"`
++	TTL        string `yaml:"ttl,omitempty"`
++	FailureTTL string `yaml:"failure_ttl,omitempty"`
++}
++
++var bitwardenSecretID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
++
++func newBitwardenBuilder(logger *slog.Logger) *bitwardenBuilder {
++	return &bitwardenBuilder{getenv: os.Getenv, logger: logger}
++}
++
++func (r *bitwardenBuilder) Build(raw yaml.Node) (secretSource, error) {
++	var cfg bitwardenConfig
++	if err := raw.Decode(&cfg); err != nil {
++		return nil, fmt.Errorf("parsing bitwarden source config: %w", err)
++	}
++	if !bitwardenSecretID.MatchString(cfg.SecretID) {
++		return nil, fmt.Errorf("bitwarden source requires \"secret_id\", a secret's UUID, got %q", cfg.SecretID)
++	}
++	return buildLazySource("bitwarden:"+cfg.SecretID, cfg.TTL, cfg.FailureTTL, r.logger, func(ctx context.Context) (string, error) {
++		return r.fetchSecret(ctx, cfg.SecretID)
++	})
++}
++
++func (r *bitwardenBuilder) fetchSecret(ctx context.Context, id string) (string, error) {
++	if r.getenv("BWS_ACCESS_TOKEN") == "" {
++		return "", fmt.Errorf("env var \"BWS_ACCESS_TOKEN\" is not set or empty")
++	}
++	bin := r.getenv("BWS_CLI")
++	if bin == "" {
++		bin = "bws"
++	}
++	var stdout, stderr bytes.Buffer
++	cmd := exec.CommandContext(ctx, bin, "secret", "get", id, "--output", "json", "--color", "no")
++	cmd.Stdout, cmd.Stderr = &stdout, &stderr
++	if err := cmd.Run(); err != nil {
++		msg := strings.TrimSpace(stderr.String())
++		if len(msg) > 300 {
++			msg = msg[:300]
++		}
++		return "", fmt.Errorf("bws secret get %s: %w: %s", id, err, msg)
++	}
++	var out struct {
++		ID    string `json:"id"`
++		Value string `json:"value"`
++	}
++	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
++		return "", fmt.Errorf("bws secret get %s: output is not a secret JSON object", id)
++	}
++	if !strings.EqualFold(out.ID, id) {
++		return "", fmt.Errorf("bws secret get %s: answered for secret %q", id, out.ID)
++	}
++	if out.Value == "" {
++		return "", fmt.Errorf("bitwarden secret %s resolved to empty value", id)
++	}
++	return out.Value, nil
++}
+diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
+index 024d91f..0cec7f6 100644
+--- a/internal/transform/secrets/secrets.go
++++ b/internal/transform/secrets/secrets.go
+@@ -161,6 +161,7 @@ func defaultRegistry(logger *slog.Logger) sourceBuilderRegistry {
+ 		"vault_kv":          newVaultKVBuilder(logger),
+ 		"1password":         newOPBuilder(logger),
+ 		"1password_connect": newOPConnectBuilder(logger),
++		"bitwarden":         newBitwardenBuilder(logger),
+ 	}
+ }
+ 

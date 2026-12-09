@@ -1,0 +1,48 @@
+name: release-key
+
+on:
+  push:
+    branches: ['gate/**']
+
+permissions:
+  contents: read
+
+env:
+  VP_NO_SUDO: 1
+
+concurrency:
+  group: release-key-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release-key:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/e2e-setup
+        with:
+          cache: 'false'
+      - name: Build the release key when the build inputs changed
+        id: key
+        run: |
+          want=$(install/build-key.sh)
+          have=$(awk '$1 == "key" {print $2}' install/broker-builds.sha256)
+          if [[ $want == "$have" ]]; then
+            echo "release key $have matches the build inputs"
+            exit 0
+          fi
+          free_gb=$(df -Pk "$HOME" | awk 'NR == 2 {print int($4 / 1048576)}')
+          ((free_gb >= 8)) || { echo "::error::the runner has ${free_gb} GB free; building the release key needs 8 GB"; exit 1; }
+          install/release.sh --no-upload
+          mkdir -p "$RUNNER_TEMP/release-key"
+          cp install/broker-builds.sha256 THIRD_PARTY_NOTICES "$RUNNER_TEMP/release-key/"
+          git checkout -- install/broker-builds.sha256 THIRD_PARTY_NOTICES
+          echo "built=1" >>"$GITHUB_OUTPUT"
+      - if: steps.key.outputs.built == '1'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-key
+          path: ${{ runner.temp }}/release-key/

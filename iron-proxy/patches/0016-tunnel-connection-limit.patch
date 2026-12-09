@@ -1,0 +1,275 @@
+diff --git a/internal/proxy/connlimit.go b/internal/proxy/connlimit.go
+new file mode 100644
+index 0000000..5537ea8
+--- /dev/null
++++ b/internal/proxy/connlimit.go
+@@ -0,0 +1,169 @@
++package proxy
++
++import (
++	"bufio"
++	"bytes"
++	"container/list"
++	"crypto/tls"
++	"net"
++	"net/http"
++	"net/textproto"
++	"sync"
++	"time"
++)
++
++const (
++	maxTunnelPending         = 128
++	tunnelPendingDeadline    = 5 * time.Second
++	maxTunnelAdmitted        = 512
++	maxTunnelPerCredential   = 64
++	maxTunnelRequestHeadSize = 16 << 10
++)
++
++type connLimitListener struct {
++	net.Listener
++	mu         sync.Mutex
++	pending    *list.List
++	admitted   int
++	credential map[string]int
++}
++
++func newConnLimitListener(ln net.Listener) *connLimitListener {
++	return &connLimitListener{Listener: ln, pending: list.New(), credential: map[string]int{}}
++}
++
++func (l *connLimitListener) Accept() (net.Conn, error) {
++	c, err := l.Listener.Accept()
++	if err != nil {
++		return nil, err
++	}
++	lc := &limitedConn{Conn: c, l: l}
++	l.mu.Lock()
++	if l.pending.Len() >= maxTunnelPending {
++		oldest := l.pending.Remove(l.pending.Front()).(*limitedConn)
++		oldest.elem = nil
++		oldest.Conn.Close()
++	}
++	lc.elem = l.pending.PushBack(lc)
++	l.mu.Unlock()
++	lc.timer = time.AfterFunc(tunnelPendingDeadline, func() {
++		l.mu.Lock()
++		expired := lc.elem != nil
++		if expired {
++			l.pending.Remove(lc.elem)
++			lc.elem = nil
++		}
++		l.mu.Unlock()
++		if expired {
++			lc.Conn.Close()
++		}
++	})
++	return lc, nil
++}
++
++func (l *connLimitListener) admit(lc *limitedConn, credential string) bool {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if lc.elem == nil {
++		return false
++	}
++	l.pending.Remove(lc.elem)
++	lc.elem = nil
++	lc.timer.Stop()
++	if l.admitted >= maxTunnelAdmitted || l.credential[credential] >= maxTunnelPerCredential {
++		return false
++	}
++	l.admitted++
++	l.credential[credential]++
++	lc.credential = &credential
++	return true
++}
++
++func (l *connLimitListener) release(lc *limitedConn) {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if lc.elem != nil {
++		l.pending.Remove(lc.elem)
++		lc.elem = nil
++	}
++	if lc.credential != nil {
++		c := *lc.credential
++		lc.credential = nil
++		l.admitted--
++		if l.credential[c]--; l.credential[c] <= 0 {
++			delete(l.credential, c)
++		}
++	}
++}
++
++type limitedConn struct {
++	net.Conn
++	l          *connLimitListener
++	elem       *list.Element
++	timer      *time.Timer
++	credential *string
++	once       sync.Once
++}
++
++func (c *limitedConn) Close() error {
++	c.once.Do(func() {
++		if c.timer != nil {
++			c.timer.Stop()
++		}
++		c.l.release(c)
++	})
++	return c.Conn.Close()
++}
++
++func admitTunnel(conn net.Conn, credential string, verified bool) bool {
++	under := conn
++	tc, public := conn.(*tls.Conn)
++	if public {
++		under = tc.NetConn()
++	}
++	lc, ok := under.(*limitedConn)
++	if !ok {
++		return true
++	}
++	if public && !verified {
++		return true
++	}
++	return lc.l.admit(lc, credential)
++}
++
++func (p *Proxy) tunnelCredential(conn net.Conn, br *bufio.Reader, socks bool) (string, bool, bool) {
++	if !socks {
++		for n := 1; ; n = br.Buffered() + 1 {
++			_, err := br.Peek(n)
++			head, _ := br.Peek(br.Buffered())
++			if i := bytes.Index(head, []byte("\r\n\r\n")); i >= 0 {
++				if pl := p.pipeline.Load(); pl != nil {
++					if sum, known := pl.KnownClient(requestHeader(head[:i+4])); known {
++						return "credential " + sum, true, true
++					}
++				}
++				break
++			}
++			if err != nil || n >= maxTunnelRequestHeadSize {
++				return "", false, false
++			}
++		}
++	}
++	host, _, err := net.SplitHostPort(conn.RemoteAddr().String())
++	if err != nil {
++		host = conn.RemoteAddr().String()
++	}
++	return "address " + host, false, true
++}
++
++func requestHeader(head []byte) http.Header {
++	r := textproto.NewReader(bufio.NewReader(bytes.NewReader(head)))
++	if _, err := r.ReadLine(); err != nil {
++		return nil
++	}
++	h, err := r.ReadMIMEHeader()
++	if err != nil {
++		return nil
++	}
++	return http.Header(h)
++}
+diff --git a/internal/proxy/tunnel.go b/internal/proxy/tunnel.go
+index 1e7df7c..c893ce2 100644
+--- a/internal/proxy/tunnel.go
++++ b/internal/proxy/tunnel.go
+@@ -29,6 +29,7 @@ func (p *Proxy) listenTunnel() error {
+ 	if err != nil {
+ 		return fmt.Errorf("tunnel listen: %w", err)
+ 	}
++	ln = newConnLimitListener(ln)
+ 	if p.tunnelTLSCert != "" || p.tunnelTLSKey != "" {
+ 		cert, err := tls.LoadX509KeyPair(p.tunnelTLSCert, p.tunnelTLSKey)
+ 		if err != nil {
+@@ -58,13 +59,18 @@ func (p *Proxy) listenTunnel() error {
+ // handleTunnel peeks at the first byte to dispatch to HTTP proxy or SOCKS5.
+ // This is the single logging point for tunnel connection errors.
+ func (p *Proxy) handleTunnel(conn net.Conn) {
+-	br := bufio.NewReader(conn)
++	br := bufio.NewReaderSize(conn, maxTunnelRequestHeadSize)
+ 	first, err := br.Peek(1)
+ 	if err != nil {
+ 		p.logger.Debug("tunnel peek error", slog.String("error", err.Error()))
+ 		conn.Close()
+ 		return
+ 	}
++	credential, verified, ok := p.tunnelCredential(conn, br, first[0] == 0x05)
++	if !ok || !admitTunnel(conn, credential, verified) {
++		conn.Close()
++		return
++	}
+ 
+ 	// SOCKS5 starts with version byte 0x05
+ 	if first[0] == 0x05 {
+diff --git a/internal/transform/denytokens/denytokens.go b/internal/transform/denytokens/denytokens.go
+index 685f142..2d4111f 100644
+--- a/internal/transform/denytokens/denytokens.go
++++ b/internal/transform/denytokens/denytokens.go
+@@ -42,11 +42,13 @@ type tokenConfig struct {
+ }
+ 
+ type config struct {
+-	Tokens []tokenConfig `yaml:"tokens"`
++	Tokens        []tokenConfig `yaml:"tokens"`
++	ClientsSHA256 []string      `yaml:"clients_sha256"`
+ }
+ 
+ type DenyTokens struct {
+-	tokens []tokenConfig
++	tokens  []tokenConfig
++	clients map[string]bool
+ }
+ 
+ func factory(cfg yaml.Node, _ *slog.Logger) (transform.Transformer, error) {
+@@ -69,11 +71,20 @@ func factory(cfg yaml.Node, _ *slog.Logger) (transform.Transformer, error) {
+ 			c.Tokens[i].allowed = append(c.Tokens[i].allowed, p)
+ 		}
+ 	}
+-	return &DenyTokens{tokens: c.Tokens}, nil
++	clients := map[string]bool{}
++	for _, h := range c.ClientsSHA256 {
++		clients[strings.ToLower(h)] = true
++	}
++	return &DenyTokens{tokens: c.Tokens, clients: clients}, nil
+ }
+ 
+ func (d *DenyTokens) Name() string { return "deny_tokens" }
+ 
++func (d *DenyTokens) KnownClient(h http.Header) (string, bool) {
++	sum := credentialSHA256(h)
++	return sum, sum != "" && d.clients[sum]
++}
++
+ func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.TransformContext, req *http.Request) (*transform.TransformResult, error) {
+ 	if req.Method == http.MethodConnect {
+ 		if h := credentialSHA256(req.Header); h != "" {
+diff --git a/internal/transform/pipeline.go b/internal/transform/pipeline.go
+index f66b486..88167dc 100644
+--- a/internal/transform/pipeline.go
++++ b/internal/transform/pipeline.go
+@@ -169,6 +169,21 @@ func (p *Pipeline) Close() error {
+ 	return firstErr
+ }
+ 
++type ClientVerifier interface {
++	KnownClient(h http.Header) (string, bool)
++}
++
++func (p *Pipeline) KnownClient(h http.Header) (string, bool) {
++	for _, t := range p.transforms {
++		if v, ok := t.(ClientVerifier); ok {
++			if sum, known := v.KnownClient(h); known {
++				return sum, true
++			}
++		}
++	}
++	return "", false
++}
++
+ // Names returns the names of all transforms in the pipeline, for logging.
+ func (p *Pipeline) Names() string {
+ 	names := make([]string, len(p.transforms))

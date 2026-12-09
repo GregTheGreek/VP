@@ -1,0 +1,130 @@
+diff --git a/internal/transform/awsauth/awsauth.go b/internal/transform/awsauth/awsauth.go
+index e08e1a1..7f4e66f 100644
+--- a/internal/transform/awsauth/awsauth.go
++++ b/internal/transform/awsauth/awsauth.go
+@@ -74,6 +74,7 @@ type config struct {
+ 	Rules               []hostmatch.RuleConfig `yaml:"rules"`
+ 	ProxyValue          string                 `yaml:"proxy_value,omitempty"`
+ 	ID                  string                 `yaml:"id,omitempty"`
++	OutsideRulesMessage string                 `yaml:"outside_rules_message,omitempty"`
+ }
+ 
+ // sourceBuilder is the signature of secrets.BuildSource, factored out so tests
+@@ -102,6 +103,7 @@ type AWSAuth struct {
+ 	allowChunkedBody bool
+ 	proxyValue       string
+ 	id               string
++	outsideRules     string
+ 
+ 	now  func() time.Time
+ 	sign signFunc
+@@ -177,6 +179,7 @@ func newFromConfig(c config, logger *slog.Logger, build sourceBuilder, buildCred
+ 		allowChunkedBody: c.AllowChunkedBody,
+ 		proxyValue:       c.ProxyValue,
+ 		id:               c.ID,
++		outsideRules:     c.OutsideRulesMessage,
+ 		now:              time.Now,
+ 		sign: func(ctx context.Context, creds aws.Credentials, req *http.Request, payloadHash, service, region string, signingTime time.Time) error {
+ 			return signer.SignHTTP(ctx, creds, req, payloadHash, service, region, signingTime)
+@@ -242,6 +245,11 @@ func (a *AWSAuth) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 			return &transform.TransformResult{Action: transform.ActionContinue}, nil
+ 		}
+ 		if !hostmatch.MatchAnyRule(a.rules, req) {
++			if a.outsideRules != "" {
++				tctx.Annotate("id", a.id)
++				tctx.Annotate("rejected", "outside_rules")
++				return transform.Denial(req, "outside_rules", a.id, a.outsideRules), nil
++			}
+ 			if a.id != "" {
+ 				tctx.Annotate("unmatched", []string{a.id})
+ 			}
+diff --git a/internal/transform/deny.go b/internal/transform/deny.go
+new file mode 100644
+index 0000000..e1bd4a1
+--- /dev/null
++++ b/internal/transform/deny.go
+@@ -0,0 +1,23 @@
++package transform
++
++import (
++	"bytes"
++	"encoding/json"
++	"io"
++	"net/http"
++)
++
++func Denial(req *http.Request, reason, id, message string) *TransformResult {
++	body, _ := json.Marshal(map[string]string{"error": "credential_" + reason, "id": id, "message": message})
++	return &TransformResult{Action: ActionReject, Response: &http.Response{
++		StatusCode:    http.StatusForbidden,
++		Status:        "403 " + http.StatusText(http.StatusForbidden),
++		Proto:         "HTTP/1.1",
++		ProtoMajor:    1,
++		ProtoMinor:    1,
++		Header:        http.Header{"Content-Type": {"application/json"}, "X-Iron-Denied": {reason}},
++		Body:          io.NopCloser(bytes.NewReader(body)),
++		ContentLength: int64(len(body)),
++		Request:       req,
++	}}
++}
+diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
+index 80d00d5..024d91f 100644
+--- a/internal/transform/secrets/secrets.go
++++ b/internal/transform/secrets/secrets.go
+@@ -38,6 +38,8 @@ type secretEntry struct {
+ 	Inject  *injectConfig          `yaml:"inject,omitempty"`
+ 	Replace *replaceConfig         `yaml:"replace,omitempty"`
+ 
++	OutsideRules *outsideRulesConfig `yaml:"outside_rules,omitempty"`
++
+ 	// Deprecated top-level fields for backwards compatibility.
+ 	// Users should migrate to the replace block.
+ 	ProxyValue   string   `yaml:"proxy_value,omitempty"`
+@@ -55,6 +57,10 @@ type replaceConfig struct {
+ 	Require      bool     `yaml:"require,omitempty"`
+ }
+ 
++type outsideRulesConfig struct {
++	Message string `yaml:"message"`
++}
++
+ type injectConfig struct {
+ 	Header     string `yaml:"header,omitempty"`
+ 	QueryParam string `yaml:"query_param,omitempty"`
+@@ -66,7 +72,8 @@ type injectConfig struct {
+ 
+ // resolvedSecret is a secret ready for use after config parsing and source resolution.
+ type resolvedSecret struct {
+-	id string
++	id           string
++	outsideRules *outsideRulesConfig
+ 
+ 	source secretSource
+ 	mode   string // "replace" or "inject"
+@@ -246,6 +253,7 @@ func newFromConfig(cfg secretsConfig, registry sourceBuilderRegistry) (*Secrets,
+ 			}
+ 			resolved = append(resolved, resolvedSecret{
+ 				id:           entry.ID,
++				outsideRules: entry.OutsideRules,
+ 				source:       source,
+ 				mode:         "replace",
+ 				proxyValue:   replace.ProxyValue,
+@@ -349,8 +357,16 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 			tctx.LogRedact = append(tctx.LogRedact, sec.proxyValue)
+ 		}
+ 		if !hostmatch.MatchAnyRule(sec.rules, req) {
+-			if sec.id != "" && sec.mode == "replace" && carriesValue(req, sec.proxyValue) {
+-				unmatched = append(unmatched, sec.id)
++			if sec.mode == "replace" && carriesValue(req, sec.proxyValue) {
++				if sec.outsideRules != nil && req.Method != http.MethodConnect {
++					tctx.Annotate("rejected", sec.source.Name())
++					annotateID(tctx, sec.id)
++					tctx.Annotate("reject_reason", "outside_rules")
++					return transform.Denial(req, "outside_rules", sec.id, sec.outsideRules.Message), nil
++				}
++				if sec.id != "" {
++					unmatched = append(unmatched, sec.id)
++				}
+ 			}
+ 			continue
+ 		}

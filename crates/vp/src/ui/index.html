@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vp · broker</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+<script src="/setup.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="top">
+    <span class="brand">vp</span>
+    <span id="host" class="muted mono host"></span>
+    <span class="grow"></span>
+    <button id="health" type="button" class="status" hidden></button>
+    <span id="who" class="muted" hidden></span>
+  </div>
+  <nav id="nav" hidden>
+    <a href="#/machines" data-tab="machines">Machines</a>
+    <a href="#/secrets" data-tab="secrets">Secrets</a>
+    <a href="#/activity" data-tab="activity">Activity</a>
+    <a href="#/usage" data-tab="usage">Usage</a>
+    <a href="#/broker" data-tab="broker">Broker</a>
+  </nav>
+</header>
+
+<form id="login" class="card" hidden>
+  <h2>Owner sign-in</h2>
+  <p>Paste the owner token. On the broker it is in <code>.state/ui-token</code> (<code>/var/lib/vp/ui-token</code> on an installed broker).</p>
+  <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="owner token" aria-label="Owner token">
+  <button type="submit" class="primary">Open</button>
+  <p id="login-error" class="error" role="alert"></p>
+</form>
+
+<main id="app" hidden></main>
+
+<div id="sheet" hidden>
+  <div class="scrim" data-close></div>
+  <aside class="panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="panel-head">
+      <h2 id="sheet-title">Grant a secret</h2>
+      <button type="button" class="icon" data-close aria-label="Close">✕</button>
+    </div>
+    <form id="grant-form" autocomplete="off">
+      <p id="from-link" class="callout" hidden></p>
+      <div class="sentence">
+        <span>Give</span>
+        <label><span class="sr">Machine</span><select name="machine" required></select></label>
+        <label><span class="sr">Secret</span><select name="secret" required></select></label>
+      </div>
+      <label id="as-name" class="field" hidden>Add the field as secret <input name="secret_name" spellcheck="false" placeholder="secret name"></label>
+      <div id="summary" class="summary"></div>
+      <label id="read-only-field" class="check"><input type="checkbox" name="read_only" value="1"> Read-only: only GET and HEAD</label>
+      <p id="real-warning" class="callout warn" hidden></p>
+      <div class="field">
+        <span>Expires</span>
+        <div class="chips-choice" role="radiogroup" aria-label="Expires">
+          <label><input type="radio" name="ttl" value="1h"><span>1 hour</span></label>
+          <label><input type="radio" name="ttl" value="1d"><span>1 day</span></label>
+          <label><input type="radio" name="ttl" value="7d"><span>7 days</span></label>
+          <label><input type="radio" name="ttl" value="30d"><span>30 days</span></label>
+          <label><input type="radio" name="ttl" value="" checked><span>Never</span></label>
+        </div>
+      </div>
+      <input type="hidden" name="mode" value="proxy">
+      <details id="rules">
+        <summary>Edit rules</summary>
+        <div class="rules">
+          <label class="field">Rules <select name="provider"></select></label>
+          <label class="field">Host <input name="host" spellcheck="false" placeholder="api.example.com"></label>
+          <label id="header-field" class="field">Header <input name="header" spellcheck="false" placeholder="Authorization"></label>
+          <div id="custom-rules">
+            <div class="methods" role="group" aria-label="Methods">
+              <span class="muted">Methods <small>(none = any)</small></span>
+              <label class="check"><input type="checkbox" name="method" value="GET"> GET</label>
+              <label class="check"><input type="checkbox" name="method" value="HEAD"> HEAD</label>
+              <label class="check"><input type="checkbox" name="method" value="POST"> POST</label>
+              <label class="check"><input type="checkbox" name="method" value="PUT"> PUT</label>
+              <label class="check"><input type="checkbox" name="method" value="PATCH"> PATCH</label>
+              <label class="check"><input type="checkbox" name="method" value="DELETE"> DELETE</label>
+            </div>
+            <label class="field">Paths <small class="muted">one per line; <code>/v1/*</code> is a prefix; none = any path</small>
+              <textarea name="paths" rows="3" spellcheck="false" placeholder="/v1/*"></textarea></label>
+          </div>
+          <label class="field">Variable <small class="muted">what programs read; empty = the default shown</small> <input name="var" spellcheck="false"></label>
+        </div>
+      </details>
+      <button id="mode-switch" type="button" class="link"></button>
+      <button type="submit" class="primary wide"></button>
+      <p id="grant-error" class="error" role="alert"></p>
+    </form>
+    <div id="granted" hidden></div>
+  </aside>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

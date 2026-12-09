@@ -1,0 +1,167 @@
+diff --git a/internal/transform/awsauth/awsauth.go b/internal/transform/awsauth/awsauth.go
+index eaed296..26fdc1a 100644
+--- a/internal/transform/awsauth/awsauth.go
++++ b/internal/transform/awsauth/awsauth.go
+@@ -256,6 +256,7 @@ func (a *AWSAuth) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 		}
+ 		if !hostmatch.MatchAnyRule(a.rules, req) {
+ 			if a.outsideRules != "" {
++				tctx.ReleaseCharges()
+ 				tctx.Annotate("id", a.id)
+ 				tctx.Annotate("rejected", "outside_rules")
+ 				return transform.Denial(req, "outside_rules", a.id, a.outsideRules), nil
+@@ -274,6 +275,7 @@ func (a *AWSAuth) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 
+ 	scope, err := parseInboundScope(req)
+ 	if err != nil {
++		tctx.ReleaseCharges()
+ 		tctx.Annotate("rejected", "missing_sigv4")
+ 		tctx.Annotate("error", err.Error())
+ 		return &transform.TransformResult{
+@@ -284,6 +286,7 @@ func (a *AWSAuth) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 
+ 	if a.allowedRegions != nil {
+ 		if _, ok := a.allowedRegions[scope.region]; !ok {
++			tctx.ReleaseCharges()
+ 			tctx.Annotate("rejected", "region_not_allowed")
+ 			tctx.Annotate("region", scope.region)
+ 			return &transform.TransformResult{
+@@ -294,6 +297,7 @@ func (a *AWSAuth) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 	}
+ 	if a.allowedServices != nil {
+ 		if _, ok := a.allowedServices[scope.service]; !ok {
++			tctx.ReleaseCharges()
+ 			tctx.Annotate("rejected", "service_not_allowed")
+ 			tctx.Annotate("service", scope.service)
+ 			return &transform.TransformResult{
+diff --git a/internal/transform/budget.go b/internal/transform/budget.go
+index a5da1bb..3b613a9 100644
+--- a/internal/transform/budget.go
++++ b/internal/transform/budget.go
+@@ -68,39 +68,73 @@ func (p *Pipeline) activateBudgets(old *Pipeline) {
+ 	}
+ }
+ 
+-func (b Budget) Admit(tctx *TransformContext, req *http.Request, id string) *TransformResult {
+-	if b.Key == "" || tctx.charged[b.Key] {
+-		return nil
+-	}
++type charge struct {
++	counter  *budgetCounter
++	at       time.Time
++	counted  bool
++	windowed bool
++}
++
++func (b Budget) charge(tctx *TransformContext) string {
+ 	c := tctx.budgets[b.Key]
+-	reason := "budget_unavailable"
+-	if c != nil {
+-		c.mu.Lock()
+-		defer c.mu.Unlock()
+-		now := time.Now()
+-		cut := 0
+-		for cut < len(c.window) && !c.window[cut].After(now.Add(-time.Minute)) {
+-			cut++
++	if c == nil {
++		return "budget_unavailable"
++	}
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	now := time.Now()
++	cut := 0
++	for cut < len(c.window) && !c.window[cut].After(now.Add(-time.Minute)) {
++		cut++
++	}
++	c.window = c.window[cut:]
++	if b.MaxRequests != 0 && c.count >= b.MaxRequests {
++		return "max_requests"
++	}
++	if b.Rate != 0 && uint64(len(c.window)) >= b.Rate {
++		return "rate_limited"
++	}
++	if b.MaxRequests != 0 {
++		c.count++
++	}
++	if b.Rate != 0 {
++		c.window = append(c.window, now)
++	}
++	if tctx.charged == nil {
++		tctx.charged = make(map[string]*charge)
++	}
++	tctx.charged[b.Key] = &charge{counter: c, at: now, counted: b.MaxRequests != 0, windowed: b.Rate != 0}
++	return ""
++}
++
++func (t *TransformContext) ReleaseCharges() {
++	for key, ch := range t.charged {
++		ch.counter.mu.Lock()
++		if ch.counted && ch.counter.count > 0 {
++			ch.counter.count--
+ 		}
+-		c.window = c.window[cut:]
+-		if b.MaxRequests != 0 && c.count >= b.MaxRequests {
+-			reason = "max_requests"
+-		} else if b.Rate != 0 && uint64(len(c.window)) >= b.Rate {
+-			reason = "rate_limited"
+-		} else {
+-			if b.MaxRequests != 0 {
+-				c.count++
+-			}
+-			if b.Rate != 0 {
+-				c.window = append(c.window, now)
+-			}
+-			if tctx.charged == nil {
+-				tctx.charged = make(map[string]bool)
++		if ch.windowed {
++			for i := len(ch.counter.window) - 1; i >= 0; i-- {
++				if ch.counter.window[i].Equal(ch.at) {
++					ch.counter.window = append(ch.counter.window[:i], ch.counter.window[i+1:]...)
++					break
++				}
+ 			}
+-			tctx.charged[b.Key] = true
+-			return nil
+ 		}
++		ch.counter.mu.Unlock()
++		delete(t.charged, key)
++	}
++}
++
++func (b Budget) Admit(tctx *TransformContext, req *http.Request, id string) *TransformResult {
++	if b.Key == "" || tctx.charged[b.Key] != nil {
++		return nil
++	}
++	reason := b.charge(tctx)
++	if reason == "" {
++		return nil
+ 	}
++	tctx.ReleaseCharges()
+ 	tctx.Annotate("id", id)
+ 	tctx.Annotate("rejected_id", id)
+ 	tctx.Annotate("rejected", reason)
+diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
+index f0a16af..5ad0958 100644
+--- a/internal/transform/secrets/secrets.go
++++ b/internal/transform/secrets/secrets.go
+@@ -382,6 +382,7 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 		if !hostmatch.MatchAnyRule(sec.rules, req) {
+ 			if carried {
+ 				if sec.outsideRules != nil && req.Method != http.MethodConnect {
++					tctx.ReleaseCharges()
+ 					tctx.Annotate("rejected", sec.source.Name())
+ 					annotateID(tctx, sec.id)
+ 					tctx.Annotate("reject_reason", "outside_rules")
+diff --git a/internal/transform/transform.go b/internal/transform/transform.go
+index 98fb43c..a882a82 100644
+--- a/internal/transform/transform.go
++++ b/internal/transform/transform.go
+@@ -98,7 +98,7 @@ type TransformContext struct {
+ 
+ 	approved []string
+ 	budgets  map[string]*budgetCounter
+-	charged  map[string]bool
++	charged  map[string]*charge
+ 
+ 	restored [][2]string
+ 

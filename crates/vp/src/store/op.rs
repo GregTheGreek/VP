@@ -1,0 +1,407 @@
+use super::Store;
+use crate::Res;
+use crate::oauth::json_str;
+use std::io::Write;
+use std::process::{Command, Stdio};
+use std::thread;
+
+pub const OP_TAG: &str = "vp-oauth";
+
+pub struct OnePassword;
+
+fn vault() -> Option<String> {
+    crate::store::setting("VP_OP_VAULT")
+}
+
+impl Store for OnePassword {
+    fn scheme(&self) -> &'static str {
+        "op"
+    }
+    fn name(&self) -> &'static str {
+        "1Password"
+    }
+    fn configured(&self) -> Option<String> {
+        vault()
+    }
+    fn check(&self) -> Res<()> {
+        let vault = vault().ok_or("VP_OP_VAULT is not set")?;
+        op(
+            &["item", "list", "--vault", &vault, "--format", "json"],
+            None,
+        )
+        .map(drop)
+    }
+    fn list(&self) -> Res<Vec<(String, String)>> {
+        references(&vault().ok_or("VP_OP_VAULT is not set")?)
+    }
+    fn check_reference(&self, reference: &str) -> Res<()> {
+        if reference.starts_with("op://") && reference.len() > 5 {
+            Ok(())
+        } else {
+            Err(format!(
+                "a 1Password reference looks like op://vault/item/field, not {reference:?}"
+            ))
+        }
+    }
+    fn source_yaml(&self, reference: &str, indent: &str) -> Res<String> {
+        Ok(format!(
+            "type: 1password\n{indent}secret_ref: {}",
+            crate::q(reference)
+        ))
+    }
+    fn read(&self, reference: &str) -> Res<String> {
+        op(&["read", "--no-newline", reference], None)
+    }
+    fn create_owned(
+        &self,
+        container: Option<&str>,
+        conn: &str,
+        fields: &[(&str, &str)],
+    ) -> Res<String> {
+        let vault = match container {
+            Some(v) => v.to_string(),
+            None => vault().ok_or("vp keeps OAuth tokens in 1Password: set OP_SERVICE_ACCOUNT_TOKEN to a service account that can write VP_OP_VAULT (or pass --vault)")?,
+        };
+        if vault.contains('/') {
+            return Err(format!("invalid vault {vault:?}: name it without '/'"));
+        }
+        let out = op(
+            &["item", "create", "--vault", &vault, "--format", "json"],
+            Some(&item_template(conn, fields)),
+        )?;
+        let j = crate::tailscale::parse(&out)?;
+        let id = j
+            .get("id")
+            .and_then(|v| v.str())
+            .filter(|id| !id.is_empty() && !id.contains(['/', '\t', '\n']))
+            .ok_or("`op item create` printed no item ID")?;
+        Ok(format!("op://{vault}/{id}"))
+    }
+    fn update_owned(
+        &self,
+        item: &str,
+        conn: &str,
+        fields: &[(&str, &str)],
+        _previous: Option<&str>,
+    ) -> Res<()> {
+        let (vault, id) = split(item)?;
+        op(
+            &["item", "edit", id, "--vault", vault, "--format", "json"],
+            Some(&item_template(conn, fields)),
+        )
+        .map(drop)
+    }
+    fn describe_owned(&self, item: &str) -> String {
+        format!(
+            "1Password item {}",
+            item.strip_prefix("op://").unwrap_or(item)
+        )
+    }
+    fn delete_owned(&self, item: &str) -> Res<()> {
+        let (vault, id) = split(item)?;
+        op(&["item", "delete", id, "--vault", vault], None).map(drop)
+    }
+}
+
+fn split(item: &str) -> Res<(&str, &str)> {
+    item.strip_prefix("op://")
+        .and_then(|r| r.split_once('/'))
+        .ok_or(format!("not a 1Password item: {item}"))
+}
+
+fn item_template(conn: &str, fields: &[(&str, &str)]) -> String {
+    let mut out: Vec<String> = fields
+        .iter()
+        .map(|(id, v)| {
+            format!(
+                r#"{{"id":{0},"label":{0},"type":"CONCEALED","value":{1}}}"#,
+                json_str(id),
+                json_str(v)
+            )
+        })
+        .collect();
+    let note = format!(
+        "Written by vp (vault proxy) for its OAuth connection {conn}. vp serve replaces the tokens when they near expiry and grants read the credential field only. Don't edit it; `vp connect rm {conn}` deletes it."
+    );
+    out.push(format!(r#"{{"id":"notesPlain","label":"notesPlain","type":"STRING","purpose":"NOTES","value":{}}}"#, json_str(&note)));
+    format!(
+        r#"{{"title":{},"category":"API_CREDENTIAL","tags":["{OP_TAG}"],"fields":[{}]}}"#,
+        json_str(&format!("vp-oauth-{conn}")),
+        out.join(",")
+    )
+}
+
+fn references(vault: &str) -> Res<Vec<(String, String)>> {
+    let list = op(
+        &["item", "list", "--vault", vault, "--format", "json"],
+        None,
+    )?;
+    if parse_all(&list)?
+        .iter()
+        .all(|v| matches!(v, Json::Arr(a) if a.is_empty()))
+    {
+        return Ok(vec![]);
+    }
+    references_in(&op(
+        &["item", "get", "-", "--vault", vault, "--format", "json"],
+        Some(&list),
+    )?)
+}
+
+pub(crate) fn references_in(items: &str) -> Res<Vec<(String, String)>> {
+    let mut refs = vec![];
+    for item in parse_all(items)?.iter().flat_map(|v| {
+        if let Json::Arr(a) = v {
+            a.iter().collect()
+        } else {
+            vec![v]
+        }
+    }) {
+        let Some(Json::Arr(fields)) = item.get("fields") else {
+            continue;
+        };
+        if matches!(item.get("tags"), Some(Json::Arr(t)) if t.iter().any(|t| matches!(t, Json::Str(s) if s == OP_TAG)))
+        {
+            continue;
+        }
+        let text = |v: Option<&Json>| match v {
+            Some(Json::Str(s)) => s
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect(),
+            _ => String::new(),
+        };
+        let item_name = [
+            text(item.get("vault").and_then(|v| v.get("name"))),
+            text(item.get("title")),
+        ];
+        for f in fields {
+            let date = matches!(f.get("type"), Some(Json::Str(t)) if t == "DATE");
+            let set = matches!(f.get("value"), Some(Json::Str(v)) if !v.is_empty() && !(date && v == "0"));
+            if let (Some(Json::Str(r)), true) = (f.get("reference"), set)
+                && !r.contains(['\t', '\n', '\r'])
+            {
+                let section = text(f.get("section").and_then(|s| s.get("label")));
+                let parts = item_name
+                    .iter()
+                    .cloned()
+                    .chain([section, text(f.get("label"))]);
+                refs.push((
+                    r.clone(),
+                    parts
+                        .filter(|p| !p.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" › "),
+                ));
+            }
+        }
+    }
+    refs.sort();
+    refs.dedup();
+    Ok(refs)
+}
+
+pub fn op(args: &[&str], stdin: Option<&str>) -> Res<String> {
+    let bin = std::env::var("VP_OP").unwrap_or_else(|_| "op".into());
+    let mut child = Command::new(&bin)
+        .args(args)
+        .envs(crate::store::saved_env())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{bin}: {e}"))?;
+    let input = stdin.unwrap_or("").to_string();
+    let mut pipe = child.stdin.take();
+    let writer = thread::spawn(move || pipe.as_mut().map(|p| p.write_all(input.as_bytes())));
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("{bin}: {e}"))?;
+    writer.join().ok();
+    if !out.status.success() {
+        return Err(format!(
+            "`{bin} {}` failed: {}",
+            args[..2].join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    String::from_utf8(out.stdout).map_err(|_| format!("{bin}: output is not UTF-8"))
+}
+
+pub(crate) enum Json {
+    Str(String),
+    Arr(Vec<Json>),
+    Obj(Vec<(String, Json)>),
+    Other,
+}
+
+impl Json {
+    fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Obj(o) => o.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn parse_all(s: &str) -> Res<Vec<Json>> {
+    let mut p = Parser {
+        s: s.as_bytes(),
+        i: 0,
+    };
+    let mut out = vec![];
+    loop {
+        p.ws();
+        if p.i == p.s.len() {
+            return Ok(out);
+        }
+        out.push(p.value()?);
+    }
+}
+
+struct Parser<'a> {
+    s: &'a [u8],
+    i: usize,
+}
+
+impl Parser<'_> {
+    fn ws(&mut self) {
+        while self.s.get(self.i).is_some_and(u8::is_ascii_whitespace) {
+            self.i += 1;
+        }
+    }
+
+    fn eat(&mut self, c: u8) -> bool {
+        self.ws();
+        let hit = self.s.get(self.i) == Some(&c);
+        self.i += usize::from(hit);
+        hit
+    }
+
+    fn expect(&mut self, c: u8) -> Res<()> {
+        if self.eat(c) {
+            Ok(())
+        } else {
+            Err(format!(
+                "op output: expected '{}' at byte {}",
+                c as char, self.i
+            ))
+        }
+    }
+
+    fn value(&mut self) -> Res<Json> {
+        self.ws();
+        match self.s.get(self.i) {
+            Some(b'{') => {
+                self.i += 1;
+                let mut o = vec![];
+                if self.eat(b'}') {
+                    return Ok(Json::Obj(o));
+                }
+                loop {
+                    self.ws();
+                    let k = self.string()?;
+                    self.expect(b':')?;
+                    o.push((k, self.value()?));
+                    if !self.eat(b',') {
+                        self.expect(b'}')?;
+                        return Ok(Json::Obj(o));
+                    }
+                }
+            }
+            Some(b'[') => {
+                self.i += 1;
+                let mut a = vec![];
+                if self.eat(b']') {
+                    return Ok(Json::Arr(a));
+                }
+                loop {
+                    a.push(self.value()?);
+                    if !self.eat(b',') {
+                        self.expect(b']')?;
+                        return Ok(Json::Arr(a));
+                    }
+                }
+            }
+            Some(b'"') => self.string().map(Json::Str),
+            Some(_) => {
+                let start = self.i;
+                while self
+                    .s
+                    .get(self.i)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || b"+-.".contains(c))
+                {
+                    self.i += 1;
+                }
+                let lit = std::str::from_utf8(&self.s[start..self.i]).unwrap_or("");
+                if matches!(lit, "true" | "false" | "null") || lit.parse::<f64>().is_ok() {
+                    Ok(Json::Other)
+                } else {
+                    Err(format!("op output: unexpected input at byte {start}"))
+                }
+            }
+            None => Err("op output: unexpected end".into()),
+        }
+    }
+
+    fn string(&mut self) -> Res<String> {
+        if self.s.get(self.i) != Some(&b'"') {
+            return Err(format!("op output: expected a string at byte {}", self.i));
+        }
+        self.i += 1;
+        let mut out = String::new();
+        loop {
+            let start = self.i;
+            while self
+                .s
+                .get(self.i)
+                .is_some_and(|c| *c != b'"' && *c != b'\\')
+            {
+                self.i += 1;
+            }
+            out += std::str::from_utf8(&self.s[start..self.i])
+                .map_err(|_| "op output: invalid UTF-8")?;
+            match self.s.get(self.i) {
+                Some(b'"') => {
+                    self.i += 1;
+                    return Ok(out);
+                }
+                Some(_) => {
+                    let c = *self.s.get(self.i + 1).ok_or("op output: unexpected end")?;
+                    self.i += 2;
+                    match c {
+                        b'n' => out.push('\n'),
+                        b't' => out.push('\t'),
+                        b'r' => out.push('\r'),
+                        b'b' => out.push('\u{8}'),
+                        b'f' => out.push('\u{c}'),
+                        b'u' => {
+                            let mut cp = self.hex4()?;
+                            if (0xD800..0xDC00).contains(&cp)
+                                && self.s.get(self.i..self.i + 2) == Some(b"\\u")
+                            {
+                                self.i += 2;
+                                cp = 0x10000
+                                    + ((cp - 0xD800) << 10)
+                                    + (self.hex4()?.wrapping_sub(0xDC00) & 0x3FF);
+                            }
+                            out.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
+                        }
+                        c => out.push(c as char),
+                    }
+                }
+                None => return Err("op output: unterminated string".into()),
+            }
+        }
+    }
+
+    fn hex4(&mut self) -> Res<u32> {
+        let h = self
+            .s
+            .get(self.i..self.i + 4)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u32::from_str_radix(h, 16).ok());
+        self.i += 4;
+        h.ok_or("op output: bad \\u escape".into())
+    }
+}

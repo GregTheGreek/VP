@@ -1,0 +1,53 @@
+diff --git a/internal/proxy/proxy.go b/internal/proxy/proxy.go
+index 2498b52..fc55073 100644
+--- a/internal/proxy/proxy.go
++++ b/internal/proxy/proxy.go
+@@ -405,6 +405,9 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, tunnelInfo *t
+ 	// a top-level field. Done unconditionally so reject + error paths still
+ 	// preserve the captured body (matches MCP's behavior at line ~333 below).
+ 	result.BodyCapture = tctx.BodyCapture
++	for _, v := range tctx.LogRedact {
++		result.Path = strings.ReplaceAll(result.Path, v, "[redacted]")
++	}
+ 	if err != nil {
+ 		if markIfClientCancel(r, err, result) {
+ 			return
+diff --git a/internal/transform/denytokens/denytokens.go b/internal/transform/denytokens/denytokens.go
+index 5b53dad..844776b 100644
+--- a/internal/transform/denytokens/denytokens.go
++++ b/internal/transform/denytokens/denytokens.go
+@@ -69,6 +69,7 @@ func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.Transfo
+ 		if !carries(req, t.Value) {
+ 			continue
+ 		}
++		tctx.LogRedact = append(tctx.LogRedact, t.Value)
+ 		from := clientAddr(req)
+ 		if len(t.AllowFrom) > 0 && from.IsValid() && containsAddr(t.allowed, from) {
+ 			return &transform.TransformResult{Action: transform.ActionContinue}, nil
+diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
+index a58e33f..80d00d5 100644
+--- a/internal/transform/secrets/secrets.go
++++ b/internal/transform/secrets/secrets.go
+@@ -345,6 +345,9 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 	var unavailable, unmatched []string
+ 
+ 	for _, sec := range s.secrets {
++		if sec.mode == "replace" && carriesValue(req, sec.proxyValue) {
++			tctx.LogRedact = append(tctx.LogRedact, sec.proxyValue)
++		}
+ 		if !hostmatch.MatchAnyRule(sec.rules, req) {
+ 			if sec.id != "" && sec.mode == "replace" && carriesValue(req, sec.proxyValue) {
+ 				unmatched = append(unmatched, sec.id)
+diff --git a/internal/transform/transform.go b/internal/transform/transform.go
+index ea48a2f..f081290 100644
+--- a/internal/transform/transform.go
++++ b/internal/transform/transform.go
+@@ -94,6 +94,8 @@ type TransformContext struct {
+ 	// `request_body_truncated`. nil when no body_capture rule matched.
+ 	BodyCapture BodyCapture
+ 
++	LogRedact []string
++
+ 	// annotations is written by transforms via Annotate and read by the pipeline
+ 	// to build TransformTrace. Not exported — transforms use the Annotate method.
+ 	annotations map[string]any

@@ -1,0 +1,7 @@
+#!/bin/sh
+if [ "$(id -u)" = 0 ]; then
+  su -s /bin/sh vp -c 'nohup /usr/local/bin/vp-devcontainer supervise >/vp/supervise.log 2>&1 </dev/null &'
+else
+  echo "vp feature: the container doesn't start as root, so vp up can't run as its own user; see kits/README.md" >&2
+fi
+exec "$@"

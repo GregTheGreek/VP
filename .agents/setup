@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+phase=
+phase_started=$SECONDS
+step() {
+  if [[ -n $phase ]]; then
+    printf '==> %s finished in %ss\n' "$phase" "$((SECONDS - phase_started))"
+  fi
+  phase=$1
+  phase_started=$SECONDS
+  printf '\n==> %s (%s)\n' "$phase" "$(date +%T)"
+}
+trap 'result=$?; printf "\n==> %s exited %s after %ss (setup total %ss)\n" "$phase" "$result" "$((SECONDS - phase_started))" "$SECONDS"; exit "$result"' EXIT
+
+step "system packages"
+missing=()
+for pkg in slirp4netns iproute2 unzip jq curl openssl python3 build-essential pkg-config; do
+  dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
+done
+if ((${#missing[@]})); then
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing[@]}"
+fi
+
+step "rust stable"
+if [[ ! -x "$HOME/.cargo/bin/rustup" ]]; then
+  curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path
+fi
+source "$HOME/.cargo/env"
+rustup toolchain list | grep -q '^stable' || rustup toolchain install stable --profile minimal
+rustup default stable >/dev/null
+if ! grep -qs 'cargo/env' "$HOME/.bash_profile" "$HOME/.profile" "$HOME/.bashrc"; then
+  printf '\n. "$HOME/.cargo/env"\n' >>"$HOME/.bash_profile"
+fi
+
+step "vp and vp-machine release build"
+cargo build --release --locked
+
+step "moto for the hashicorp profile"
+uvx --from 'moto[server]==5.2.5' moto_server --help >/dev/null
+
+step "test tools and iron-proxy"
+VP_E2E_PREBUILT=1 tests/setup.sh

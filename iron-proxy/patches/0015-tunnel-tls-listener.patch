@@ -1,0 +1,96 @@
+diff --git a/cmd/iron-proxy/main.go b/cmd/iron-proxy/main.go
+index f6d0949..d408846 100644
+--- a/cmd/iron-proxy/main.go
++++ b/cmd/iron-proxy/main.go
+@@ -252,6 +252,8 @@ func main() {
+ 		HTTPAddr:                      cfg.Proxy.HTTPListen,
+ 		HTTPSAddr:                     cfg.Proxy.HTTPSListen,
+ 		TunnelAddr:                    cfg.Proxy.TunnelListen,
++		TunnelTLSCert:                 cfg.Proxy.TunnelTLSCert,
++		TunnelTLSKey:                  cfg.Proxy.TunnelTLSKey,
+ 		TLSMode:                       cfg.TLS.Mode,
+ 		CertCache:                     certCache,
+ 		Pipeline:                      holder,
+diff --git a/internal/config/config.go b/internal/config/config.go
+index 4efc442..66695e4 100644
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -100,6 +100,8 @@ type Proxy struct {
+ 	HTTPListen           string `yaml:"http_listen"`
+ 	HTTPSListen          string `yaml:"https_listen"`
+ 	TunnelListen         string `yaml:"tunnel_listen"`
++	TunnelTLSCert        string `yaml:"tunnel_tls_cert"`
++	TunnelTLSKey         string `yaml:"tunnel_tls_key"`
+ 	MaxRequestBodyBytes  int64  `yaml:"max_request_body_bytes"`
+ 	MaxResponseBodyBytes int64  `yaml:"max_response_body_bytes"`
+ 	// UpstreamResponseHeaderTimeout caps how long the proxy waits for an
+diff --git a/internal/config/env.go b/internal/config/env.go
+index 9fbdba3..4ff28e9 100644
+--- a/internal/config/env.go
++++ b/internal/config/env.go
+@@ -46,6 +46,12 @@ func applyEnvOverrides(cfg *Config) error {
+ 	if v := os.Getenv("IRON_PROXY_TUNNEL_LISTEN"); v != "" {
+ 		cfg.Proxy.TunnelListen = v
+ 	}
++	if v := os.Getenv("IRON_PROXY_TUNNEL_TLS_CERT"); v != "" {
++		cfg.Proxy.TunnelTLSCert = v
++	}
++	if v := os.Getenv("IRON_PROXY_TUNNEL_TLS_KEY"); v != "" {
++		cfg.Proxy.TunnelTLSKey = v
++	}
+ 	if v := os.Getenv("IRON_TLS_MODE"); v != "" {
+ 		cfg.TLS.Mode = v
+ 	}
+diff --git a/internal/proxy/proxy.go b/internal/proxy/proxy.go
+index fc55073..d6f5142 100644
+--- a/internal/proxy/proxy.go
++++ b/internal/proxy/proxy.go
+@@ -63,6 +63,9 @@ type Proxy struct {
+ 	// allowlisted hostname onto a different port. Overridable in tests.
+ 	sniUpstreamPort string
+ 	ready           func() bool
++
++	tunnelTLSCert string
++	tunnelTLSKey  string
+ }
+ 
+ const notReadyMessage = "proxy is not ready: awaiting control-plane config"
+@@ -97,6 +100,9 @@ type Options struct {
+ 	// requests can never pass through un-transformed (leaking placeholder
+ 	// credentials upstream) during startup.
+ 	Ready func() bool
++
++	TunnelTLSCert string
++	TunnelTLSKey  string
+ }
+ 
+ // New creates a new Proxy. In TLSModeMITM, certCache must be non-nil. In
+@@ -127,6 +133,9 @@ func New(opts Options) *Proxy {
+ 		logger:               opts.Logger,
+ 		shutdownCtx:          shutdownCtx,
+ 		shutdownCancel:       shutdownCancel,
++
++		tunnelTLSCert: opts.TunnelTLSCert,
++		tunnelTLSKey:  opts.TunnelTLSKey,
+ 	}
+ 
+ 	p.httpServer = &http.Server{
+diff --git a/internal/proxy/tunnel.go b/internal/proxy/tunnel.go
+index 5ac70b3..1e7df7c 100644
+--- a/internal/proxy/tunnel.go
++++ b/internal/proxy/tunnel.go
+@@ -29,6 +29,14 @@ func (p *Proxy) listenTunnel() error {
+ 	if err != nil {
+ 		return fmt.Errorf("tunnel listen: %w", err)
+ 	}
++	if p.tunnelTLSCert != "" || p.tunnelTLSKey != "" {
++		cert, err := tls.LoadX509KeyPair(p.tunnelTLSCert, p.tunnelTLSKey)
++		if err != nil {
++			ln.Close()
++			return fmt.Errorf("tunnel tls: %w", err)
++		}
++		ln = tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})
++	}
+ 	p.tunnelListener = ln
+ 	p.logger.Info("tunnel proxy starting", slog.String("addr", ln.Addr().String()))
+ 

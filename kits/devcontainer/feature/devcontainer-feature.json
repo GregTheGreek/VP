@@ -1,0 +1,14 @@
+{
+  "id": "vp",
+  "version": "0.2.0",
+  "name": "vp machine client",
+  "description": "Makes this dev container a vp machine: vp-devcontainer enroll CODE once, then every bash gets its placeholders, the proxy and the CA through vp up. The token lives in a volume, readable only by the vp user that vp up runs as, never by the remote user, in the image or in the container's environment.",
+  "options": {
+    "broker": {"type": "string", "default": "", "description": "The broker's URL, such as https://203.0.113.7:9094"},
+    "pin": {"type": "string", "default": "", "description": "The broker's key pin (sha256//...) from the install line vp machine add prints"}
+  },
+  "containerEnv": {"BASH_ENV": "/vp/env", "VP_ENV_FILE": "/vp/env"},
+  "mounts": [{"source": "vp-machine-${devcontainerId}", "target": "/vp", "type": "volume"}],
+  "entrypoint": "/usr/local/share/vp-devcontainer/start",
+  "postStartCommand": "vp-devcontainer up"
+}

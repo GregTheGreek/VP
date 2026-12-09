@@ -1,0 +1,114 @@
+diff --git a/cmd/iron-proxy/main.go b/cmd/iron-proxy/main.go
+index 3b8c894..f6d0949 100644
+--- a/cmd/iron-proxy/main.go
++++ b/cmd/iron-proxy/main.go
+@@ -38,6 +38,7 @@ import (
+ 	_ "github.com/ironsh/iron-proxy/internal/transform/annotate"
+ 	_ "github.com/ironsh/iron-proxy/internal/transform/awsauth"
+ 	_ "github.com/ironsh/iron-proxy/internal/transform/bodycapture"
++	_ "github.com/ironsh/iron-proxy/internal/transform/denytokens"
+ 	_ "github.com/ironsh/iron-proxy/internal/transform/gcpauth"
+ 	_ "github.com/ironsh/iron-proxy/internal/transform/gcpidtoken"
+ 	_ "github.com/ironsh/iron-proxy/internal/transform/grpc"
+diff --git a/internal/transform/denytokens/denytokens.go b/internal/transform/denytokens/denytokens.go
+new file mode 100644
+index 0000000..b21eb79
+--- /dev/null
++++ b/internal/transform/denytokens/denytokens.go
+@@ -0,0 +1,96 @@
++package denytokens
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"fmt"
++	"io"
++	"log/slog"
++	"net/http"
++	"strings"
++
++	"gopkg.in/yaml.v3"
++
++	"github.com/ironsh/iron-proxy/internal/transform"
++)
++
++func init() {
++	transform.Register("deny_tokens", factory)
++}
++
++type tokenConfig struct {
++	Value   string `yaml:"value"`
++	ID      string `yaml:"id"`
++	Reason  string `yaml:"reason"`
++	Message string `yaml:"message"`
++}
++
++type config struct {
++	Tokens []tokenConfig `yaml:"tokens"`
++}
++
++type DenyTokens struct {
++	tokens []tokenConfig
++}
++
++func factory(cfg yaml.Node, _ *slog.Logger) (transform.Transformer, error) {
++	var c config
++	if err := cfg.Decode(&c); err != nil {
++		return nil, fmt.Errorf("parsing deny_tokens config: %w", err)
++	}
++	for i, t := range c.Tokens {
++		if t.Value == "" {
++			return nil, fmt.Errorf("deny_tokens: tokens[%d]: value is required", i)
++		}
++		if t.Reason == "" {
++			c.Tokens[i].Reason = "denied"
++		}
++	}
++	return &DenyTokens{tokens: c.Tokens}, nil
++}
++
++func (d *DenyTokens) Name() string { return "deny_tokens" }
++
++func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.TransformContext, req *http.Request) (*transform.TransformResult, error) {
++	for _, t := range d.tokens {
++		if !carries(req, t.Value) {
++			continue
++		}
++		tctx.Annotate("token_id", t.ID)
++		tctx.Annotate("reason", t.Reason)
++		body, _ := json.Marshal(map[string]string{
++			"error":   "credential_" + t.Reason,
++			"id":      t.ID,
++			"message": t.Message,
++		})
++		resp := &http.Response{
++			StatusCode:    http.StatusForbidden,
++			Status:        "403 " + http.StatusText(http.StatusForbidden),
++			Proto:         "HTTP/1.1",
++			ProtoMajor:    1,
++			ProtoMinor:    1,
++			Header:        http.Header{"Content-Type": {"application/json"}, "X-Iron-Denied": {t.Reason}},
++			Body:          io.NopCloser(bytes.NewReader(body)),
++			ContentLength: int64(len(body)),
++			Request:       req,
++		}
++		return &transform.TransformResult{Action: transform.ActionReject, Response: resp}, nil
++	}
++	return &transform.TransformResult{Action: transform.ActionContinue}, nil
++}
++
++func (d *DenyTokens) TransformResponse(_ context.Context, _ *transform.TransformContext, _ *http.Request, _ *http.Response) (*transform.TransformResult, error) {
++	return &transform.TransformResult{Action: transform.ActionContinue}, nil
++}
++
++func carries(req *http.Request, token string) bool {
++	for _, vs := range req.Header {
++		for _, v := range vs {
++			if strings.Contains(v, token) {
++				return true
++			}
++		}
++	}
++	return req.URL != nil && (strings.Contains(req.URL.RawQuery, token) || strings.Contains(req.URL.EscapedPath(), token))
++}

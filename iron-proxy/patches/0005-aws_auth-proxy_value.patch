@@ -1,0 +1,74 @@
+diff --git a/internal/transform/awsauth/awsauth.go b/internal/transform/awsauth/awsauth.go
+index c26b0dd..e08e1a1 100644
+--- a/internal/transform/awsauth/awsauth.go
++++ b/internal/transform/awsauth/awsauth.go
+@@ -72,6 +72,8 @@ type config struct {
+ 	UnsignedPayload     bool                   `yaml:"unsigned_payload,omitempty"`
+ 	AllowChunkedBody    bool                   `yaml:"allow_chunked_body,omitempty"`
+ 	Rules               []hostmatch.RuleConfig `yaml:"rules"`
++	ProxyValue          string                 `yaml:"proxy_value,omitempty"`
++	ID                  string                 `yaml:"id,omitempty"`
+ }
+ 
+ // sourceBuilder is the signature of secrets.BuildSource, factored out so tests
+@@ -98,6 +100,8 @@ type AWSAuth struct {
+ 	creds            aws.CredentialsProvider
+ 	unsignedPayload  bool
+ 	allowChunkedBody bool
++	proxyValue       string
++	id               string
+ 
+ 	now  func() time.Time
+ 	sign signFunc
+@@ -171,6 +175,8 @@ func newFromConfig(c config, logger *slog.Logger, build sourceBuilder, buildCred
+ 		creds:            creds,
+ 		unsignedPayload:  c.UnsignedPayload,
+ 		allowChunkedBody: c.AllowChunkedBody,
++		proxyValue:       c.ProxyValue,
++		id:               c.ID,
+ 		now:              time.Now,
+ 		sign: func(ctx context.Context, creds aws.Credentials, req *http.Request, payloadHash, service, region string, signingTime time.Time) error {
+ 			return signer.SignHTTP(ctx, creds, req, payloadHash, service, region, signingTime)
+@@ -231,7 +237,20 @@ func (a *AWSAuth) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 		return &transform.TransformResult{Action: transform.ActionContinue}, nil
+ 	}
+ 
+-	if !hostmatch.MatchAnyRule(a.rules, req) {
++	if a.proxyValue != "" {
++		if inboundAccessKey(req) != a.proxyValue {
++			return &transform.TransformResult{Action: transform.ActionContinue}, nil
++		}
++		if !hostmatch.MatchAnyRule(a.rules, req) {
++			if a.id != "" {
++				tctx.Annotate("unmatched", []string{a.id})
++			}
++			return &transform.TransformResult{Action: transform.ActionContinue}, nil
++		}
++		if a.id != "" {
++			tctx.Annotate("id", a.id)
++		}
++	} else if !hostmatch.MatchAnyRule(a.rules, req) {
+ 		return &transform.TransformResult{Action: transform.ActionContinue}, nil
+ 	}
+ 
+@@ -329,6 +348,20 @@ func parseInboundScope(req *http.Request) (credentialScope, error) {
+ 	return credentialScope{}, errNoSigV4
+ }
+ 
++func inboundAccessKey(req *http.Request) string {
++	cred := req.URL.Query().Get("X-Amz-Credential")
++	if rest, ok := strings.CutPrefix(req.Header.Get("Authorization"), sigV4Algorithm+" "); ok {
++		cred = ""
++		for _, part := range strings.Split(rest, ",") {
++			if c, ok := strings.CutPrefix(strings.TrimSpace(part), "Credential="); ok {
++				cred = c
++			}
++		}
++	}
++	key, _, _ := strings.Cut(cred, "/")
++	return key
++}
++
+ // parseAuthHeaderScope pulls the Credential= field out of a SigV4
+ // Authorization header.
+ func parseAuthHeaderScope(auth string) (credentialScope, error) {

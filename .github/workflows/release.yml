@@ -1,0 +1,102 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  VP_NO_SUDO: 1
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: The tag is signed by a release key, is on main and carries the release key of its build inputs
+        run: |
+          git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          [[ $(git cat-file -t "refs/tags/$GITHUB_REF_NAME") == tag ]] ||
+            { echo "::error::$GITHUB_REF_NAME is not an annotated tag: sign it with release/tag-release.sh"; exit 1; }
+          git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$PWD/release/allowed_signers" verify-tag "$GITHUB_REF_NAME" ||
+            { echo "::error::$GITHUB_REF_NAME is not signed by a key in release/allowed_signers"; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main ||
+            { echo "::error::$GITHUB_REF_NAME is not on main: tag a commit that main contains"; exit 1; }
+          [[ $GITHUB_REF_NAME == "v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)" ]] ||
+            { echo "::error::$GITHUB_REF_NAME does not name the version in Cargo.toml"; exit 1; }
+          want=$(install/build-key.sh)
+          have=$(awk '$1 == "key" {print $2}' install/broker-builds.sha256)
+          [[ $want == "$have" ]] ||
+            { echo "::error::$GITHUB_REF_NAME carries key $have, but its build inputs hash to $want: run release/ship.sh --key, then tag the commit it pushes"; exit 1; }
+      - name: Look for a full gate that push CI already passed on this exact commit
+        id: earlier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          if run=$(release/gate-passed.sh "$commit"); then
+            echo "::notice::the full gate passed on $commit in ci run $run; this run does not repeat it"
+            echo "run=$run" >>"$GITHUB_OUTPUT"
+          else
+            echo "no full gate has passed on $commit; this run gates it"
+          fi
+      - uses: ./.github/actions/e2e-setup
+        with:
+          cache: 'false'
+      - name: Full gate on the tagged commit, unless it already passed there
+        if: steps.earlier.outputs.run == ''
+        run: tests/gate.sh --full
+      - name: Upload the broker builds as the GitHub release broker-KEY
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VP_RELEASE_REPO: ${{ github.repository }}
+        run: install/release.sh
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-gate-logs
+          path: tests/.state/e2e/
+          if-no-files-found: ignore
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Sign the release manifest and the Mac builds, then publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VP_RELEASE_REPO: ${{ github.repository }}
+          VP_RELEASE_SIGNING_KEY_B64: ${{ secrets.VP_RELEASE_SIGNING_KEY_B64 }}
+          VP_MACOS_UNSIGNED: ${{ vars.VP_MACOS_UNSIGNED }}
+          VP_MACOS_APP_P12_B64: ${{ secrets.VP_MACOS_APP_P12_B64 }}
+          VP_MACOS_INSTALLER_P12_B64: ${{ secrets.VP_MACOS_INSTALLER_P12_B64 }}
+          VP_MACOS_P12_PASSWORD: ${{ secrets.VP_MACOS_P12_PASSWORD }}
+          VP_MACOS_NOTARY_ISSUER: ${{ secrets.VP_MACOS_NOTARY_ISSUER }}
+          VP_MACOS_NOTARY_KEY_ID: ${{ secrets.VP_MACOS_NOTARY_KEY_ID }}
+          VP_MACOS_NOTARY_P8_B64: ${{ secrets.VP_MACOS_NOTARY_P8_B64 }}
+        run: |
+          [[ -n $VP_RELEASE_SIGNING_KEY_B64 ]] ||
+            { echo "::error::Add VP_RELEASE_SIGNING_KEY_B64 to the release environment, then re-run this job"; exit 1; }
+          install/publish.sh "$RUNNER_TEMP/release"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest --title "vp ${GITHUB_REF_NAME#v}" \
+            --notes "Install or upgrade: \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install/get.sh | sh\`. Changes: [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)." \
+            "$RUNNER_TEMP/release"/*

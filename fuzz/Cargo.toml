@@ -1,0 +1,21 @@
+[package]
+name = "vp-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vp = { path = "../crates/vp" }
+
+[[bin]]
+name = "vp"
+path = "fuzz_targets/vp.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

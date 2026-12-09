@@ -1,0 +1,7 @@
+.state/
+soak/runs/
+.state-backups/
+.fake-op/
+.fake-aws-sm/
+.fake-bws/
+.fake-stores/

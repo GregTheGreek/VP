@@ -1,0 +1,244 @@
+diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
+index c4c49bb..b721960 100644
+--- a/internal/transform/secrets/secrets.go
++++ b/internal/transform/secrets/secrets.go
+@@ -168,6 +168,7 @@ func defaultRegistry(logger *slog.Logger) sourceBuilderRegistry {
+ 		"1password":         newOPBuilder(logger),
+ 		"1password_connect": newOPConnectBuilder(logger),
+ 		"bitwarden":         newBitwardenBuilder(logger),
++		"signing":           &signingBuilder{logger: logger},
+ 	}
+ }
+ 
+diff --git a/internal/transform/secrets/signing_resolver.go b/internal/transform/secrets/signing_resolver.go
+new file mode 100644
+index 0000000..74bf08a
+--- /dev/null
++++ b/internal/transform/secrets/signing_resolver.go
+@@ -0,0 +1,226 @@
++package secrets
++
++import (
++	"bytes"
++	"context"
++	"crypto"
++	"crypto/rand"
++	"crypto/rsa"
++	"crypto/sha256"
++	"crypto/x509"
++	"encoding/base64"
++	"encoding/json"
++	"encoding/pem"
++	"fmt"
++	"io"
++	"log/slog"
++	"net/http"
++	"net/url"
++	"os"
++	"regexp"
++	"strings"
++	"sync"
++	"time"
++
++	"golang.org/x/oauth2"
++	"golang.org/x/oauth2/google"
++	"gopkg.in/yaml.v3"
++)
++
++type signingBuilder struct{ logger *slog.Logger }
++
++type signingConfig struct {
++	Scheme     string    `yaml:"scheme"`
++	Credential yaml.Node `yaml:"credential"`
++}
++
++type signingSource struct {
++	scheme     string
++	credential Source
++	mu         sync.Mutex
++	token      string
++	renew      time.Time
++	retry      time.Time
++}
++
++func (b *signingBuilder) Build(raw yaml.Node) (secretSource, error) {
++	var cfg signingConfig
++	if err := raw.Decode(&cfg); err != nil {
++		return nil, fmt.Errorf("invalid signing source config")
++	}
++	if cfg.Scheme != "gcp" && cfg.Scheme != "azure" && cfg.Scheme != "github-app" {
++		return nil, fmt.Errorf("unsupported signing scheme")
++	}
++	var hint sourceTypeHint
++	if err := cfg.Credential.Decode(&hint); err != nil || hint.Type == "signing" {
++		return nil, fmt.Errorf("invalid signing credential source")
++	}
++	src, err := BuildSource(cfg.Credential, b.logger)
++	if err != nil {
++		return nil, fmt.Errorf("invalid signing credential source")
++	}
++	return &signingSource{scheme: cfg.Scheme, credential: src}, nil
++}
++
++func (s *signingSource) Name() string { return "signing:" + s.scheme }
++
++func (s *signingSource) Get(ctx context.Context) (string, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	now := time.Now()
++	if now.Before(s.renew) {
++		return s.token, nil
++	}
++	unavailable := fmt.Errorf("%s signing credential unavailable", s.scheme)
++	if now.Before(s.retry) {
++		return "", unavailable
++	}
++	minted := false
++	defer func() {
++		if !minted {
++			s.retry = time.Now().Add(time.Second)
++		}
++	}()
++	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
++	defer cancel()
++	value, err := s.credential.Get(ctx)
++	if err != nil {
++		return "", unavailable
++	}
++	var fields map[string]json.RawMessage
++	if json.Unmarshal([]byte(value), &fields) != nil {
++		return "", unavailable
++	}
++	field := func(k string) string { var v string; _ = json.Unmarshal(fields[k], &v); return v }
++	client := &http.Client{Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
++	ctx = context.WithValue(ctx, oauth2.HTTPClient, client)
++	var token string
++	var expiry time.Time
++	switch s.scheme {
++	case "gcp":
++		if uri := field("token_uri"); uri != "" && uri != "https://oauth2.googleapis.com/token" && uri != "https://accounts.google.com/o/oauth2/token" {
++			return "", unavailable
++		}
++		var scopes []string
++		if json.Unmarshal(fields["scopes"], &scopes) != nil || len(scopes) == 0 {
++			return "", unavailable
++		}
++		cfg, err := google.JWTConfigFromJSON([]byte(value), scopes...)
++		if err != nil {
++			return "", unavailable
++		}
++		cfg.TokenURL = signingEndpoint("GCP", "https://oauth2.googleapis.com/token")
++		t, err := cfg.TokenSource(ctx).Token()
++		if err != nil {
++			return "", unavailable
++		}
++		token, expiry = t.AccessToken, t.Expiry
++	case "azure":
++		tenant := field("tenant_id")
++		if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`).MatchString(tenant) || field("client_id") == "" || field("client_secret") == "" || field("scope") == "" {
++			return "", unavailable
++		}
++		endpoint := signingEndpoint("AZURE", "https://login.microsoftonline.com/"+tenant+"/oauth2/v2.0/token")
++		form := url.Values{"grant_type": {"client_credentials"}, "client_id": {field("client_id")}, "client_secret": {field("client_secret")}, "scope": {field("scope")}}
++		body, err := signingPOST(ctx, client, endpoint, "application/x-www-form-urlencoded", "", []byte(form.Encode()))
++		if err != nil {
++			return "", unavailable
++		}
++		var out struct {
++			AccessToken string `json:"access_token"`
++			ExpiresIn   int64  `json:"expires_in"`
++		}
++		if json.Unmarshal(body, &out) != nil || out.ExpiresIn <= 0 || out.ExpiresIn > 86400 {
++			return "", unavailable
++		}
++		token, expiry = out.AccessToken, time.Now().Add(time.Duration(out.ExpiresIn)*time.Second)
++	case "github-app":
++		if !regexp.MustCompile(`^[0-9]+$`).MatchString(field("installation_id")) || !regexp.MustCompile(`^[A-Za-z0-9_]+$`).MatchString(field("app_id")) {
++			return "", unavailable
++		}
++		jwt, err := signingJWT(field("private_key"), field("app_id"))
++		if err != nil {
++			return "", unavailable
++		}
++		endpoint := signingEndpoint("GITHUB_APP", "https://api.github.com/app/installations/"+field("installation_id")+"/access_tokens")
++		body, err := signingPOST(ctx, client, endpoint, "application/json", "Bearer "+jwt, []byte("{}"))
++		if err != nil {
++			return "", unavailable
++		}
++		var out struct {
++			Token     string    `json:"token"`
++			ExpiresAt time.Time `json:"expires_at"`
++		}
++		if json.Unmarshal(body, &out) != nil {
++			return "", unavailable
++		}
++		token, expiry = out.Token, out.ExpiresAt
++	}
++	lifetime := time.Until(expiry)
++	if token == "" || strings.ContainsAny(token, "\r\n") || lifetime <= 0 || lifetime > 24*time.Hour {
++		return "", unavailable
++	}
++	if s.scheme == "github-app" && lifetime > time.Hour {
++		return "", unavailable
++	}
++	margin := min(lifetime/4, time.Minute)
++	s.token, s.renew, s.retry = token, expiry.Add(-margin), time.Time{}
++	minted = true
++	return token, nil
++}
++
++func signingEndpoint(scheme, fallback string) string {
++	if endpoint := os.Getenv("VP_SIGNING_" + scheme + "_TOKEN_URL"); endpoint != "" {
++		return endpoint
++	}
++	return fallback
++}
++
++func signingPOST(ctx context.Context, client *http.Client, endpoint, contentType, authorization string, body []byte) ([]byte, error) {
++	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(body))
++	if err != nil {
++		return nil, err
++	}
++	req.Header.Set("Content-Type", contentType)
++	req.Header.Set("Accept", "application/json")
++	if authorization != "" {
++		req.Header.Set("Authorization", authorization)
++	}
++	resp, err := client.Do(req)
++	if err != nil {
++		return nil, err
++	}
++	defer resp.Body.Close()
++	if resp.StatusCode < 200 || resp.StatusCode > 299 {
++		return nil, fmt.Errorf("signing token endpoint refused")
++	}
++	return io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
++}
++
++func signingJWT(key, issuer string) (string, error) {
++	block, _ := pem.Decode([]byte(key))
++	if block == nil {
++		return "", fmt.Errorf("invalid signing key")
++	}
++	var private *rsa.PrivateKey
++	if k, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
++		private = k
++	} else if k, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
++		private, _ = k.(*rsa.PrivateKey)
++	}
++	if private == nil || private.N.BitLen() < 2048 {
++		return "", fmt.Errorf("invalid signing key")
++	}
++	claims, err := json.Marshal(map[string]any{"iat": time.Now().Unix() - 60, "exp": time.Now().Unix() + 540, "iss": issuer})
++	if err != nil {
++		return "", err
++	}
++	encode := base64.RawURLEncoding.EncodeToString
++	unsigned := encode([]byte(`{"alg":"RS256","typ":"JWT"}`)) + "." + encode(claims)
++	hash := sha256.Sum256([]byte(unsigned))
++	sig, err := rsa.SignPKCS1v15(rand.Reader, private, crypto.SHA256, hash[:])
++	if err != nil {
++		return "", err
++	}
++	return unsigned + "." + encode(sig), nil
++}

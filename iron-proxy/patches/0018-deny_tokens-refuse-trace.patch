@@ -1,0 +1,79 @@
+diff --git a/internal/transform/denytokens/denytokens.go b/internal/transform/denytokens/denytokens.go
+index 2d4111f..67ae827 100644
+--- a/internal/transform/denytokens/denytokens.go
++++ b/internal/transform/denytokens/denytokens.go
+@@ -102,6 +102,11 @@ func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.Transfo
+ 			continue
+ 		}
+ 		tctx.LogRedact = append(tctx.LogRedact, t.Value)
++		if asksForEcho(req) {
++			tctx.Annotate("token_id", t.ID)
++			tctx.Annotate("reason", "trace_refused")
++			return transform.Denial(req, "trace_refused", t.ID, traceRefusedMessage), nil
++		}
+ 		from := clientAddr(req)
+ 		client := clientSHA256(tctx, req)
+ 		clientOK := t.AllowClientSHA256 == "" || subtle.ConstantTimeCompare([]byte(client), []byte(t.AllowClientSHA256)) == 1
+@@ -153,6 +158,62 @@ func (d *DenyTokens) TransformResponse(_ context.Context, _ *transform.Transform
+ 
+ var now = time.Now
+ 
++const traceRefusedMessage = "TRACE and TRACK ask the upstream to send the request back, with the real credential in it, so the proxy refuses them, also when a method-override header or a _method query parameter asks for them, on any request that carries a placeholder."
++
++var echoMethods = []string{http.MethodTrace, "TRACK"}
++
++var methodOverrideHeaders = []string{"x-http-method-override", "x-http-method", "x-method-override"}
++
++func isEchoMethod(m string) bool {
++	m = strings.TrimSpace(m)
++	for _, e := range echoMethods {
++		if strings.EqualFold(m, e) {
++			return true
++		}
++	}
++	return false
++}
++
++func namesEchoMethod(values []string) bool {
++	for _, v := range values {
++		for _, m := range strings.Split(v, ",") {
++			if isEchoMethod(m) {
++				return true
++			}
++		}
++	}
++	return false
++}
++
++func isMethodOverrideHeader(name string) bool {
++	name = strings.ReplaceAll(strings.ToLower(name), "_", "-")
++	for _, h := range methodOverrideHeaders {
++		if name == h {
++			return true
++		}
++	}
++	return false
++}
++
++func asksForEcho(req *http.Request) bool {
++	if isEchoMethod(req.Method) {
++		return true
++	}
++	for name, vs := range req.Header {
++		if isMethodOverrideHeader(name) && namesEchoMethod(vs) {
++			return true
++		}
++	}
++	if req.URL != nil {
++		for key, vs := range req.URL.Query() {
++			if strings.EqualFold(key, "_method") && namesEchoMethod(vs) {
++				return true
++			}
++		}
++	}
++	return false
++}
++
+ func carries(req *http.Request, token string) bool {
+ 	for name, vs := range req.Header {
+ 		if contains(name, token) {

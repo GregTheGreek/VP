@@ -1,0 +1,29 @@
+diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
+index 7edcc69..ffd5cfa 100644
+--- a/internal/transform/secrets/secrets.go
++++ b/internal/transform/secrets/secrets.go
+@@ -388,6 +388,15 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 				tctx.Annotate("reject_reason", "secret_unavailable")
+ 				return &transform.TransformResult{Action: transform.ActionReject}, nil
+ 			}
++			if sec.requireApproval {
++				tctx.Annotate("rejected", name)
++				annotateID(tctx, sec.id)
++				tctx.Annotate("reject_reason", "store_unavailable")
++				res := transform.Denial(req, "store_unavailable", sec.id, storeUnavailableMessage)
++				res.Response.StatusCode = http.StatusServiceUnavailable
++				res.Response.Status = "503 " + http.StatusText(http.StatusServiceUnavailable)
++				return res, nil
++			}
+ 			unavailable = append(unavailable, name)
+ 			continue
+ 		}
+@@ -629,6 +638,8 @@ func (s *Secrets) swapBody(req *http.Request, sec *resolvedSecret, realValue str
+ 	return "body"
+ }
+ 
++const storeUnavailableMessage = "The proxy could not read this credential's real value from its secret store, so it refused the request instead of sending the placeholder. Try again shortly; if it persists, ask the owner to check the broker's secret store."
++
+ func annotateID(tctx *transform.TransformContext, id string) {
+ 	if id != "" {
+ 		tctx.Annotate("rejected_id", id)

@@ -1,0 +1,5 @@
+FROM alpine:3
+RUN apk add --no-cache curl ca-certificates && adduser -D -u 1000 vp && install -d -o vp -m 700 /vp && install -d -o vp -m 755 /vp-shared
+COPY install-user.sh devcontainer/compose/sidecar.sh /usr/local/bin/
+USER vp
+ENTRYPOINT ["/usr/local/bin/sidecar.sh"]

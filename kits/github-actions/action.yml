@@ -1,0 +1,27 @@
+name: vp machine for one job
+description: Enrolls the runner as a vp machine for this job, gives later steps its placeholders through vp up, and revokes its token and grants when the job ends, also when it fails.
+inputs:
+  broker:
+    description: The broker's URL, such as https://203.0.113.7:9094 for a broker installed with --no-tailnet.
+    required: true
+  pin:
+    description: The broker's key pin, the sha256// value in the install line vp machine add prints. Needed for an https broker.
+    required: false
+    default: ''
+  key:
+    description: A machine key (vpk_...) from vp machine key, from a secret. Each job enrolls as a new machine with its own token and the key's grants, and the key stays valid for the next job.
+    required: false
+    default: ''
+  code:
+    description: Instead of a key, a one-time enrollment code (vpe_...) from vp machine add NAME any or vp machine token NAME; it works for one job only.
+    required: false
+    default: ''
+  ttl:
+    description: When the broker revokes this runner's token and grants by itself, even if the post step never runs (a killed runner). A number with s, m, h or d; keep it above the job's timeout.
+    required: false
+    default: 6h
+runs:
+  using: node24
+  main: main.js
+  post: post.js
+  post-if: always()

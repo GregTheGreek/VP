@@ -1,0 +1,171 @@
+diff --git a/cmd/iron-proxy/main.go b/cmd/iron-proxy/main.go
+index a78b51a..efe2b94 100644
+--- a/cmd/iron-proxy/main.go
++++ b/cmd/iron-proxy/main.go
+@@ -286,6 +286,7 @@ func main() {
+ 			Logger: logger,
+ 			Ctx:    ctx,
+ 		}
++		mgmtOpts.Budgets = func() any { return holder.Load().Budgets() }
+ 		if managed {
+ 			mgmtOpts.Status = func() any { return poller.Status() }
+ 			mgmtOpts.SyncNow = poller.Poke
+diff --git a/internal/management/server.go b/internal/management/server.go
+index 9e91149..5852ded 100644
+--- a/internal/management/server.go
++++ b/internal/management/server.go
+@@ -50,6 +50,7 @@ type Options struct {
+ 	// only; nil disables /v1/reload (managed proxies have no file to re-read).
+ 	Reload        ReloadFunc
+ 	UpdateClients func([]byte) error
++	Budgets       func() any
+ 	// Status returns a JSON-encodable snapshot of the applied control-plane
+ 	// state. Managed mode only; nil disables /v1/status.
+ 	Status func() any
+@@ -71,6 +72,7 @@ type Server struct {
+ 	apiKey        string
+ 	reload        ReloadFunc
+ 	updateClients func([]byte) error
++	budgets       func() any
+ 	status        func() any
+ 	syncNow       func()
+ 	logger        *slog.Logger
+@@ -89,6 +91,7 @@ func New(opts Options) *Server {
+ 		apiKey:        opts.APIKey,
+ 		reload:        opts.Reload,
+ 		updateClients: opts.UpdateClients,
++		budgets:       opts.Budgets,
+ 		status:        opts.Status,
+ 		syncNow:       opts.SyncNow,
+ 		logger:        opts.Logger,
+@@ -96,6 +99,7 @@ func New(opts Options) *Server {
+ 	}
+ 	mux.HandleFunc("/v1/reload", s.handleReload)
+ 	mux.HandleFunc("/v1/clients", s.handleClients)
++	mux.HandleFunc("/v1/budgets", s.handleBudgets)
+ 	mux.HandleFunc("/v1/status", s.handleStatus)
+ 	mux.HandleFunc("/v1/sync", s.handleSync)
+ 	s.server = &http.Server{
+@@ -120,6 +124,23 @@ func (s *Server) Shutdown(ctx context.Context) error {
+ 	return s.server.Shutdown(ctx)
+ }
+ 
++func (s *Server) handleBudgets(w http.ResponseWriter, r *http.Request) {
++	if !s.authorize(r) {
++		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "unauthorized"})
++		return
++	}
++	if r.Method != http.MethodGet {
++		w.Header().Set("Allow", http.MethodGet)
++		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
++		return
++	}
++	if s.budgets == nil {
++		writeJSON(w, http.StatusNotFound, errorResponse{Error: "allowances unavailable"})
++		return
++	}
++	writeJSON(w, http.StatusOK, s.budgets())
++}
++
+ func (s *Server) handleClients(w http.ResponseWriter, r *http.Request) {
+ 	if !s.authorize(r) {
+ 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "unauthorized"})
+diff --git a/internal/transform/awsauth/awsauth.go b/internal/transform/awsauth/awsauth.go
+index 57b468c..eaed296 100644
+--- a/internal/transform/awsauth/awsauth.go
++++ b/internal/transform/awsauth/awsauth.go
+@@ -113,6 +113,10 @@ type AWSAuth struct {
+ 	sign signFunc
+ }
+ 
++func (a *AWSAuth) Budgets() []transform.Budget {
++	return []transform.Budget{a.budget}
++}
++
+ // credsKind reports which kind of provider backs the transform, for telemetry.
+ func (a *AWSAuth) credsKind() string {
+ 	if _, ok := a.creds.(*staticSourceProvider); ok {
+diff --git a/internal/transform/budget.go b/internal/transform/budget.go
+index 9a938d3..a5da1bb 100644
+--- a/internal/transform/budget.go
++++ b/internal/transform/budget.go
+@@ -2,6 +2,7 @@ package transform
+ 
+ import (
+ 	"net/http"
++	"strings"
+ 	"sync"
+ 	"time"
+ )
+@@ -13,9 +14,40 @@ type Budget struct {
+ }
+ 
+ type budgetCounter struct {
+-	mu     sync.Mutex
+-	count  uint64
+-	window []time.Time
++	mu      sync.Mutex
++	count   uint64
++	window  []time.Time
++	created time.Time
++}
++
++func (p *Pipeline) Budgets() any {
++	out := make(map[string]any)
++	for _, t := range p.transforms {
++		if source, ok := t.(interface{ Budgets() []Budget }); ok {
++			for _, b := range source.Budgets() {
++				id, _, valid := strings.Cut(b.Key, ":")
++				c := p.budgets[b.Key]
++				if !valid || c == nil {
++					continue
++				}
++				c.mu.Lock()
++				now := time.Now()
++				var window uint64
++				var retry int64
++				for _, at := range c.window {
++					if at.After(now.Add(-time.Minute)) {
++						window++
++						if retry == 0 {
++							retry = at.Add(time.Minute).Unix() + 1
++						}
++					}
++				}
++				out[id] = map[string]any{"available": true, "rate": b.Rate, "max_requests": b.MaxRequests, "requests": c.count, "window_requests": window, "retry_at": retry, "as_of": now.Unix(), "generation": c.created.Format(time.RFC3339Nano)}
++				c.mu.Unlock()
++			}
++		}
++	}
++	return out
+ }
+ 
+ func (p *Pipeline) activateBudgets(old *Pipeline) {
+@@ -28,7 +60,7 @@ func (p *Pipeline) activateBudgets(old *Pipeline) {
+ 					counter = old.budgets[key]
+ 				}
+ 				if counter == nil {
+-					counter = &budgetCounter{}
++					counter = &budgetCounter{created: time.Now()}
+ 				}
+ 				p.budgets[key] = counter
+ 			}
+diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
+index b721960..f0a16af 100644
+--- a/internal/transform/secrets/secrets.go
++++ b/internal/transform/secrets/secrets.go
+@@ -357,6 +357,14 @@ func validateInject(i int, cfg *injectConfig) error {
+ 
+ func (s *Secrets) Name() string { return "secrets" }
+ 
++func (s *Secrets) Budgets() []transform.Budget {
++	out := make([]transform.Budget, 0, len(s.secrets))
++	for _, sec := range s.secrets {
++		out = append(out, sec.budget)
++	}
++	return out
++}
++
+ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.TransformContext, req *http.Request) (*transform.TransformResult, error) {
+ 	type secretRecord struct {
+ 		Secret    string   `json:"secret"`

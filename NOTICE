@@ -1,0 +1,7 @@
+vp (vault proxy)
+Copyright 2026 Gregory Markou
+
+This product includes a modified build of iron-proxy
+(https://github.com/paradigmxyz/iron-proxy), Copyright 2025 The iron-proxy Authors,
+licensed under the Apache License, Version 2.0. The modifications are the patches
+in iron-proxy/patches. THIRD_PARTY_NOTICES lists the other software in the release builds.

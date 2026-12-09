@@ -1,0 +1,249 @@
+diff --git a/internal/transform/awsauth/awsauth.go b/internal/transform/awsauth/awsauth.go
+index 7f4e66f..09b1743 100644
+--- a/internal/transform/awsauth/awsauth.go
++++ b/internal/transform/awsauth/awsauth.go
+@@ -75,6 +75,7 @@ type config struct {
+ 	ProxyValue          string                 `yaml:"proxy_value,omitempty"`
+ 	ID                  string                 `yaml:"id,omitempty"`
+ 	OutsideRulesMessage string                 `yaml:"outside_rules_message,omitempty"`
++	RequireApproval     bool                   `yaml:"require_approval,omitempty"`
+ }
+ 
+ // sourceBuilder is the signature of secrets.BuildSource, factored out so tests
+@@ -104,6 +105,7 @@ type AWSAuth struct {
+ 	proxyValue       string
+ 	id               string
+ 	outsideRules     string
++	requireApproval  bool
+ 
+ 	now  func() time.Time
+ 	sign signFunc
+@@ -180,6 +182,7 @@ func newFromConfig(c config, logger *slog.Logger, build sourceBuilder, buildCred
+ 		proxyValue:       c.ProxyValue,
+ 		id:               c.ID,
+ 		outsideRules:     c.OutsideRulesMessage,
++		requireApproval:  c.RequireApproval,
+ 		now:              time.Now,
+ 		sign: func(ctx context.Context, creds aws.Credentials, req *http.Request, payloadHash, service, region string, signingTime time.Time) error {
+ 			return signer.SignHTTP(ctx, creds, req, payloadHash, service, region, signingTime)
+@@ -241,7 +244,7 @@ func (a *AWSAuth) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 	}
+ 
+ 	if a.proxyValue != "" {
+-		if inboundAccessKey(req) != a.proxyValue {
++		if inboundAccessKey(req) != a.proxyValue || (a.requireApproval && !tctx.Approved(a.proxyValue)) {
+ 			return &transform.TransformResult{Action: transform.ActionContinue}, nil
+ 		}
+ 		if !hostmatch.MatchAnyRule(a.rules, req) {
+diff --git a/internal/transform/denytokens/denytokens.go b/internal/transform/denytokens/denytokens.go
+index 6f1173b..685f142 100644
+--- a/internal/transform/denytokens/denytokens.go
++++ b/internal/transform/denytokens/denytokens.go
+@@ -14,6 +14,7 @@ import (
+ 	"net"
+ 	"net/http"
+ 	"net/netip"
++	"net/url"
+ 	"strings"
+ 	"time"
+ 
+@@ -96,7 +97,8 @@ func (d *DenyTokens) TransformRequest(_ context.Context, tctx *transform.Transfo
+ 		addrOK := len(t.AllowFrom) > 0 && from.IsValid() && containsAddr(t.allowed, from)
+ 		expired := t.ExpiresAt > 0 && now().Unix() >= t.ExpiresAt
+ 		if addrOK && clientOK && !expired {
+-			return &transform.TransformResult{Action: transform.ActionContinue}, nil
++			tctx.Approve(t.Value)
++			continue
+ 		}
+ 		reason, message := t.Reason, t.Message
+ 		if expired {
+@@ -141,29 +143,61 @@ func (d *DenyTokens) TransformResponse(_ context.Context, _ *transform.Transform
+ var now = time.Now
+ 
+ func carries(req *http.Request, token string) bool {
+-	for _, vs := range req.Header {
++	for name, vs := range req.Header {
++		if contains(name, token) {
++			return true
++		}
+ 		for _, v := range vs {
+-			if strings.Contains(v, token) || strings.Contains(basicPayload(v), token) {
++			if contains(v, token) {
+ 				return true
+ 			}
+ 		}
+ 	}
+-	return req.URL != nil && (strings.Contains(req.URL.RawQuery, token) || strings.Contains(req.URL.EscapedPath(), token))
++	if contains(req.Host, token) {
++		return true
++	}
++	return req.URL != nil && (contains(req.URL.RawQuery, token) || contains(req.URL.EscapedPath(), token) ||
++		contains(req.URL.Path, token) || contains(req.URL.Host, token))
+ }
+ 
+-func basicPayload(v string) string {
+-	scheme, cred, ok := strings.Cut(strings.TrimSpace(v), " ")
+-	if !ok || !strings.EqualFold(scheme, "basic") {
+-		return ""
+-	}
+-	cred = strings.TrimSpace(cred)
+-	if raw, err := base64.StdEncoding.DecodeString(cred); err == nil {
+-		return string(raw)
++func contains(s, token string) bool {
++	for range 4 {
++		if strings.Contains(s, token) || inBase64(s, token) {
++			return true
++		}
++		next, err := url.QueryUnescape(s)
++		if err != nil {
++			next, err = url.PathUnescape(s)
++		}
++		if err != nil || next == s {
++			return false
++		}
++		s = next
+ 	}
+-	if raw, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(cred, "=")); err == nil {
+-		return string(raw)
++	return strings.Contains(s, token)
++}
++
++func inBase64(s, token string) bool {
++	fields := strings.FieldsFunc(s, func(r rune) bool {
++		return r == ' ' || r == '\t' || r == ',' || r == ';' || r == '&' || r == '"'
++	})
++	for _, f := range fields {
++		cands := []string{f}
++		if k, v, ok := strings.Cut(f, "="); ok && k != "" {
++			cands = append(cands, v)
++		}
++		for _, c := range cands {
++			if len(c) < 4 {
++				continue
++			}
++			for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
++				if b, err := enc.DecodeString(c); err == nil && strings.Contains(string(b), token) {
++					return true
++				}
++			}
++		}
+ 	}
+-	return ""
++	return false
+ }
+ 
+ func parsePrefix(s string) (netip.Prefix, error) {
+diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
+index d5d6eab..7edcc69 100644
+--- a/internal/transform/secrets/secrets.go
++++ b/internal/transform/secrets/secrets.go
+@@ -38,7 +38,8 @@ type secretEntry struct {
+ 	Inject  *injectConfig          `yaml:"inject,omitempty"`
+ 	Replace *replaceConfig         `yaml:"replace,omitempty"`
+ 
+-	OutsideRules *outsideRulesConfig `yaml:"outside_rules,omitempty"`
++	OutsideRules    *outsideRulesConfig `yaml:"outside_rules,omitempty"`
++	RequireApproval bool                `yaml:"require_approval,omitempty"`
+ 
+ 	// Deprecated top-level fields for backwards compatibility.
+ 	// Users should migrate to the replace block.
+@@ -72,8 +73,9 @@ type injectConfig struct {
+ 
+ // resolvedSecret is a secret ready for use after config parsing and source resolution.
+ type resolvedSecret struct {
+-	id           string
+-	outsideRules *outsideRulesConfig
++	id              string
++	outsideRules    *outsideRulesConfig
++	requireApproval bool
+ 
+ 	source secretSource
+ 	mode   string // "replace" or "inject"
+@@ -253,17 +255,18 @@ func newFromConfig(cfg secretsConfig, registry sourceBuilderRegistry) (*Secrets,
+ 				return nil, err
+ 			}
+ 			resolved = append(resolved, resolvedSecret{
+-				id:           entry.ID,
+-				outsideRules: entry.OutsideRules,
+-				source:       source,
+-				mode:         "replace",
+-				proxyValue:   replace.ProxyValue,
+-				matchHeaders: matchers,
+-				matchBody:    replace.MatchBody,
+-				matchPath:    replace.MatchPath,
+-				matchQuery:   replace.MatchQuery,
+-				require:      replace.Require,
+-				rules:        rules,
++				id:              entry.ID,
++				outsideRules:    entry.OutsideRules,
++				requireApproval: entry.RequireApproval,
++				source:          source,
++				mode:            "replace",
++				proxyValue:      replace.ProxyValue,
++				matchHeaders:    matchers,
++				matchBody:       replace.MatchBody,
++				matchPath:       replace.MatchPath,
++				matchQuery:      replace.MatchQuery,
++				require:         replace.Require,
++				rules:           rules,
+ 			})
+ 		}
+ 	}
+@@ -354,11 +357,12 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 	var unavailable, unmatched []string
+ 
+ 	for _, sec := range s.secrets {
+-		if sec.mode == "replace" && carriesValue(req, sec.proxyValue) {
++		carried := sec.mode == "replace" && (carriesValue(req, sec.proxyValue) || tctx.Approved(sec.proxyValue))
++		if carried {
+ 			tctx.LogRedact = append(tctx.LogRedact, sec.proxyValue)
+ 		}
+ 		if !hostmatch.MatchAnyRule(sec.rules, req) {
+-			if sec.mode == "replace" && carriesValue(req, sec.proxyValue) {
++			if carried {
+ 				if sec.outsideRules != nil && req.Method != http.MethodConnect {
+ 					tctx.Annotate("rejected", sec.source.Name())
+ 					annotateID(tctx, sec.id)
+@@ -371,6 +375,9 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 			}
+ 			continue
+ 		}
++		if sec.requireApproval && !tctx.Approved(sec.proxyValue) {
++			continue
++		}
+ 
+ 		name := sec.source.Name()
+ 		realValue, err := sec.source.Get(ctx)
+diff --git a/internal/transform/transform.go b/internal/transform/transform.go
+index f081290..a3a23c1 100644
+--- a/internal/transform/transform.go
++++ b/internal/transform/transform.go
+@@ -96,6 +96,8 @@ type TransformContext struct {
+ 
+ 	LogRedact []string
+ 
++	approved []string
++
+ 	// annotations is written by transforms via Annotate and read by the pipeline
+ 	// to build TransformTrace. Not exported — transforms use the Annotate method.
+ 	annotations map[string]any
+@@ -123,6 +125,19 @@ func (tctx *TransformContext) Annotate(key string, value any) {
+ 	tctx.annotations[key] = value
+ }
+ 
++func (tctx *TransformContext) Approve(token string) {
++	tctx.approved = append(tctx.approved, token)
++}
++
++func (tctx *TransformContext) Approved(token string) bool {
++	for _, t := range tctx.approved {
++		if t == token {
++			return true
++		}
++	}
++	return false
++}
++
+ // drainAnnotations returns and clears the current annotations.
+ func (tctx *TransformContext) DrainAnnotations() map[string]any {
+ 	a := tctx.annotations

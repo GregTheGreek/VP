@@ -1,0 +1,101 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  VP_NO_SUDO: 1
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  push-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      release_ready: ${{ steps.key.outputs.release_ready }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: tests/lint/no-comments.py
+      - name: Does this commit carry the release key of its build inputs
+        id: key
+        run: |
+          [[ $(install/build-key.sh) != "$(awk '$1 == "key" {print $2}' install/broker-builds.sha256)" ]] ||
+            echo "release_ready=1" >>"$GITHUB_OUTPUT"
+      - name: Every action is pinned by commit SHA
+        run: |
+          unpinned=$(grep -rnE '^ *-? *uses: +[^.][^@]*@' .github kits | grep -vE '@[0-9a-f]{40}$' || true)
+          [[ -z $unpinned ]] || { echo "::error::pin these actions by commit SHA: $unpinned"; exit 1; }
+      - uses: ./.github/actions/e2e-setup
+      - name: Rust code is rustfmt-formatted
+        run: cargo fmt --all --check && cargo fmt --all --check --manifest-path fuzz/Cargo.toml
+      - name: Clippy has no warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - uses: ./.github/actions/fuzz-setup
+      - run: cargo build --release --locked
+      - run: VP_E2E_PREBUILT=1 tests/setup.sh
+      - run: bash fuzz/build.sh
+      - run: GOFLAGS=-trimpath iron-proxy/fuzz.sh build
+      - name: Core smoke and leak checks, and the public documentation when the push reaches it
+        timeout-minutes: 15
+        env:
+          BEFORE: ${{ github.event.before }}
+          VP_SMOKE_NO_MINUTE_WAIT: 1
+        run: |
+          docs_reached=1
+          if git fetch -q --depth=1 origin "$BEFORE" 2>/dev/null && changes=$(git diff --name-status "$BEFORE" HEAD); then
+            tests/lint/docs-reached.sh <<<"$changes" || docs_reached=0
+          fi
+          docs=''
+          if ((docs_reached)); then
+            (cd docs/site && timeout 360s bash -c 'npm ci --ignore-scripts --no-fund && npm run build') >"$RUNNER_TEMP/vp-docs.log" 2>&1 &
+            docs=$!
+          else
+            echo "docs: this push changes no documentation source and removes no file; nightly builds the site"
+          fi
+          smoke_result=0
+          VP_E2E_PREBUILT=1 tests/e2e.sh openbao proxy runtime grants allowlist rules placeholder secret-source machine-client || smoke_result=$?
+          docs_result=0
+          if [[ -n $docs ]]; then
+            wait "$docs" || docs_result=$?
+            cat "$RUNNER_TEMP/vp-docs.log"
+          fi
+          ((smoke_result == 0 && docs_result == 0))
+      - name: Three-second fuzz pilot on every target, all at once
+        timeout-minutes: 1
+        run: VP_FUZZ_PREBUILT=1 VP_FUZZ_JOBS=10 fuzz/run.sh 3
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: push-gate-logs
+          path: |
+            tests/.state/e2e/
+            fuzz/artifacts/
+            iron-proxy/fuzz/corpus*/
+          if-no-files-found: ignore
+
+  release-gate:
+    needs: push-gate
+    if: github.event_name == 'push' && needs.push-gate.outputs.release_ready == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/e2e-setup
+      - name: Full gate on a commit that a release tag can take
+        run: tests/gate.sh --full
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-gate-logs
+          path: tests/.state/e2e/
+          if-no-files-found: ignore

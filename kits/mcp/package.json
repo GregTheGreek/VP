@@ -1,0 +1,9 @@
+{
+  "name": "vp-mcp-checks",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "executor": "1.6.11"
+  }
+}

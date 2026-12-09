@@ -1,0 +1,267 @@
+diff --git a/internal/transform/awsauth/awsauth.go b/internal/transform/awsauth/awsauth.go
+index 09b1743..57b468c 100644
+--- a/internal/transform/awsauth/awsauth.go
++++ b/internal/transform/awsauth/awsauth.go
+@@ -76,6 +76,7 @@ type config struct {
+ 	ID                  string                 `yaml:"id,omitempty"`
+ 	OutsideRulesMessage string                 `yaml:"outside_rules_message,omitempty"`
+ 	RequireApproval     bool                   `yaml:"require_approval,omitempty"`
++	Budget              transform.Budget       `yaml:"budget,omitempty"`
+ }
+ 
+ // sourceBuilder is the signature of secrets.BuildSource, factored out so tests
+@@ -106,6 +107,7 @@ type AWSAuth struct {
+ 	id               string
+ 	outsideRules     string
+ 	requireApproval  bool
++	budget           transform.Budget
+ 
+ 	now  func() time.Time
+ 	sign signFunc
+@@ -183,6 +185,7 @@ func newFromConfig(c config, logger *slog.Logger, build sourceBuilder, buildCred
+ 		id:               c.ID,
+ 		outsideRules:     c.OutsideRulesMessage,
+ 		requireApproval:  c.RequireApproval,
++		budget:           c.Budget,
+ 		now:              time.Now,
+ 		sign: func(ctx context.Context, creds aws.Credentials, req *http.Request, payloadHash, service, region string, signingTime time.Time) error {
+ 			return signer.SignHTTP(ctx, creds, req, payloadHash, service, region, signingTime)
+@@ -296,6 +299,11 @@ func (a *AWSAuth) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 		}
+ 	}
+ 
++	if req.Method != http.MethodConnect {
++		if denied := a.budget.Admit(tctx, req, a.id); denied != nil {
++			return denied, nil
++		}
++	}
+ 	creds, err := a.creds.Retrieve(ctx)
+ 	if err != nil {
+ 		return a.rejectCredentialUnavailable(tctx, req, a.credsKind(), err), nil
+diff --git a/internal/transform/budget.go b/internal/transform/budget.go
+new file mode 100644
+index 0000000..9a938d3
+--- /dev/null
++++ b/internal/transform/budget.go
+@@ -0,0 +1,79 @@
++package transform
++
++import (
++	"net/http"
++	"sync"
++	"time"
++)
++
++type Budget struct {
++	Key         string `yaml:"key"`
++	Rate        uint64 `yaml:"rate"`
++	MaxRequests uint64 `yaml:"max_requests"`
++}
++
++type budgetCounter struct {
++	mu     sync.Mutex
++	count  uint64
++	window []time.Time
++}
++
++func (p *Pipeline) activateBudgets(old *Pipeline) {
++	p.budgets = make(map[string]*budgetCounter)
++	for _, t := range p.transforms {
++		if source, ok := t.(interface{ BudgetKeys() []string }); ok {
++			for _, key := range source.BudgetKeys() {
++				var counter *budgetCounter
++				if old != nil {
++					counter = old.budgets[key]
++				}
++				if counter == nil {
++					counter = &budgetCounter{}
++				}
++				p.budgets[key] = counter
++			}
++		}
++	}
++}
++
++func (b Budget) Admit(tctx *TransformContext, req *http.Request, id string) *TransformResult {
++	if b.Key == "" || tctx.charged[b.Key] {
++		return nil
++	}
++	c := tctx.budgets[b.Key]
++	reason := "budget_unavailable"
++	if c != nil {
++		c.mu.Lock()
++		defer c.mu.Unlock()
++		now := time.Now()
++		cut := 0
++		for cut < len(c.window) && !c.window[cut].After(now.Add(-time.Minute)) {
++			cut++
++		}
++		c.window = c.window[cut:]
++		if b.MaxRequests != 0 && c.count >= b.MaxRequests {
++			reason = "max_requests"
++		} else if b.Rate != 0 && uint64(len(c.window)) >= b.Rate {
++			reason = "rate_limited"
++		} else {
++			if b.MaxRequests != 0 {
++				c.count++
++			}
++			if b.Rate != 0 {
++				c.window = append(c.window, now)
++			}
++			if tctx.charged == nil {
++				tctx.charged = make(map[string]bool)
++			}
++			tctx.charged[b.Key] = true
++			return nil
++		}
++	}
++	tctx.Annotate("id", id)
++	tctx.Annotate("rejected_id", id)
++	tctx.Annotate("rejected", reason)
++	tctx.Annotate("token_id", id)
++	tctx.Annotate("reason", reason)
++	tctx.Annotate("reject_reason", reason)
++	return Denial(req, reason, id, "This grant's request budget refused the request. Ask the owner to review its limits; rate limits recover after 60 seconds, total request limits need a new grant.")
++}
+diff --git a/internal/transform/denytokens/denytokens.go b/internal/transform/denytokens/denytokens.go
+index 67ae827..d8676aa 100644
+--- a/internal/transform/denytokens/denytokens.go
++++ b/internal/transform/denytokens/denytokens.go
+@@ -37,6 +37,7 @@ type tokenConfig struct {
+ 	AllowClientSHA256 string   `yaml:"allow_client_sha256"`
+ 	ExpiresAt         int64    `yaml:"expires_at"`
+ 	ExpiredMessage    string   `yaml:"expired_message"`
++	BudgetKey         string   `yaml:"budget_key"`
+ 
+ 	allowed []netip.Prefix
+ }
+@@ -80,6 +81,16 @@ func factory(cfg yaml.Node, _ *slog.Logger) (transform.Transformer, error) {
+ 
+ func (d *DenyTokens) Name() string { return "deny_tokens" }
+ 
++func (d *DenyTokens) BudgetKeys() []string {
++	var keys []string
++	for _, t := range d.tokens {
++		if t.BudgetKey != "" {
++			keys = append(keys, t.BudgetKey)
++		}
++	}
++	return keys
++}
++
+ func (d *DenyTokens) KnownClient(h http.Header) (string, bool) {
+ 	sum := credentialSHA256(h)
+ 	return sum, sum != "" && d.clients[sum]
+diff --git a/internal/transform/holder.go b/internal/transform/holder.go
+index 2f009f0..dfc62e7 100644
+--- a/internal/transform/holder.go
++++ b/internal/transform/holder.go
+@@ -1,18 +1,23 @@
+ package transform
+ 
+-import "sync/atomic"
++import (
++	"sync"
++	"sync/atomic"
++)
+ 
+ // PipelineHolder holds an atomically swappable Pipeline pointer. It is safe
+ // for concurrent use: readers call Load to get a snapshot, and a single writer
+ // calls Store to swap the pipeline. Because Pipeline is immutable after
+ // construction, no additional synchronization is needed per-request.
+ type PipelineHolder struct {
+-	p atomic.Pointer[Pipeline]
++	p  atomic.Pointer[Pipeline]
++	mu sync.Mutex
+ }
+ 
+ // NewPipelineHolder creates a PipelineHolder with the given initial pipeline.
+ func NewPipelineHolder(initial *Pipeline) *PipelineHolder {
+ 	h := &PipelineHolder{}
++	initial.activateBudgets(nil)
+ 	h.p.Store(initial)
+ 	return h
+ }
+@@ -26,6 +31,9 @@ func (h *PipelineHolder) Load() *Pipeline {
+ // Store atomically replaces the current pipeline with next. The previous
+ // pipeline is closed to release resources (background goroutines, connections).
+ func (h *PipelineHolder) Store(next *Pipeline) {
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	next.activateBudgets(h.p.Load())
+ 	old := h.p.Swap(next)
+ 	if old != nil {
+ 		// Best-effort close; errors are not actionable here.
+diff --git a/internal/transform/pipeline.go b/internal/transform/pipeline.go
+index 88167dc..8eedaf5 100644
+--- a/internal/transform/pipeline.go
++++ b/internal/transform/pipeline.go
+@@ -25,6 +25,7 @@ type Pipeline struct {
+ 	bodyLimits BodyLimits
+ 	onComplete AuditFunc
+ 	logger     *slog.Logger
++	budgets    map[string]*budgetCounter
+ }
+ 
+ // NewPipeline creates a Pipeline from the given transforms.
+@@ -47,6 +48,7 @@ func (p *Pipeline) SetAuditFunc(f AuditFunc) {
+ // Returns an error if any transform fails, which the caller should treat as 502.
+ // The traces slice is appended to with each transform's result.
+ func (p *Pipeline) ProcessRequest(ctx context.Context, tctx *TransformContext, req *http.Request, traces *[]TransformTrace) (*http.Response, error) {
++	tctx.budgets = p.budgets
+ 	for _, t := range p.transforms {
+ 		start := time.Now()
+ 		result, err := t.TransformRequest(ctx, tctx, req)
+diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
+index d80f4b1..c4c49bb 100644
+--- a/internal/transform/secrets/secrets.go
++++ b/internal/transform/secrets/secrets.go
+@@ -40,6 +40,7 @@ type secretEntry struct {
+ 
+ 	OutsideRules    *outsideRulesConfig `yaml:"outside_rules,omitempty"`
+ 	RequireApproval bool                `yaml:"require_approval,omitempty"`
++	Budget          transform.Budget    `yaml:"budget,omitempty"`
+ 	SwapBack        bool                `yaml:"swap_back,omitempty"`
+ 
+ 	// Deprecated top-level fields for backwards compatibility.
+@@ -77,6 +78,7 @@ type resolvedSecret struct {
+ 	id              string
+ 	outsideRules    *outsideRulesConfig
+ 	requireApproval bool
++	budget          transform.Budget
+ 	swapBack        bool
+ 
+ 	source secretSource
+@@ -263,6 +265,7 @@ func newFromConfig(cfg secretsConfig, registry sourceBuilderRegistry) (*Secrets,
+ 				id:              entry.ID,
+ 				outsideRules:    entry.OutsideRules,
+ 				requireApproval: entry.RequireApproval,
++				budget:          entry.Budget,
+ 				swapBack:        entry.SwapBack,
+ 				source:          source,
+ 				mode:            "replace",
+@@ -384,6 +387,11 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
+ 		if sec.requireApproval && !tctx.Approved(sec.proxyValue) {
+ 			continue
+ 		}
++		if carried && req.Method != http.MethodConnect {
++			if denied := sec.budget.Admit(tctx, req, sec.id); denied != nil {
++				return denied, nil
++			}
++		}
+ 
+ 		name := sec.source.Name()
+ 		realValue, err := sec.source.Get(ctx)
+diff --git a/internal/transform/transform.go b/internal/transform/transform.go
+index ecd903d..98fb43c 100644
+--- a/internal/transform/transform.go
++++ b/internal/transform/transform.go
+@@ -97,6 +97,8 @@ type TransformContext struct {
+ 	LogRedact []string
+ 
+ 	approved []string
++	budgets  map[string]*budgetCounter
++	charged  map[string]bool
+ 
+ 	restored [][2]string
+ 

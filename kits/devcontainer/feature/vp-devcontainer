@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+. /usr/local/share/vp-devcontainer/broker
+export VP_BROKER VP_PIN
+export VP_HOME=/vp/machine VP_TOKEN_FILE=/vp/machine/token XDG_CACHE_HOME=/vp/cache
+wait_env() {
+  for _ in $(seq 300); do [ -s /vp/env ] && return 0; sleep 0.1; done
+  return 1
+}
+case ${1:-} in
+enroll)
+  [ -n "${2:-}" ] || { echo "usage: vp-devcontainer enroll CODE   (the one-time code from vp machine add NAME any)" >&2; exit 2; }
+  (umask 022 && printf '%s\n' "$2" >/vp/inbox/code)
+  if wait_env; then
+    rm -f /vp/inbox/code
+    echo "vp: this container is a vp machine; bash in it reads its placeholders from /vp/env"
+  else
+    rm -f /vp/inbox/code
+    cat /vp/supervise.log >&2 2>/dev/null
+    exit 1
+  fi
+  ;;
+up)
+  wait_env && echo "vp: this container is a vp machine" || echo "vp: not enrolled yet: run vp-devcontainer enroll CODE" >&2
+  ;;
+supervise)
+  [ "$(id -un)" = vp ] || { echo "vp-devcontainer supervise runs as the vp user" >&2; exit 1; }
+  umask 022
+  tried=
+  while :; do
+    if [ ! -s "$VP_TOKEN_FILE" ]; then
+      code=$(cat /vp/inbox/code 2>/dev/null || true)
+      if [ -n "$code" ] && [ "$code" != "$tried" ]; then
+        tried=$code
+        VP_ENROLL=$code /usr/local/share/vp-devcontainer/install-user.sh || true
+      fi
+    elif ! { [ -f /vp/up.pid ] && kill -0 "$(cat /vp/up.pid)" 2>/dev/null; }; then
+      /vp/machine/bin/vp up --env /vp/env --allow-uid "$VP_AGENT_UID" >/vp/up.log 2>&1 </dev/null &
+      echo $! >/vp/up.pid
+    fi
+    sleep 1
+  done
+  ;;
+*) echo "usage: vp-devcontainer enroll CODE | up" >&2; exit 2 ;;
+esac

@@ -1,0 +1,22 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.8.0"
+edition = "2024"
+description = "vp (vault proxy): a self-hosted credential broker for coding agents, built on iron-proxy"
+license = "Apache-2.0"
+repository = "https://github.com/GregTheGreek/VP"
+publish = false
+
+[workspace.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-webpki = { version = "0.103", default-features = false, features = ["alloc"] }
+vp-machine = { path = "crates/vp-machine" }
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
+
+[profile.release]
+strip = true
