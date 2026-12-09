@@ -10,6 +10,14 @@ vp is a self-hosted credential broker for coding agents, scripts and CI jobs. In
 
 Programs must honour HTTP(S) proxy settings. vp is not a general VPN, a tool approval system or protection against every form of data exfiltration.
 
+Or let your coding agent guide you. Paste this prompt into Claude Code, Codex or another agent on the computer your agents run on:
+
+```text
+Onboard me to vp. Use https://docs.vp.gregthegreek.com/llms-full.txt and follow https://docs.vp.gregthegreek.com/start.md.
+```
+
+The agent tells you what to run on the broker. Do not let an agent run on the broker itself.
+
 ## Start with one API key
 
 [Make your first request](/start), then [narrow or revoke access](/grants). The integration guides cover [Claude Code and Codex](/integrations).

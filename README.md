@@ -10,6 +10,14 @@ Install it in your broker's terminal (an always-on Mac or Linux computer you own
 curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh
 ```
 
+Or let your coding agent guide you. Paste this prompt into Claude Code, Codex or another agent on the computer your agents run on:
+
+```text
+Onboard me to vp. Use https://docs.vp.gregthegreek.com/llms-full.txt and follow https://docs.vp.gregthegreek.com/start.md.
+```
+
+The agent tells you what to run on the broker. Do not let an agent run on the broker itself.
+
 ## How it works
 
 1. A program on the agent machine holds a placeholder, never the real key.
