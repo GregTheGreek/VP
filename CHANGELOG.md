@@ -4,7 +4,7 @@ Each release names its version (`vp version` on the broker and on every machine)
 
 **What stays compatible:** the broker's state (`/var/lib/vp`, `/etc/vp/broker.env`), backups, machine tokens and the machine protocol keep working across upgrades; a broker upgrade never needs machines re-enrolled. A machine running an older client keeps working with a newer broker until you re-run its install line. Anything that breaks this gets a **Breaking** entry with the steps to take. Downgrading is not supported.
 
-## 0.8.0, unreleased
+## 0.1.0, unreleased
 
 The first public release. Earlier versions went to a closed group of testers from a private site; their history is not carried over.
 
