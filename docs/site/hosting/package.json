@@ -7,7 +7,7 @@
     "check": "node smoke.mjs",
     "dev": "cf dev",
     "preview": "vite preview",
-    "deploy": "cf deploy --prebuilt --mode production --no-provision"
+    "deploy": "cf deploy --prebuilt --mode production --no-provision --force"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-rc.3",
