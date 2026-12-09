@@ -38,7 +38,25 @@ The compatibility date is 2026-11-26, the newest date supported by the pinned lo
 
 For a production-equivalent local check, run `npm run preview -- --host 127.0.0.1 --port 32169` after packaging. In a second shell, run `npm run check`. It verifies every public file's response bytes against the build, with and without an `Authorization` header, and covers security headers, non-GET methods and unknown routes. `npm run dev` is for development, not production verification.
 
-Deployment is manual and needs the maintainer's approval. From `hosting/`, with the CLI authorized, run `npm exec cf -- deploy --prebuilt --mode production --no-provision`. Run `npm run check -- https://docs.vp.gregthegreek.com` to verify the real host after deployment.
+## Versions and deployment
+
+The site carries one copy of the docs per version, each a separate Vocs build with its own `basePath`:
+
+| Path | Built from | Banner |
+| --- | --- | --- |
+| `/` | the newest `vX.Y.Z` tag, or `main` before the first release with versioned docs | none |
+| `/next/` | `main` | unreleased docs, with a link to the latest release |
+| `/vX.Y.Z/` | that tag | older releases point to the latest |
+
+`scripts/versions.sh` builds them all into `dist/site/`. Each version builds in its own git worktree with the tooling and `package-lock.json` of its own commit, and passes that commit's source, evidence and output checks. A tag counts only when its tree has `scripts/versions.sh`, so tags from before versioned docs are skipped; pre-release tags such as `v1.0.0-rc.1` are never listed. `DOCS_NEXT_REF` picks the commit for `/next/` (default `HEAD`; the workflow uses `origin/main`). `DOCS_ORIGIN` sets the host the version links point to; for a local preview set it to `http://127.0.0.1:32169`. A plain `npm run build` still builds one unversioned copy into `dist/public/` and deletes `dist/`, including `dist/site/`.
+
+The version menu in the top bar lists the latest release, older releases and `next (main)`. Vocs only routes inside its own `basePath`, so the menu links are absolute URLs, which Vocs marks as external. A small inline script in `vocs.config.ts` opens same-origin links in the same tab instead of a new one. A version's Markdown downloads and `llms.txt` keep root links such as `/start.md`, which lead to the latest release.
+
+Every version is rebuilt on every deploy, so a deploy takes about a minute per release on top of `main` and the root.
+
+The `docs` workflow (`.github/workflows/docs.yml`) deploys on every push to `main` that changes `docs/site/`, on every `vX.Y.Z` tag push, and on demand. It runs in the `docs` GitHub environment, which holds `CLOUDFLARE_API_TOKEN` (secret) and `CLOUDFLARE_ACCOUNT_ID` (variable); required reviewers on that environment make each deploy wait for the maintainer's approval. The token is an account API token with Workers Editor on the `vp-docs` Worker only, plus Zone › Workers Routes › Read on the `gregthegreek.com` zone, which `cf deploy` reads to check the existing custom domains. It cannot create Workers or change domains, so a change to `domains` in `hosting/cloudflare.config.ts` needs a manual deploy. After deploying, the workflow runs `npm run check` against the live host.
+
+To deploy by hand from `hosting/`, with the CLI authorized: build the versions, then run `DOCS_OUTPUT=../dist/site npm run build`, `npm exec cf -- deploy --prebuilt --mode production --no-provision` and `DOCS_OUTPUT=../dist/site npm run check -- https://docs.vp.gregthegreek.com`. Without `DOCS_OUTPUT`, packaging and the check use the single copy in `dist/public/`.
 
 ## Publication boundary
 

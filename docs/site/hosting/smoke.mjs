@@ -5,7 +5,7 @@ import { extname, join, relative } from 'node:path'
 
 const base = new URL(process.argv[2] ?? 'http://localhost:32169')
 assert(base.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(base.hostname))
-const root = new URL('../dist/public/', import.meta.url)
+const root = new URL(`${process.env.DOCS_OUTPUT ?? '../dist/public'}/`, import.meta.url)
 const files = await readdir(root, { recursive: true, withFileTypes: true })
 const paths = files.filter(file => file.isFile()).map(file => relative(root.pathname, join(file.parentPath, file.name)))
 assert(paths.length > 0, 'Build the approved docs before checking the host')

@@ -1,0 +1,52 @@
+name: docs
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+    paths: ['docs/site/**', '.github/workflows/docs.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment:
+      name: docs
+      url: https://docs.vp.gregthegreek.com
+    env:
+      CF_SEND_TELEMETRY: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Build the latest release at the root, main at /next and every release at its tag
+        env:
+          DOCS_NEXT_REF: origin/main
+        run: docs/site/scripts/versions.sh
+      - name: Package the docs Worker
+        working-directory: docs/site/hosting
+        env:
+          DOCS_OUTPUT: ../dist/site
+        run: npm ci --ignore-scripts --no-fund && npm run build
+      - name: Deploy the docs Worker
+        working-directory: docs/site/hosting
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm run deploy
+      - name: The live host serves every built file with the protected headers
+        working-directory: docs/site/hosting
+        env:
+          DOCS_OUTPUT: ../dist/site
+        run: npm run check -- https://docs.vp.gregthegreek.com
