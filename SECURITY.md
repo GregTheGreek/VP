@@ -14,36 +14,40 @@ Don't open a public issue. [Report it privately on GitHub](https://github.com/Gr
 
 If a fix needs more than an upgrade, such as rotating a key at its provider, the changelog entry says so.
 
-## The release key
+## The release keys
 
-Every release is signed with one key. Its fingerprint is:
-
-```
-SHA256:q/GEAEZ4GIzNgE1SlEs3Oa2n1Xv9zKwKD4U+nUviZ6k
-```
-
-A broker keeps the key it was installed with and accepts updates signed by that key only. To check yours, run `ssh-keygen -lf /etc/vp/update/release.pub` on the broker and compare. The install line carries the key (`release_key` in [install/get.sh](install/get.sh)) and installs only a release whose manifest that key signed. Compare the fingerprint after a first install and after running the install line again: if it differs from the one above, stop using that broker and report it.
-
-## Checking that the maintainer signed a release
-
-The release key above is held by the release job. Each release is also a git tag `vX.Y.Z` that the maintainer, Gregory Markou, signs by hand, with one of two hardware keys (YubiKeys) that sign only when touched. Their public keys are in [release/allowed_signers](release/allowed_signers) and their fingerprints are:
+The maintainer, Gregory Markou, signs every release by hand with one of two hardware keys (YubiKeys) that sign only when touched. No copy of a signing key exists outside them: not in GitHub, and not in a build job. Their fingerprints are:
 
 ```
 SHA256:U/ovhcpZrWYPP+9+O2TFeO9RYH5Qpk/f5Ej4QNt8aUw
 SHA256:mitghzBcmuWvcb64lp+zSDOhm7qhYaJD/Cv0re8XISk
 ```
 
-The release workflow publishes a release only when one of them signed its tag. To check a release yourself, with git and OpenSSH 8.2 or later:
+One of them signs two things for each release:
+
+- **The manifest**, which lists the SHA-256 of every released file. The install line carries the two public keys (`release_keys` in [install/get.sh](install/get.sh)) and installs only files that a manifest signed by one of them lists. A broker keeps the keys it was installed with (`/etc/vp/update/release.pub`) and accepts updates signed by one of them only.
+- **The git tag** `vX.Y.Z` of the source commit. The release workflow builds a release only from a tag that one of them signed ([release/allowed_signers](release/allowed_signers)).
+
+To check a broker, run `ssh-keygen -lf /etc/vp/update/release.pub` on it and compare with the fingerprints above, after a first install and after running the install line again. If one differs, stop using that broker and report it.
+
+## Checking a release yourself
+
+With git, curl and OpenSSH 8.2 or later:
 
 ```sh
 git clone https://github.com/GregTheGreek/VP vp && cd vp
 awk '{ print $3, $4 }' release/allowed_signers | ssh-keygen -lf -
 git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$PWD/release/allowed_signers" verify-tag vX.Y.Z
 git rev-parse 'vX.Y.Z^{commit}'
-curl -fsSL https://github.com/GregTheGreek/VP/releases/download/vX.Y.Z/manifest | grep -E '^(commit|version) '
+curl -fsSL https://github.com/GregTheGreek/VP/releases/download/vX.Y.Z/manifest >manifest
+grep -E '^(commit|version) ' manifest
+sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' manifest >manifest.text
+sed -n '/^-----BEGIN SSH SIGNATURE-----$/,$p' manifest >manifest.sig
+awk '{ print "vp-release", $3, $4 }' release/allowed_signers >signers
+ssh-keygen -Y verify -f signers -I vp-release -n vp-release -s manifest.sig <manifest.text
 ```
 
-Compare the two fingerprints with the ones above. `Good "git" signature` means a touched YubiKey signed that tag. The commit it names and its version must match the `commit` and `version` lines of the release's manifest. The tag signs the source commit, not the built files: the files are tied to it by the release key's signature over the manifest, which lists the SHA-256 of each one. The builds are reproducible, so `install/release.sh --no-upload` on Linux at that commit gives the checksums in `install/broker-builds.sha256` ([release/README.md](release/README.md)).
+Compare the two fingerprints with the ones above. `Good "git" signature` means a touched YubiKey signed that tag, and `Good "vp-release" signature` that one signed the manifest. The commit the tag names and its version must match the `commit` and `version` lines of the manifest. The builds are reproducible, so `install/release.sh --no-upload` on Linux at that commit gives the checksums in `install/broker-builds.sha256` ([release/README.md](release/README.md)).
 
 ## What vp protects, and what it doesn't
 

@@ -81,11 +81,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Sign the release manifest and the Mac builds, then publish the GitHub release
+      - name: Sign the Mac builds and stage the release as a draft for the maintainer to sign
         env:
           GH_TOKEN: ${{ github.token }}
           VP_RELEASE_REPO: ${{ github.repository }}
-          VP_RELEASE_SIGNING_KEY_B64: ${{ secrets.VP_RELEASE_SIGNING_KEY_B64 }}
           VP_MACOS_UNSIGNED: ${{ vars.VP_MACOS_UNSIGNED }}
           VP_MACOS_APP_P12_B64: ${{ secrets.VP_MACOS_APP_P12_B64 }}
           VP_MACOS_INSTALLER_P12_B64: ${{ secrets.VP_MACOS_INSTALLER_P12_B64 }}
@@ -94,9 +93,8 @@ jobs:
           VP_MACOS_NOTARY_KEY_ID: ${{ secrets.VP_MACOS_NOTARY_KEY_ID }}
           VP_MACOS_NOTARY_P8_B64: ${{ secrets.VP_MACOS_NOTARY_P8_B64 }}
         run: |
-          [[ -n $VP_RELEASE_SIGNING_KEY_B64 ]] ||
-            { echo "::error::Add VP_RELEASE_SIGNING_KEY_B64 to the release environment, then re-run this job"; exit 1; }
           install/publish.sh "$RUNNER_TEMP/release"
-          gh release create "$GITHUB_REF_NAME" --verify-tag --latest --title "vp ${GITHUB_REF_NAME#v}" \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "vp ${GITHUB_REF_NAME#v}" \
             --notes "Install or upgrade: \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install/get.sh | sh\`. Changes: [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)." \
             "$RUNNER_TEMP/release"/*
+          echo "::notice::The draft release is staged. Run release/sign-release.sh $GITHUB_REF_NAME to sign and publish it."

@@ -2,7 +2,8 @@
 set -eu
 repo=${VP_RELEASE_REPO:-GregTheGreek/VP}
 site=${VP_RELEASE_SITE:-https://github.com/$repo/releases}
-release_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJJhrB7ypbbX/QcmV7TiVHkNsW76ipSL1CRJKyJcSKKC'
+release_keys='sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIKJqyOoezJuW9aZSGKmNKkn6GObtU5BqhRfccsK2I5vjAAAABHNzaDo=
+sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIC/iTJAJm6PefJfrfQAarH0dICwX7duma6KjZ9iqqfVkAAAABHNzaDo='
 again="curl -fsSL https://raw.githubusercontent.com/$repo/main/install/get.sh | sh -s --"
 
 main() {
@@ -38,10 +39,10 @@ main() {
   if [ -n "${VP_VERSION:-}" ]; then fetch "download/v${VP_VERSION#v}/manifest" "$d/latest"; else fetch latest/download/manifest "$d/latest"; fi
   sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' "$d/latest" >"$d/manifest"
   sed -n '/^-----BEGIN SSH SIGNATURE-----$/,$p' "$d/latest" >"$d/sig"
-  printf 'vp-release %s\n' "$release_key" >"$d/signers"
+  printf '%s\n' "$release_keys" | sed 's/^/vp-release /' >"$d/signers"
   ssh-keygen -Y verify -f "$d/signers" -I vp-release -n vp-release -s "$d/sig" <"$d/manifest" >/dev/null 2>&1 &&
     [ "$(sed -n 1p "$d/manifest")" = "vp-release-manifest 1" ] ||
-    { echo "the release at $site is not signed with vp's release key; not installing it" >&2; exit 1; }
+    { echo "the release at $site is not signed with one of vp's release keys; not installing it" >&2; exit 1; }
   version=$(awk '$1 == "version" { print $2 }' "$d/manifest")
   key=$(awk '$1 == "key" { print $2 }' "$d/manifest")
   case $version in '' | *[!0-9A-Za-z.+-]*) echo "the signed release names no version" >&2; exit 1 ;; esac
@@ -62,7 +63,7 @@ main() {
     [ -f "$d/$f" ] || { echo "the signed release has no $f" >&2; exit 1; }
   done
   chmod 755 "$d/$installer"
-  export VP_AGAIN="${VP_AGAIN:-$again}" VP_UPDATE_PIN="$release_key" VP_UPDATE_SITE="$site" VP_UPDATE_MANIFEST="$d/manifest"
+  export VP_AGAIN="${VP_AGAIN:-$again}" VP_UPDATE_PIN="$release_keys" VP_UPDATE_SITE="$site" VP_UPDATE_MANIFEST="$d/manifest"
   if ( : </dev/tty ) 2>/dev/null; then
     "$d/$installer" --dist "$d/dist" "$@" </dev/tty
   else

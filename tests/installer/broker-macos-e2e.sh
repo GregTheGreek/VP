@@ -72,7 +72,7 @@ if [[ $mode == release ]]; then
   gitc() { git -C "$1" -c user.name=e2e -c user.email=e2e@vp.test -c commit.gpgsign=false "${@:2}"; }
   ssh-keygen -q -t ed25519 -N '' -C vp-e2e -f $t/release-key
   ssh-keygen -q -t ed25519 -N '' -C stranger -f $t/stranger-key
-  sed -i '' "s|^release_key=.*|release_key='$(cut -d' ' -f1-2 $t/release-key.pub)'|" $tr/install/get.sh
+  perl -0pi -e "s|release_keys='[^']*'|release_keys='$(cut -d' ' -f1-2 $t/release-key.pub)'|" $tr/install/get.sh
   gitc $tr init -q && gitc $tr add -A && gitc $tr commit -qm e2e
   version=$(sed -n 's/^version = "\(.*\)"$/\1/p' $tr/Cargo.toml | head -1)
   publish() {
@@ -84,7 +84,7 @@ if [[ $mode == release ]]; then
   }
   release_line() { VP_RELEASE_SITE=$endpoint sh $tr/install/get.sh --no-open "$@" 2>&1; }
   (cd $t/site && exec python3 -m http.server 18787 --bind 127.0.0.1 >$t/site.log 2>&1) & site=$!; disown
-  has "release: a build signed with another key is not staged" "the signing key isn't release_key in install/get.sh" "$(publish $t/stranger-key)"
+  has "release: a build signed with another key is not staged" "the signing key isn't in release_keys in install/get.sh" "$(publish $t/stranger-key)"
   has "release: publish signs and stages the build" "staged vp $version" "$(publish)"
   cp $t/site/latest/download/manifest $t/manifest.orig
   sum=$(awk '$2 == "dist/vp-linux-x86_64" { print $1 }' $t/manifest.orig)
@@ -93,7 +93,7 @@ if [[ $mode == release ]]; then
   has "release: a tampered binary is refused" "but the signed release lists $sum; not installing it" "$(release_line)"
   cp "$dist/vp-linux-x86_64" $t/site/download/v$version/vp-linux-x86_64
   sed "s/^\($sum\)  dist\/vp-linux-x86_64$/$(shasum -a 256 $t/tampered | cut -c1-64)  dist\/vp-linux-x86_64/" $t/manifest.orig >$t/site/latest/download/manifest
-  has "release: a manifest changed after signing is refused" "not signed with vp's release key" "$(release_line)"
+  has "release: a manifest changed after signing is refused" "not signed with one of vp's release keys" "$(release_line)"
   cp $t/manifest.orig $t/site/latest/download/manifest
 fi
 

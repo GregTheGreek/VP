@@ -55,7 +55,7 @@ verified() {
   local dir=$1
   sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' "$dir/latest" >"$dir/manifest"
   sed -n '/^-----BEGIN SSH SIGNATURE-----$/,$p' "$dir/latest" >"$dir/sig"
-  printf 'vp-release %s\n' "$(cut -d' ' -f1-2 "$conf/release.pub")" >"$dir/signers"
+  cut -d' ' -f1-2 "$conf/release.pub" | sed 's/^/vp-release /' >"$dir/signers"
   ssh-keygen -Y verify -f "$dir/signers" -I vp-release -n vp-release -s "$dir/sig" <"$dir/manifest" >/dev/null 2>&1 &&
     [[ $(sed -n 1p "$dir/manifest") == "vp-release-manifest 1" ]]
 }
@@ -69,7 +69,7 @@ check() {
     remember checked "$(now)"
     return 1
   fi
-  verified "$dir" || { remember error "$(site) served a release that isn't signed with the pinned release key; ignored"; remember checked "$(now)"; return 1; }
+  verified "$dir" || { remember error "$(site) served a release that isn't signed with a pinned release key; ignored"; remember checked "$(now)"; return 1; }
   published=$(field published "$dir/manifest") key=$(field key "$dir/manifest")
   [[ $published =~ ^[0-9]+$ && $key =~ ^[0-9a-f]+$ ]] || { remember error "the signed release has no key or published time"; return 1; }
   remember checked "$(now)"
@@ -282,7 +282,7 @@ case "${1:-} ${2:-}" in
   echo on >"$conf/auto"
   remember result ""
   say_status
-  echo "Automatic updates are on. Once a day this broker checks $(site) and installs a newer release signed with the pinned release key,"
+  echo "Automatic updates are on. Once a day this broker checks $(site) and installs a newer release signed with a pinned release key,"
   echo "then checks itself with a request through the proxy and rolls back on its own if that fails. Off: vp update off.  Now: vp update now." ;;
 "off "*)
   rm -f "$conf/auto"
