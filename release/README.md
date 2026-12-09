@@ -29,7 +29,7 @@ Pushing a `vX.Y.Z` tag starts `.github/workflows/release.yml`, on GitHub-hosted 
 
 **What protects a release.** No signing key is stored in GitHub: the release keys are the YubiKeys, and each signature needs a touch. These settings back that up:
 
-- Environment `release`: the maintainer as its only required reviewer, and deployment limited to `v*` tags. It holds the Apple signing secrets and gates the job that may write a release.
+- Environment `release`: deployment limited to `v*` tags, with no required reviewer, because only the maintainer can push such a tag and a staged draft serves nobody until it is signed. It gates the job that may write a release. When it holds the Apple signing secrets, add the maintainer as its required reviewer.
 - A tag ruleset on `v*`: only the maintainer may create, update or delete those tags.
 - A branch ruleset on `main`: no force pushes or deletions.
 - Actions settings: workflows from fork pull requests need approval, and the default `GITHUB_TOKEN` is read-only.
