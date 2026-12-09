@@ -12,7 +12,7 @@ On a Mac (macOS 11 or later) or on Linux with systemd (x86_64 or aarch64), with 
 curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh
 ```
 
-Options go after `sh -s --`, for example `… | sh -s -- --stay-awake`. To upgrade, run the same line again. `VP_VERSION=X.Y.Z` immediately before `sh` installs that release instead of the newest. `install/get.sh` needs `curl` and `ssh-keygen`, and no GitHub account. It downloads the manifest of the newest release of this repository, checks its signature against the release key it carries, downloads the installer, the proxy template and the builds for this computer, checks each file's SHA-256 against the manifest, and runs the installer with `--dist`. Nothing is compiled. [`../release/README.md`](../release/README.md#publishsh-and-the-signed-manifest) describes the manifest and what an install trusts, and [`../SECURITY.md`](../SECURITY.md) has the release key's fingerprint.
+Options go after `sh -s --`, for example `… | sh -s -- --stay-awake`. To upgrade, run the same line again. `VP_VERSION=X.Y.Z` immediately before `sh` installs that release instead of the newest. `install/get.sh` needs `curl` and `ssh-keygen`, and no GitHub account. It downloads the manifest of the newest release of this repository, checks its signature against the release keys it carries, downloads the installer, the proxy template and the builds for this computer, checks each file's SHA-256 against the manifest, and runs the installer with `--dist`. Nothing is compiled. [`../release/README.md`](../release/README.md#publishsh-and-the-signed-manifest) describes the manifest and what an install trusts, and [`../SECURITY.md`](../SECURITY.md) has the release keys' fingerprints.
 
 Each release also holds a signed Mac installer package, `vp-macos.pkg`: see [Signed Mac installer](../release/README.md#signed-mac-installer).
 
@@ -186,7 +186,7 @@ sudo chown -R vp:vp /var/lib/vp && sudo systemctl start vp-proxy vp
 
 ### Automatic updates
 
-Off by default; nothing updates a broker whose owner hasn't turned them on. They are available on a broker installed with the install line (`curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh`) or the Mac installer package, which pin the release key and the release site in `/etc/vp/update/` (`release.pub`, `site`). A broker installed from a clone has nothing pinned, and `vp update on` says so.
+Off by default; nothing updates a broker whose owner hasn't turned them on. They are available on a broker installed with the install line (`curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh`) or the Mac installer package, which pin the release keys and the release site in `/etc/vp/update/` (`release.pub`, `site`). A broker installed from a clone has nothing pinned, and `vp update on` says so.
 
 | Command (on the broker) | Does |
 | --- | --- |
@@ -214,7 +214,7 @@ Only one `update.sh` runs at a time (a root lock in `/var/lib/vp-update`). From 
 
 Machines keep their client and token; their requests fail for the few seconds the proxy restarts, as with a manual upgrade.
 
-**What GitHub can do.** Whoever controls this repository's releases can serve any manifest, but an opted-in broker installs only what the pinned release key signed, so they can only hold updates back or claim there are none; they can still change `get.sh` for the next person who runs the install line by hand. Only the release signing key can put code on an opted-in broker, within a day.
+**What GitHub can do.** Whoever controls this repository's releases can serve any manifest, but an opted-in broker installs only what a pinned release key signed, so they can only hold updates back or claim there are none; they can still change `get.sh` for the next person who runs the install line by hand. Only a release YubiKey, touched by the maintainer, can put code on an opted-in broker, within a day.
 
 `tests/installer/broker-macos-e2e.sh release DIST` checks this on a Mac against a release served locally: a newer release, opting in, an update, going back, a tampered file and a changed manifest.
 
@@ -369,7 +369,7 @@ Set `VP_INSTALLER=pkg` to run it from the signed Mac installer's postinstall: it
 
 ### get.sh (the install line)
 
-Environment: `VP_VERSION` (a release instead of the newest), `VP_RELEASE_REPO` (another repository) and `VP_RELEASE_SITE` (another release site with GitHub's `latest/download/` and `download/vX.Y.Z/` layout; plain HTTP only on loopback, for tests). It downloads the machine clients and this computer's broker build and iron-proxy, and passes the release key, the site and the manifest to the installer (`VP_UPDATE_PIN`, `VP_UPDATE_SITE`, `VP_UPDATE_MANIFEST`), which keeps them in `/etc/vp/update/` for `update.sh`. Piped into `sh`, its stdin is the script itself, so the installer's questions are read from `/dev/tty`.
+Environment: `VP_VERSION` (a release instead of the newest), `VP_RELEASE_REPO` (another repository) and `VP_RELEASE_SITE` (another release site with GitHub's `latest/download/` and `download/vX.Y.Z/` layout; plain HTTP only on loopback, for tests). It downloads the machine clients and this computer's broker build and iron-proxy, and passes the release keys, the site and the manifest to the installer (`VP_UPDATE_PIN`, `VP_UPDATE_SITE`, `VP_UPDATE_MANIFEST`), which keeps them in `/etc/vp/update/` for `update.sh`. Piped into `sh`, its stdin is the script itself, so the installer's questions are read from `/dev/tty`.
 
 ### build-dist.sh
 
