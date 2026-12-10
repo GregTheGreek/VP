@@ -9,7 +9,7 @@ All commands below run on the broker unless stated otherwise. Start with the mac
 Save the credential in your password manager, then add it on the broker by its reference (`vp store list` shows them):
 
 ```sh
-vp secret add anthropic op:op://<vault>/<item>/<field>
+vp secret add anthropic op:op://vault/item/field
 ```
 
 Grant it with a provider preset and an expiry:

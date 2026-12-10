@@ -17,7 +17,7 @@ Accept the key it finds. The environment holds a placeholder, not the real API k
 Save an OpenAI API key in your password manager. On the broker, add it by its reference and grant it:
 
 ```sh
-vp secret add openai op:op://<vault>/<item>/<field>
+vp secret add openai op:op://vault/item/field
 vp grant openai --machine laptop --provider openai
 ```
 
