@@ -203,6 +203,11 @@ main.setup { max-width: 920px; }
 .wizard-step h1 { font-size: 26px; line-height: 1.1; letter-spacing: -0.02em; }
 .wizard-step .field input, .wizard-step .field select { width: 100%; }
 .wizard-step .actions { margin-top: 4px; }
+.howto { display: grid; gap: 14px; margin: 0; padding-left: 22px; list-style: decimal; }
+.wizard-step details > * + * { margin-top: 8px; }
+.howto li { padding-left: 4px; min-width: 0; }
+.howto li > * + * { margin-top: 8px; }
+.howto li::marker { color: var(--accent); font-weight: 600; }
 .options { display: grid; gap: 8px; }
 .options.compact { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .option { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }

@@ -3,6 +3,7 @@ use std::io::Read;
 
 pub(crate) enum Json {
     Scalar,
+    Bool(bool),
     Str(String),
     Arr(Vec<Json>),
     Obj(Vec<(String, Json)>),
@@ -105,8 +106,8 @@ impl Parser<'_> {
                 }
             }
             Some(b'"') => Ok(Json::Str(self.string()?)),
-            Some(b't') => lit(self, "true", Json::Scalar),
-            Some(b'f') => lit(self, "false", Json::Scalar),
+            Some(b't') => lit(self, "true", Json::Bool(true)),
+            Some(b'f') => lit(self, "false", Json::Bool(false)),
             Some(b'n') => lit(self, "null", Json::Scalar),
             Some(_) => {
                 let start = self.i;
@@ -273,7 +274,7 @@ fn read_input(src: Option<&str>) -> Res<String> {
 
 pub const DEFAULT_TAG: &str = "tag:agent";
 
-fn env_tag() -> String {
+pub(crate) fn env_tag() -> String {
     std::env::var("VP_IMPORT_TAG").unwrap_or_else(|_| DEFAULT_TAG.into())
 }
 
@@ -282,6 +283,7 @@ pub(crate) struct Node {
     pub is_self: bool,
     pub tags: Vec<String>,
     pub os: String,
+    pub online: bool,
 }
 
 fn nodes(src: Option<&str>, label: &str) -> Res<Vec<Node>> {
@@ -306,7 +308,7 @@ fn nodes(src: Option<&str>, label: &str) -> Res<Vec<Node>> {
     let mut raw: Vec<(&Json, bool)> = status.get("Self").into_iter().map(|n| (n, true)).collect();
     match status.get("Peer") {
         Some(Json::Obj(peers)) => raw.extend(peers.iter().map(|(_, v)| (v, false))),
-        None | Some(Json::Scalar) => {}
+        None | Some(Json::Scalar | Json::Bool(_)) => {}
         Some(_) => return Err(format!("{label}: Peer is not an object")),
     }
     let mut all: Vec<Node> = vec![];
@@ -334,6 +336,7 @@ fn nodes(src: Option<&str>, label: &str) -> Res<Vec<Node>> {
             _ => vec![],
         };
         let os = node.get("OS").and_then(Json::str).unwrap_or("").to_string();
+        let online = matches!(node.get("Online"), Some(Json::Bool(true)));
         all.push(Node {
             machine: Machine {
                 name: clean("name", &name)?,
@@ -343,6 +346,7 @@ fn nodes(src: Option<&str>, label: &str) -> Res<Vec<Node>> {
             is_self,
             tags,
             os,
+            online,
         });
     }
     Ok(all)
@@ -401,8 +405,12 @@ pub(crate) fn add(ctx: &Ctx, name: &str) -> Res<(String, String)> {
     Ok((name, code))
 }
 
+pub(crate) fn status() -> Res<Vec<Node>> {
+    nodes(None, "tailscale status --json")
+}
+
 pub(crate) fn self_ips() -> Res<Vec<String>> {
-    Ok(nodes(None, "tailscale status --json")?
+    Ok(status()?
         .into_iter()
         .find(|n| n.is_self)
         .map(|n| n.machine.ips)

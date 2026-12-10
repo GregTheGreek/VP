@@ -54,7 +54,7 @@ The installer picks [Tailscale](https://tailscale.com) when the broker is signed
 
 ## Pair from the terminal
 
-Run this on the broker instead of the setup page's First machine step to add a machine and grant it the key at once.
+Run this on the broker instead of the setup page's Pair a machine step to add a machine and grant it the key at once.
 
 ```sh
 vp machine add laptop any --grant anthropic

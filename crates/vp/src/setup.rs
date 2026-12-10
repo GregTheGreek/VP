@@ -58,16 +58,55 @@ pub fn summary(ctx: &Ctx) -> Res<String> {
     Ok(steps_json(&steps(ctx)?))
 }
 
-fn network(listen: Option<&str>) -> String {
+const MACHINE_OSES: &[&str] = &["linux", "macOS", ""];
+
+fn peers(ctx: &Ctx, nodes: &[crate::tailscale::Node]) -> (String, usize) {
+    let registered = ctx.machines().unwrap_or_default();
+    let mut peers: Vec<_> = nodes
+        .iter()
+        .filter(|n| !n.is_self && !registered.iter().any(|m| m.name == n.machine.name))
+        .collect();
+    let all = peers.len();
+    peers.retain(|n| MACHINE_OSES.contains(&n.os.as_str()));
+    let tag = crate::tailscale::env_tag();
+    peers.sort_by_key(|n| (!n.online, !n.tags.contains(&tag), n.machine.name.clone()));
+    let rows: Vec<String> = peers
+        .iter()
+        .map(|n| {
+            format!(
+                "{{\"name\":{},\"ips\":[{}],\"os\":{},\"online\":{},\"tagged\":{}}}",
+                js(&n.machine.name),
+                n.machine
+                    .ips
+                    .iter()
+                    .map(|ip| js(ip))
+                    .collect::<Vec<_>>()
+                    .join(","),
+                js(&n.os),
+                n.online,
+                n.tags.contains(&tag)
+            )
+        })
+        .collect();
+    (format!("[{}]", rows.join(",")), all - peers.len())
+}
+
+fn network(ctx: &Ctx, listen: Option<&str>) -> String {
     let env = |k: &str| std::env::var(k).unwrap_or_default();
     let tls = std::env::var("VP_BROKER")
         .ok()
         .filter(|b| vp_machine::tls::is_tls(b));
     let sock = listen.and_then(|l| l.parse::<SocketAddr>().ok());
-    let (ips, error) = match crate::tailscale::self_ips() {
-        Ok(ips) => (ips, String::new()),
+    let (nodes, error) = match crate::tailscale::status() {
+        Ok(nodes) => (nodes, String::new()),
         Err(e) => (vec![], e),
     };
+    let ips = nodes
+        .iter()
+        .find(|n| n.is_self)
+        .map(|n| n.machine.ips.clone())
+        .unwrap_or_default();
+    let (peers, hidden) = peers(ctx, &nodes);
     let tailnet_ip = |ip: IpAddr| matches!(ip.to_canonical(), IpAddr::V4(a) if a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64);
     let kind = match (&tls, sock) {
         (Some(_), _) => "public",
@@ -83,8 +122,9 @@ fn network(listen: Option<&str>) -> String {
         ips.iter().map(|ip| js(ip)).collect::<Vec<_>>().join(",")
     );
     format!(
-        "{{\"kind\":\"{kind}\",\"address\":{},\"owner\":{},\"ui_url\":{},\"tailscale\":{{\"ips\":{list},\"error\":{}}}}}",
+        "{{\"kind\":\"{kind}\",\"address\":{},\"pair\":{},\"owner\":{},\"ui_url\":{},\"tailscale\":{{\"ips\":{list},\"peers\":{peers},\"hidden\":{hidden},\"error\":{}}}}}",
         js(&address),
+        js(&crate::ui::pair_command(listen)),
         js(&env("VP_OWNER")),
         js(&env("VP_UI_URL")),
         js(&error)
@@ -143,7 +183,7 @@ pub fn state(ctx: &Ctx, listen: Option<&str>) -> Answer {
         "{},\"stores\":{},\"network\":{}}}",
         &body[..body.len() - 1],
         stores(),
-        network(listen)
+        network(ctx, listen)
     ))
 }
 

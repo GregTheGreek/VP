@@ -469,35 +469,35 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
     ))
 }
 
-pub(crate) fn install_command(listen: Option<&str>, code: Option<&str>) -> String {
+fn machine_endpoint(listen: Option<&str>) -> Option<String> {
     if let Some(broker) = std::env::var("VP_BROKER")
         .ok()
         .filter(|b| vp_machine::tls::is_tls(b))
     {
-        return crate::endpoint::install_line(&broker, code.unwrap_or("vpe_…"));
+        return Some(broker);
     }
-    let Some(sock) = listen.and_then(|l| l.parse::<SocketAddr>().ok()) else {
-        return String::new();
-    };
+    let sock = listen.and_then(|l| l.parse::<SocketAddr>().ok())?;
     let host = if sock.ip().is_unspecified() {
-        match crate::tailscale::self_ips()
+        crate::tailscale::self_ips()
             .ok()
-            .and_then(|ips| ips.into_iter().find(|ip| !ip.contains(':')))
-        {
-            Some(ip) => ip,
-            None => return String::new(),
-        }
+            .and_then(|ips| ips.into_iter().find(|ip| !ip.contains(':')))?
     } else {
         match sock.ip() {
             IpAddr::V6(a) => format!("[{a}]"),
             a => a.to_string(),
         }
     };
-    format!(
-        "curl -sS -H 'Authorization: Bearer {}' http://{host}:{}/v1/install | sh",
-        code.unwrap_or("vpe_…"),
-        sock.port()
-    )
+    Some(format!("http://{host}:{}", sock.port()))
+}
+
+pub(crate) fn install_command(listen: Option<&str>, code: Option<&str>) -> String {
+    machine_endpoint(listen).map_or(String::new(), |b| {
+        crate::endpoint::install_line(&b, code.unwrap_or("vpe_…"))
+    })
+}
+
+pub(crate) fn pair_command(listen: Option<&str>) -> String {
+    machine_endpoint(listen).map_or(String::new(), |b| crate::endpoint::pair_line(&b))
 }
 
 fn tailnet(ctx: &Ctx) -> Resp {

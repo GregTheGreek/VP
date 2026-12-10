@@ -3,7 +3,7 @@
 const STEP_NAMES = {
   keys: 'Your keys',
   network: 'Network',
-  machine: 'First machine',
+  machine: 'Pair a machine',
   request: 'First request',
 };
 const TRIES = {
@@ -128,28 +128,99 @@ function networkStep(d) {
     'Continue', () => post('/api/setup/network', new URLSearchParams()));
 }
 
-function machineStep(d) {
-  const local = d.network.kind === 'local';
-  const enrolled = wiz.state.machines.filter((m) => m.token === 'enrolled');
-  if (wiz.added) {
-    const code = (wiz.added.install.match(/vpe_[0-9a-f]+/) || [''])[0];
-    const line = local ? `vp enroll ${code}` : wiz.added.install;
-    return el('div', { class: 'card wizard-step' }, heading('First machine'),
-      el('p', {}, local ? `On this computer, in a terminal, run this within an hour:` : `On ${wiz.added.machine}, run this within an hour. Its code works once, from that machine only:`),
-      cmd(line),
-      el('p', { class: 'bar muted' }, el('span', { class: 'spinner', 'aria-hidden': 'true' }), `Waiting for ${wiz.added.machine} to enroll…`),
-      el('div', { class: 'bar actions' }, el('button', { type: 'button', class: 'link', onclick: () => { wiz.added = null; setupRender(); } }, 'Add a different machine')));
+function until(t) {
+  return new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+async function pairAgain(name, button) {
+  button.disabled = true;
+  try {
+    const r = await post('/api/machine/code', new URLSearchParams({ name }));
+    wiz.added = { machine: name, install: r.install, until: Date.now() + 3600e3 };
+    wiz.auto = false;
+    await setupLoad();
+  } catch (e) {
+    button.disabled = false;
+    report(e);
   }
-  const name = el('input', { name: 'name', spellcheck: 'false', required: true, value: wiz.state.machines.some((m) => m.name === 'laptop') ? '' : local ? 'this-computer' : 'laptop' });
-  const addr = el('input', { name: 'address', spellcheck: 'false', value: local ? '127.0.0.1' : '', placeholder: d.network.kind === 'tailnet' ? 'its tailnet IP, such as 100.101.102.103' : 'empty: any address, by its token' });
-  return stepForm([
-    heading('First machine', 'Pair the computer your agents run on. It gets the vp client and its own token; granting stays here.'),
-    enrolled.length ? doneNote(`${enrolled.map((m) => m.name).join(', ')} ${enrolled.length === 1 ? 'is' : 'are'} enrolled.`) : null,
-    el('div', { class: 'form-row' }, el('label', { class: 'field' }, 'Name', name), el('label', { class: 'field grow' }, 'Address', addr)),
-  ], 'Get its command', async (f) => {
-    wiz.added = await post('/api/setup/machine', new URLSearchParams({ name: f.name.value.trim(), address: f.address.value.trim() }));
+}
+
+function pairing(n, added, m) {
+  const name = added.machine;
+  const code = (added.install.match(/vpe_[0-9a-f]+/) || [''])[0];
+  const other = el('button', { type: 'button', class: 'link', onclick: () => { wiz.added = null; setupRender(); } }, 'Pair a different machine');
+  if (m && m.token === 'enrolled') {
+    return el('div', { class: 'card wizard-step' }, heading(`${name} is paired`),
+      doneNote(`${name} enrolled with this broker and has its own machine token.`),
+      el('p', {}, `It has no keys yet. Next, choose a key to give it; ${name} gets a placeholder, never the key itself.`),
+      el('div', { class: 'bar actions' }, other, el('span', { class: 'grow' }),
+        el('button', { type: 'button', class: 'primary', onclick: () => { wiz.auto = true; wiz.at = ''; wiz.added = null; setupLoad().catch(report); } }, 'Next: give it a key')));
+  }
+  if (m && m.token === 'expired') {
+    return el('div', { class: 'card wizard-step' }, heading(`Pair ${name}`),
+      el('p', { class: 'callout warn' }, `The pairing code expired before ${name} used it. Get a new one; the old one no longer works.`),
+      el('div', { class: 'bar actions' }, other, el('span', { class: 'grow' }),
+        el('button', { type: 'button', class: 'primary', onclick: (e) => pairAgain(name, e.currentTarget) }, 'Get a new code')));
+  }
+  const wait = el('p', { class: 'bar muted' }, el('span', { class: 'spinner', 'aria-hidden': 'true' }), `Waiting for ${name} to pair. This page moves on by itself.`);
+  if (n.kind === 'local') {
+    return el('div', { class: 'card wizard-step' }, heading('Pair this computer', 'Only this computer reaches the broker, so the machine is this computer.'),
+      el('ol', { class: 'howto' },
+        el('li', {}, el('p', {}, `In a terminal on this computer, as the user your agents run as, run this before ${until(added.until)}:`), cmd(`vp enroll ${code}`)),
+        el('li', {}, el('p', {}, `It prints “enrolled: this is machine ${name}”.`))),
+      wait, el('div', { class: 'bar actions' }, other));
+  }
+  const steps = n.pair
+    ? [el('li', {}, el('p', {}, el('strong', {}, `On ${name}`), ', open a terminal and run:'), cmd(n.pair),
+        el('p', { class: 'muted small' }, 'It downloads vp from this broker and installs it, which may ask for your password for sudo. Run it yourself, not through an agent: it asks for a code next.')),
+      el('li', {}, el('p', {}, `When it asks for the pairing code, type this one. It works once, only from ${name}, until ${until(added.until)}:`), cmd(code))]
+    : [el('li', {}, el('p', {}, el('strong', {}, `On ${name}`), `, open a terminal and run this before ${until(added.until)}. Its code works once, only from ${name}:`), cmd(added.install))];
+  steps.push(el('li', {}, el('p', {}, `It ends with “vp is set up: this is machine ${name}”, and ${name} shows as paired here.`)));
+  return el('div', { class: 'card wizard-step' },
+    heading(`Pair ${name}`, `Pairing installs vp on ${name} and gives it its own token. It gets no keys until you grant one in the next step.`),
+    el('ol', { class: 'howto' }, steps), wait,
+    n.pair ? el('details', {}, el('summary', {}, 'Other ways to pair'),
+      el('p', {}, `If ${name} already has vp, run `, el('code', {}, 'vp pair'), ' there and type the code.'),
+      el('p', {}, 'Or run one line with the code in it. An agent can run it for you, but the code then sits in its transcript:'), cmd(added.install)) : null,
+    el('div', { class: 'bar actions' }, other));
+}
+
+function machineStep(d) {
+  const n = d.network;
+  const local = n.kind === 'local';
+  const ms = wiz.state.machines;
+  if (wiz.added) return pairing(n, wiz.added, ms.find((m) => m.name === wiz.added.machine));
+  const enrolled = ms.filter((m) => m.token === 'enrolled');
+  const waiting = ms.filter((m) => m.token === 'pending' || m.token === 'expired');
+  const peers = n.kind === 'tailnet' ? n.tailscale.peers : [];
+  if (wiz.peer !== '' && !peers.some((p) => p.name === wiz.peer)) wiz.peer = peers.length ? peers[0].name : '';
+  const peer = peers.find((p) => p.name === wiz.peer);
+  const pick = peers.length ? [
+    el('p', {}, 'Machines on your tailnet:'),
+    el('div', { class: 'options', role: 'radiogroup', 'aria-label': 'Machine' },
+      peers.map((p) => choice('peer', p.name, p === peer, p.name, [p.ips[0], p.os, p.online ? 'online' : 'offline', p.tagged ? 'tag:agent' : ''].filter(Boolean).join(' · '))),
+      choice('peer', '', !peer, 'Another machine', 'Type its name and tailnet IP.')),
+    n.tailscale.hidden ? el('p', { class: 'muted small' }, `${plural(n.tailscale.hidden, 'phone or Windows device', 'phones or Windows devices')} not shown: vp runs on Linux and macOS.`) : null,
+  ] : null;
+  const name = el('input', { name: 'name', spellcheck: 'false', required: true, value: peer ? peer.name : ms.some((m) => m.name === 'laptop') ? '' : local ? 'this-computer' : 'laptop' });
+  const addr = el('input', { name: 'address', spellcheck: 'false', value: local ? '127.0.0.1' : '', placeholder: n.kind === 'tailnet' ? 'run tailscale ip -4 on it, such as 100.101.102.103' : 'empty: any address, by its token' });
+  const form = stepForm([
+    heading('Pair a machine', local ? 'Pair this computer, so programs on it reach the broker.' : 'Pick the computer your agents run on. Next you run one command on it, which installs vp there and pairs it with this broker. It gets no keys until you grant one.'),
+    enrolled.length ? doneNote(`${enrolled.map((m) => m.name).join(', ')} ${enrolled.length === 1 ? 'is' : 'are'} paired.`) : null,
+    waiting.map((m) => el('div', { class: 'bar' }, dot(), el('strong', {}, m.name), el('span', { class: 'grow muted small' }, m.token === 'expired' ? 'its code expired' : 'waiting to pair'),
+      el('button', { type: 'button', onclick: (e) => pairAgain(m.name, e.currentTarget) }, 'Show its command'))),
+    pick,
+    n.kind === 'tailnet' && !peers.length && n.tailscale.error ? el('p', { class: 'muted small' }, `The broker can't list your tailnet: ${n.tailscale.error}`) : null,
+    el('div', { class: 'form-row' }, el('label', { class: 'field' }, 'Name', name),
+      peer ? null : el('label', { class: 'field grow' }, n.kind === 'tailnet' ? 'Its tailnet IP' : 'Address (optional)', addr)),
+  ], 'Get pairing command', async (f) => {
+    const address = peer ? peer.ips.join(',') : f.address.value.trim();
+    wiz.added = { ...(await post('/api/setup/machine', new URLSearchParams({ name: f.name.value.trim(), address }))), until: Date.now() + 3600e3 };
+    wiz.auto = false;
     return true;
   }, enrolled.length ? el('button', { type: 'button', onclick: () => { wiz.auto = true; wiz.at = ''; setupLoad().catch(report); } }, 'Skip: use ' + enrolled[0].name) : null);
+  form.addEventListener('change', (e) => { if (e.target.name === 'peer') { wiz.peer = e.target.value; setupRender(); } });
+  return form;
 }
 
 function requestStep() {

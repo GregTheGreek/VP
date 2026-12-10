@@ -13,7 +13,16 @@ wz_env=(env -u VAULT_ADDR -u VAULT_TOKEN -u VP_VAULT_MOUNT -u VAULT_NAMESPACE -u
   IRON_PROXY_HTTP_LISTEN=127.0.0.1:19381 IRON_PROXY_HTTPS_LISTEN=127.0.0.1:19382 IRON_METRICS_LISTEN=127.0.0.1:19383 IRON_MANAGEMENT_LISTEN=127.0.0.1:19392 \
   VP_STATE="$wz/.state" setsid bash -c '"$1" supervise proxy -- "$0" -config .state/iron-proxy.yaml 2>&1 | "$1" log .state/audit.log >/dev/null' "$here/.state/bin/iron-proxy" "$wz_vp") &
 wz_pids+=($!)
-(cd "$wz" && exec "${wz_env[@]}" setsid "$wz_vp" serve --listen 127.0.0.1:19394 --ui 127.0.0.1:19395 --interval 3600 >serve.log 2>&1) &
+cat >"$wz/tailscale-status.json" <<'JSON'
+{"BackendState": "Running",
+ "Self": {"HostName": "broker", "DNSName": "wizard-broker.tail1a2b3.ts.net.", "OS": "linux", "Online": true, "TailscaleIPs": ["100.101.102.103"]},
+ "Peer": {"a": {"HostName": "Old NUC", "DNSName": "wizard-nuc.tail1a2b3.ts.net.", "OS": "linux", "Online": false, "TailscaleIPs": ["100.101.102.106"]},
+          "b": {"HostName": "box", "DNSName": "wizard-box.tail1a2b3.ts.net.", "OS": "linux", "Online": true, "Tags": ["tag:agent"], "TailscaleIPs": ["100.101.102.105", "fd7a:115c:a1e0::5"]},
+          "c": {"HostName": "Mac", "DNSName": "wizard-mac.tail1a2b3.ts.net.", "OS": "macOS", "Online": true, "TailscaleIPs": ["100.101.102.104"]},
+          "d": {"HostName": "phone", "DNSName": "wizard-phone.tail1a2b3.ts.net.", "OS": "iOS", "Online": true, "TailscaleIPs": ["100.101.102.107"]},
+          "e": {"HostName": "laptop", "DNSName": "wizard-laptop.tail1a2b3.ts.net.", "OS": "linux", "Online": true, "TailscaleIPs": ["127.0.0.1"]}}}
+JSON
+(cd "$wz" && exec "${wz_env[@]}" VP_TAILSCALE="$here/fakes/fake-tailscale" FAKE_TS_STATUS="$wz/tailscale-status.json" setsid "$wz_vp" serve --listen 127.0.0.1:19394 --ui 127.0.0.1:19395 --interval 3600 >serve.log 2>&1) &
 wz_pids+=($!)
 for _ in $(seq 60); do port_up 19395 && port_up 19380 && break; sleep 0.25; done
 wui=http://127.0.0.1:19395
@@ -67,6 +76,15 @@ check "setup: the network step is done once seen" "machine" "$(wapi -X POST $wui
 wm=$(wapi --data-urlencode name=wizard-laptop --data-urlencode address=127.0.0.1 $wui/api/setup/machine)
 check "setup: adding the first machine gives its one-time install line" "wizard-laptop 1" \
   "$(jq -r .machine <<<"$wm") $(jq -r .install <<<"$wm" | grep -c "Bearer vpe_[0-9a-f]*' http://127.0.0.1:19394/v1/install")"
+check "setup: the machine step offers the tailnet's unpaired Linux and Mac peers, online and tagged first, never the broker or a phone" \
+  "wizard-box:100.101.102.105,fd7a:115c:a1e0::5:true:true wizard-mac:100.101.102.104:true:false wizard-nuc:100.101.102.106:false:false|1" \
+  "$(wapi $wui/api/setup | jq -r '"\([.network.tailscale.peers[] | "\(.name):\(.ips | join(",")):\(.online):\(.tagged)"] | join(" "))|\(.network.tailscale.hidden)"')"
+check "setup: the machine step's pairing line carries no code" "curl -sS 'http://127.0.0.1:19394/v1/install?pair' | sh|0" \
+  "$(wapi $wui/api/setup | jq -r .network.pair)|$(wapi $wui/api/setup | grep -c vpe_)"
+wapi --data-urlencode name=wizard-box --data-urlencode 'address=100.101.102.105,fd7a:115c:a1e0::5' $wui/api/setup/machine >/dev/null
+check "setup: picking a tailnet peer pairs it at its tailnet addresses, and it leaves the list" "wizard-box	100.101.102.105,fd7a:115c:a1e0::5|0" \
+  "$(cd "$wz" && "${wz_env[@]}" "$wz_vp" machine list | grep '^wizard-box' | cut -f1,2)|$(wapi $wui/api/setup | jq '[.network.tailscale.peers[] | select(.name == "wizard-box")] | length')"
+(cd "$wz" && "${wz_env[@]}" VP_NO_RELOAD=1 "$wz_vp" machine rm wizard-box >/dev/null 2>&1)
 check "setup: a second machine under the same name is refused" "409" "$(wcode --data-urlencode name=wizard-laptop $wui/api/setup/machine)"
 check "setup: the machine step waits until the machine enrolls" "machine" "$(wnext)"
 (cd / && "${wz_env[@]}" VP_TOKEN_FILE="$wz/machine-token" VP_CA="$wz/.state/ca/ca.crt" "$wz_vp" enroll "$(jq -r .install <<<"$wm" | grep -oE 'vpe_[0-9a-f]+')" >/dev/null 2>&1)
