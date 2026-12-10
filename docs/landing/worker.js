@@ -1,3 +1,5 @@
+import { board, feedbackPost } from './feedback.js'
+
 const installer = 'https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh'
 
 const pageHeaders = {
@@ -16,6 +18,9 @@ export default {
       if (!readOnly) return new Response('GET or HEAD\n', { status: 405, headers: { Allow: 'GET, HEAD' } })
       return new Response(null, { status: 302, headers: { Location: installer, 'Cache-Control': 'no-store' } })
     }
+    if (url.pathname === '/feedback') return feedbackPost(request, env)
+    if (url.pathname === '/admin/feedback') return board(request, env)
+    if (url.pathname === '/admin') return Response.redirect(`${url.origin}/admin/feedback`, 302)
     if (!readOnly) return new Response('GET or HEAD\n', { status: 405, headers: { Allow: 'GET, HEAD' } })
     const asset = await env.ASSETS.fetch(request)
     const response = new Response(asset.body, asset)
