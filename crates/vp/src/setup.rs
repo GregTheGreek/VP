@@ -1,5 +1,5 @@
 use crate::ui::{form, js};
-use crate::{Ctx, Machine, MachineToken, Res, audit, store, write_private};
+use crate::{Ctx, Machine, MachineToken, Res, store, write_private};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::process::Command;
@@ -38,7 +38,6 @@ fn steps(ctx: &Ctx) -> Res<Vec<(&'static str, bool)>> {
         !machines.is_empty() || dir(ctx).join("network").exists(),
     ));
     steps.push(("machine", machines.iter().any(|m| m.token_hash().is_some())));
-    steps.push(("request", audit::latest().0.values().any(|t| *t > 0)));
     Ok(steps)
 }
 

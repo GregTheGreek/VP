@@ -4,12 +4,6 @@ const STEP_NAMES = {
   keys: 'Your keys',
   network: 'Network',
   machine: 'Pair a machine',
-  request: 'First request',
-};
-const TRIES = {
-  anthropic: (v) => `curl -sS https://api.anthropic.com/v1/models -H "x-api-key: $${v}" -H "anthropic-version: 2023-06-01"`,
-  openai: (v) => `curl -sS https://api.openai.com/v1/models -H "Authorization: Bearer $${v}"`,
-  github: (v) => `curl -sS https://api.github.com/user -H "Authorization: Bearer $${v}"`,
 };
 const wiz = { data: null, state: null, at: '', auto: true, added: null, store: '' };
 
@@ -223,42 +217,10 @@ function machineStep(d) {
   return form;
 }
 
-function requestStep() {
-  const st = wiz.state;
-  const enrolled = st.machines.filter((m) => m.token === 'enrolled').map((m) => m.name);
-  const g = st.grants.find((x) => x.state === 'active' && x.mode === 'proxy' && enrolled.includes(x.machine));
-  if (!g) {
-    const guess = (s) => (st.providers.find((p) => s.toLowerCase().includes(p.name)) || st.providers.find((p) => p.name === 'anthropic') || st.providers[0] || {}).name;
-    const secret = el('select', { name: 'secret', required: true, 'aria-label': 'Secret' }, st.secrets.map((s) => el('option', { value: s.name }, s.name)));
-    const known = st.secrets.find((s) => st.providers.some((p) => s.name.toLowerCase().includes(p.name)));
-    if (known) secret.value = known.name;
-    const provider = el('select', { name: 'provider', required: true, 'aria-label': 'API' }, st.providers.map((p) => el('option', { value: p.name }, `${cap(p.name)} (${p.host})`)));
-    provider.value = guess(secret.value || '');
-    secret.addEventListener('change', () => { provider.value = guess(secret.value); });
-    return stepForm([
-      heading('First request', 'Grant the key to the machine, then make one request through vp and watch it arrive with the real key swapped in.'),
-      el('div', { class: 'sentence' }, el('span', {}, 'Give'),
-        el('label', {}, el('span', { class: 'sr' }, 'Machine'), el('select', { name: 'machine', required: true }, enrolled.map((m) => el('option', { value: m }, m)))),
-        el('label', {}, el('span', { class: 'sr' }, 'Secret'), secret), el('span', {}, 'for'), el('label', {}, el('span', { class: 'sr' }, 'API'), provider)),
-    ], 'Grant', (f) => post('/api/grant', new URLSearchParams({ machine: f.machine.value, secret: f.secret.value, provider: f.provider.value })).then(() => true));
-  }
-  const p = st.providers.find((x) => x.host === g.host);
-  const try_ = p && TRIES[p.name] ? TRIES[p.name](g.var) : '';
-  return el('div', { class: 'card wizard-step' },
-    heading('First request', `${g.machine} has ${g.secret} as ${g.var}. Make one request through vp:`),
-    try_ ? [el('p', {}, `On ${g.machine}:`), cmd(`vp run -- sh -c '${try_}'`)]
-      : el('p', {}, `On ${g.machine}, start any program that calls ${g.host} with vp run, such as: `, el('code', {}, 'vp run -- your-agent'), `. It reads ${g.var}.`),
-    el('p', { class: 'muted small' }, `The program sees only a placeholder in ${g.var}; the broker swaps the real key in on its way to ${g.host}.`),
-    el('p', { class: 'bar muted' }, el('span', { class: 'spinner', 'aria-hidden': 'true' }), 'Waiting for the first swapped request…'));
-}
-
 function doneStep() {
-  const st = wiz.state;
-  const used = st.grants.filter((g) => g.used).sort((a, b) => b.used - a.used)[0];
   return el('div', { class: 'card wizard-step finished' },
     el('div', { class: 'bar' }, dot('ok'), el('h1', {}, 'vp is set up')),
-    el('p', {}, used ? `${used.machine} just used ${used.secret} through the broker, and its program never saw the real key.` : 'Every step is done.'),
-    el('p', { class: 'muted' }, 'From here, the owner page grants keys to machines, shows what they used, and revokes them. Run this setup again any time from /setup.'),
+    el('p', {}, 'Your keys are in, and your machine is paired. Grant it a key from the owner page; programs it starts with vp run then use the key without seeing it.'),
     el('div', { class: 'bar actions' }, el('span', { class: 'grow' }), el('a', { class: 'button primary', href: '/' }, 'Open the owner page')));
 }
 
@@ -269,7 +231,7 @@ function setupRender() {
     el('li', { class: (s.done ? 'done' : '') + (s.id === wiz.at ? ' current' : ''), 'aria-current': s.id === wiz.at ? 'step' : null },
       el('button', { type: 'button', disabled: !s.done && s.id !== d.next && s.id !== wiz.at, onclick: () => { wiz.auto = false; wiz.at = s.id; wiz.added = null; setupRender(); } },
         el('span', { class: 'num' }, s.done ? '✓' : String(i + 1)), el('span', {}, STEP_NAMES[s.id])))));
-  const view = { keys: keysStep, network: networkStep, machine: machineStep, request: requestStep, done: doneStep }[wiz.at](d);
+  const view = { keys: keysStep, network: networkStep, machine: machineStep, done: doneStep }[wiz.at](d);
   $('#app').replaceChildren(
     el('div', { class: 'wizard' },
       el('aside', {}, el('p', { class: 'muted small' }, n < 0 ? 'Set up' : `Step ${n + 1} of ${d.steps.length}`), steps),

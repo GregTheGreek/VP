@@ -36,12 +36,12 @@ Copy the pairing line from the setup page.
 - The line has your broker's address, and on a public broker its certificate pin.
 - The line installs VP, which may ask for your password for sudo, and ends with `vp is set up: this is machine laptop`. The setup page then shows the machine as paired.
 - The code works once, only from that machine, for an hour. Run the line yourself, not through an agent, so the code stays out of its transcript.
-- Pairing grants nothing: the machine gets its own token and no key until you grant one in the next step.
+- Pairing grants nothing: the machine gets its own token and no key until you grant one.
 - Already installed: run `vp pair` there instead.
 
 ## 4. Make one request
 
-On the setup page's First request step, grant the key to the machine. Then start Claude Code through VP on the agent machine and send one prompt; the setup page finishes when the broker swaps the real key in.
+On the owner page, grant the key to the machine with Grant. Then start Claude Code through VP on the agent machine and send one prompt; the owner page shows the grant as used once the broker swaps the real key in.
 
 ```sh
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 vp run -- claude

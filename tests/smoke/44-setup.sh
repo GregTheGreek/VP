@@ -33,7 +33,7 @@ wnext() { wapi $wui/api/setup | jq -r .next; }
 wdone() { wapi $wui/api/setup | jq -r '[.steps[] | select(.done) | .id] | join(" ")'; }
 
 check "setup: /setup serves the owner page, and its API wants the owner token" "200 401" "$(curl -s -o /dev/null -w '%{http_code}' $wui/setup) $(curl -s -o /dev/null -w '%{http_code}' $wui/api/setup)"
-check "setup: an unconfigured broker starts at the keys step, with every step open" "keys|keys network machine request|" \
+check "setup: an unconfigured broker starts at the keys step, with every step open" "keys|keys network machine|" \
   "$(wnext)|$(wapi $wui/api/setup | jq -r '[.steps[].id] | join(" ")')|$(wdone)"
 source .state/bao.env
 wz_noop=$(wapi --data-urlencode store=op --data-urlencode OP_SERVICE_ACCOUNT_TOKEN=ops_MOCK-no-cli --data-urlencode VP_OP_VAULT=fixture-mock $wui/api/setup/store)
@@ -88,19 +88,17 @@ check "setup: picking a tailnet peer pairs it at its tailnet addresses, and it l
 check "setup: a second machine under the same name is refused" "409" "$(wcode --data-urlencode name=wizard-laptop $wui/api/setup/machine)"
 check "setup: the machine step waits until the machine enrolls" "machine" "$(wnext)"
 (cd / && "${wz_env[@]}" VP_TOKEN_FILE="$wz/machine-token" VP_CA="$wz/.state/ca/ca.crt" "$wz_vp" enroll "$(jq -r .install <<<"$wm" | grep -oE 'vpe_[0-9a-f]+')" >/dev/null 2>&1)
-check "setup: once it enrolls, the first request is next" "request" "$(wnext)"
-check "setup: the main page's state names the next step too" "request" "$(wapi $wui/api/state | jq -r .setup.next)"
+check "setup: once the machine enrolls, setup is done, with no request step" "|keys network machine" "$(wnext)|$(wdone)"
+check "setup: the main page's state says setup is done too" "" "$(wapi $wui/api/state | jq -r .setup.next)"
 wg=$(wapi -d secret=fixture-openai-api-key -d machine=wizard-laptop -d host=httpbin.org -d header=Authorization -d var=WIZARD_KEY -d 'path=/anything/wizard/*' $wui/api/grant)
 check "setup: the page grants the store's key to the machine" "wizard-laptop" "$(jq -r .machine <<<"$wg")"
 for _ in $(seq 20); do
   wz_out=$(cd / && "${wz_env[@]}" VP_TOKEN_FILE="$wz/machine-token" VP_CA="$wz/.state/ca/ca.crt" "$wz_vp" run -- sh -c 'curl -s -H "Authorization: $WIZARD_KEY" https://httpbin.org/anything/wizard/first' 2>/dev/null)
   [[ -n $wz_out ]] && break; sleep 0.5
 done
-check "setup: the first request through vp arrives with the store's key swapped in, read with no broker.env entry" "MOCK-bao-openai-" \
+check "setup: a request through vp after a grant arrives with the store's key swapped in, read with no broker.env entry" "MOCK-bao-openai-" \
   "$(jq -r '.received.Authorization | @base64d | @base64d' <<<"$wz_out" 2>/dev/null | cut -c1-16)"
-for _ in $(seq 40); do [[ -z $(wnext) ]] && break; sleep 0.25; done
-check "setup: after the first swapped request every step is done" "|keys network machine request" "$(wnext)|$(wdone)"
-check "setup: re-running every step on a set-up broker keeps it set up" "|keys network machine request" \
+check "setup: re-running every step on a set-up broker keeps it set up" "|keys network machine" \
   "$(wapi -X POST $wui/api/setup/network >/dev/null; wnext)|$(wdone)"
 check "setup: an installer-set store can't be changed from the page" "409" \
   "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ui_tok" --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode VAULT_TOKEN=x --data-urlencode VP_VAULT_MOUNT=secret $ui/api/setup/store)"
