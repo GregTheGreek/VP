@@ -4,7 +4,10 @@ repo=${VP_RELEASE_REPO:-GregTheGreek/VP}
 site=${VP_RELEASE_SITE:-https://github.com/$repo/releases}
 release_keys='sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIKJqyOoezJuW9aZSGKmNKkn6GObtU5BqhRfccsK2I5vjAAAABHNzaDo=
 sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIC/iTJAJm6PefJfrfQAarH0dICwX7duma6KjZ9iqqfVkAAAABHNzaDo='
-again="curl -fsSL https://raw.githubusercontent.com/$repo/main/install/get.sh | sh -s --"
+case $repo in
+GregTheGreek/VP) again="curl -fsSL https://vp.gregthegreek.com/install | sh -s --" ;;
+*) again="curl -fsSL https://raw.githubusercontent.com/$repo/main/install/get.sh | sh -s --" ;;
+esac
 
 main() {
   bold= reset=

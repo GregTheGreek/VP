@@ -16,7 +16,7 @@ Enter secrets only at hidden prompts in your own terminal, never in agent chat.
 Run this in the broker's terminal, so the real key stays off the agent machine; it downloads the newest signed release, then opens the setup page.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh
+curl -fsSL https://vp.gregthegreek.com/install | sh
 ```
 
 **Options**
@@ -56,7 +56,7 @@ CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 vp run -- claude
 
 ## Install options
 
-Options go after `sh -s --` in the install line, for example `curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh -s -- --key anthropic`.
+Options go after `sh -s --` in the install line, for example `curl -fsSL https://vp.gregthegreek.com/install | sh -s -- --key anthropic`.
 
 **Options**
 

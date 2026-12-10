@@ -9,7 +9,7 @@ Two kinds of machine: one **broker**, which holds the vault and runs the proxy, 
 On a Mac (macOS 11 or later) or on Linux with systemd (x86_64 or aarch64), with Tailscale connected:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh
+curl -fsSL https://vp.gregthegreek.com/install | sh
 ```
 
 Options go after `sh -s --`, for example `… | sh -s -- --stay-awake`. To upgrade, run the same line again. `VP_VERSION=X.Y.Z` immediately before `sh` installs that release instead of the newest. `install/get.sh` needs `curl` and `ssh-keygen`, and no GitHub account. It downloads the manifest of the newest release of this repository, checks its signature against the release keys it carries, downloads the installer, the proxy template and the builds for this computer, checks each file's SHA-256 against the manifest, and runs the installer with `--dist`. Nothing is compiled. [`../release/README.md`](../release/README.md#publishsh-and-the-signed-manifest) describes the manifest and what an install trusts, and [`../SECURITY.md`](../SECURITY.md) has the release keys' fingerprints.
@@ -169,7 +169,7 @@ sudo chown -R vp:vp /var/lib/vp && sudo systemctl start vp-proxy vp
 
 ### Automatic updates
 
-Off by default; nothing updates a broker whose owner hasn't turned them on. They are available on a broker installed with the install line (`curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh`) or the Mac installer package, which pin the release keys and the release site in `/etc/vp/update/` (`release.pub`, `site`). A broker installed from a clone has nothing pinned, and `vp update on` says so.
+Off by default; nothing updates a broker whose owner hasn't turned them on. They are available on a broker installed with the install line (`curl -fsSL https://vp.gregthegreek.com/install | sh`) or the Mac installer package, which pin the release keys and the release site in `/etc/vp/update/` (`release.pub`, `site`). A broker installed from a clone has nothing pinned, and `vp update on` says so.
 
 | Command (on the broker) | Does |
 | --- | --- |
@@ -352,7 +352,7 @@ Set `VP_INSTALLER=pkg` to run it from the signed Mac installer's postinstall: it
 
 ### get.sh (the install line)
 
-Environment: `VP_VERSION` (a release instead of the newest), `VP_RELEASE_REPO` (another repository) and `VP_RELEASE_SITE` (another release site with GitHub's `latest/download/` and `download/vX.Y.Z/` layout; plain HTTP only on loopback, for tests). It downloads the machine clients and this computer's broker build and iron-proxy, and passes the release keys, the site and the manifest to the installer (`VP_UPDATE_PIN`, `VP_UPDATE_SITE`, `VP_UPDATE_MANIFEST`), which keeps them in `/etc/vp/update/` for `update.sh`. Piped into `sh`, its stdin is the script itself, so the installer's questions are read from `/dev/tty`.
+`https://vp.gregthegreek.com/install` answers with a redirect to `install/get.sh` on `main`, so the script runs from `main` and installs the newest signed release. Keep `-fsSL`: `-f` makes curl fail on an error page instead of piping it into `sh`, and `-L` follows the redirect. Environment: `VP_VERSION` (a release instead of the newest), `VP_RELEASE_REPO` (another repository) and `VP_RELEASE_SITE` (another release site with GitHub's `latest/download/` and `download/vX.Y.Z/` layout; plain HTTP only on loopback, for tests). It downloads the machine clients and this computer's broker build and iron-proxy, and passes the release keys, the site and the manifest to the installer (`VP_UPDATE_PIN`, `VP_UPDATE_SITE`, `VP_UPDATE_MANIFEST`), which keeps them in `/etc/vp/update/` for `update.sh`. Piped into `sh`, its stdin is the script itself, so the installer's questions are read from `/dev/tty`.
 
 ### build-dist.sh
 

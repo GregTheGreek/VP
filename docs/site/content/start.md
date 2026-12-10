@@ -12,7 +12,7 @@ Install VP, finish its setup page, pair one machine and make one request with th
 Run this in the broker's terminal, so the real key stays off the agent machine; it downloads the newest signed release, then opens the setup page on a Mac or prints its link on Linux.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh
+curl -fsSL https://vp.gregthegreek.com/install | sh
 ```
 
 **Options**

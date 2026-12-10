@@ -12,7 +12,7 @@ if [[ -f /etc/vp/update/args ]]; then
 fi
 chmod 755 "$release"/install/*.sh
 VP_INSTALLER=pkg VP_UPDATE_PIN="$(cat "$here/release.pub")" VP_UPDATE_SITE="$site" \
-  VP_UPDATE_MANIFEST="$here/release.info" VP_AGAIN="curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh -s --" \
+  VP_UPDATE_MANIFEST="$here/release.info" VP_AGAIN="curl -fsSL https://vp.gregthegreek.com/install | sh -s --" \
   "$release/install/broker-macos.sh" --dist "$release/dist" --yes ${args[@]+"${args[@]}"} </dev/null
 
 user=$(stat -f %Su /dev/console)

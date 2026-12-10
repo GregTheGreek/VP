@@ -25,7 +25,7 @@ proto() { case $(site) in http://127.0.0.1:* | http://localhost:*) echo '=http,h
 pinned() { [[ -s $conf/release.pub && -s $conf/site ]]; }
 auto() { [[ $(cat "$conf/auto" 2>/dev/null) == on ]]; }
 get() { curl -sSL --proto "$(proto)" --proto-redir "$(proto)" "$@"; }
-again() { echo "curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh"; }
+again() { echo "curl -fsSL https://vp.gregthegreek.com/install | sh"; }
 reminders() { [[ $(cat "$conf/reminders" 2>/dev/null) != off ]]; }
 installed() { awk -v f="${1:-1}" '{ print $f }' "$conf/installed" 2>/dev/null; }
 st() { awk -F'\t' -v k="$1" '$1 == k { print $2; exit }' "$work/status" 2>/dev/null; }

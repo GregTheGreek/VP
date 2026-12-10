@@ -24,7 +24,7 @@ while [[ $# -gt 0 ]]; do
   *)
     cat >&2 <<'EOF'
 or, without a clone (install/get.sh):
-  curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh
+  curl -fsSL https://vp.gregthegreek.com/install | sh
 
   [--network auto|tailnet|public|private|local] [--ip ADDR] [--no-tailnet [--bind ADDR]] [--owner LOGIN] [--ui-url URL]
                      as on Linux (install/broker.sh)
@@ -53,7 +53,7 @@ sudo -v -p "Password for $(id -un) (to install the broker's services): "
 labels="vp.proxy vp.serve vp.backup vp.awake"
 if git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then again=$repo/install/broker.sh
 elif [[ -n ${VP_AGAIN:-} ]]; then again=$VP_AGAIN
-else again="curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh -s --"; fi
+else again="curl -fsSL https://vp.gregthegreek.com/install | sh -s --"; fi
 plist() { echo "/Library/LaunchDaemons/$1.plist"; }
 
 ts=
@@ -201,7 +201,7 @@ env_get() { sudo sed -n "s/^$1=//p" /etc/vp/broker.env 2>/dev/null | tail -1 | t
 
 if [[ $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then arch=arm64; else arch=x86_64; fi
 sums=$repo/install/broker-builds.sha256
-[[ -n $dist ]] || { echo "a Mac doesn't build vp from a checkout: install the newest release (curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh), or pass --dist DIR with builds from install/release.sh on Linux" >&2; exit 1; }
+[[ -n $dist ]] || { echo "a Mac doesn't build vp from a checkout: install the newest release (curl -fsSL https://vp.gregthegreek.com/install | sh), or pass --dist DIR with builds from install/release.sh on Linux" >&2; exit 1; }
 want=$(awk '$1 == "key" { print $2 }' "$sums" 2>/dev/null)
 [[ -n $want ]] || { echo "$sums is missing: install/release.sh writes it next to the builds" >&2; exit 1; }
 for f in vp-linux-x86_64 vp-linux-aarch64 vp-darwin-arm64 vp-darwin-x86_64 "vp-broker-darwin-$arch" "iron-proxy-darwin-$arch"; do

@@ -7,7 +7,7 @@ The [first request](/start) uses the plain install line and the setup page. Ever
 Options go after `sh -s --`, for example to paste the key at a hidden prompt during the install.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh -s -- --key anthropic
+curl -fsSL https://vp.gregthegreek.com/install | sh -s -- --key anthropic
 ```
 
 **Options**

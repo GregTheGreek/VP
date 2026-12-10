@@ -21,7 +21,7 @@ VP takes [iron-proxy](https://github.com/paradigmxyz/iron-proxy), an open-source
 Install it in your broker's terminal (an always-on Mac or Linux computer you own, not the one your agents run on). The line downloads the newest signed release from this repository, then opens a setup page that walks you through the rest (on Linux it prints the page's link):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh | sh
+curl -fsSL https://vp.gregthegreek.com/install | sh
 ```
 
 Or let your coding agent guide you. Paste this prompt into Claude Code, Codex or another agent on the computer your agents run on:

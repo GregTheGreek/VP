@@ -72,7 +72,7 @@ version <the version in Cargo.toml>
 
 A release asset has the base name of its manifest path. `install/get.sh` and `install/update.sh` read `releases/latest/download/manifest` (or `releases/download/vX.Y.Z/manifest`), check the signature against the pinned release keys, then download each file they need from `releases/download/v<version>/` and check its SHA-256 against the manifest. A file GitHub serves that the manifest doesn't list with that checksum is never installed.
 
-**What an install trusts.** The release YubiKeys for the files, and GitHub for the first copy of `install/get.sh`, which carries their public keys. After the first install a broker keeps the keys in `/etc/vp/update/release.pub` and accepts only releases one of them signed. The fingerprints are in [SECURITY.md](../SECURITY.md). Verifying a security-key signature needs OpenSSH 8.2 or later on the broker.
+**What an install trusts.** The release YubiKeys for the files, and GitHub and the `vp-testers` Cloudflare Worker for the first copy of `install/get.sh`, which carries their public keys: `https://vp.gregthegreek.com/install` redirects to `install/get.sh` on `main`. To skip the Worker, fetch `https://raw.githubusercontent.com/GregTheGreek/VP/main/install/get.sh` directly. After the first install a broker keeps the keys in `/etc/vp/update/release.pub` and accepts only releases one of them signed. The fingerprints are in [SECURITY.md](../SECURITY.md). Verifying a security-key signature needs OpenSSH 8.2 or later on the broker.
 
 ## Signed Mac installer
 
