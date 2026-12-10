@@ -19,6 +19,11 @@ export default {
       headers.set('Location', url.href)
       return new Response(null, { status: 308, headers })
     }
+    if (url.pathname === '/next' || url.pathname.startsWith('/next/')) {
+      url.pathname = url.pathname.slice('/next'.length) || '/'
+      headers.set('Location', url.href)
+      return new Response(null, { status: 308, headers })
+    }
     const assetRequest = new Request(request)
     assetRequest.headers.delete('Authorization')
     const asset = await env.ASSETS.fetch(assetRequest)

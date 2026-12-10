@@ -4,7 +4,7 @@ set -euo pipefail
 site=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 repo=$(git -C "$site" rev-parse --show-toplevel)
 origin=${DOCS_ORIGIN:-https://docs.vp.gregthegreek.com}
-next_ref=$(git -C "$repo" rev-parse --verify "${DOCS_NEXT_REF:-HEAD}^{commit}")
+latest_ref=$(git -C "$repo" rev-parse --verify "${DOCS_LATEST_REF:-HEAD}^{commit}")
 out="$site/dist/site"
 work=$(mktemp -d)
 
@@ -22,24 +22,18 @@ while read -r tag; do
     tags+=("$tag")
   fi
 done < <(git -C "$repo" tag --list 'v*' --sort=-v:refname)
-latest=${tags[0]:-}
 
 versions=$(
   {
-    [[ -n $latest ]] && jq -n --arg text "$latest (latest)" --arg link "$origin/" '{$text, $link}'
-    for tag in "${tags[@]:1}"; do jq -n --arg text "$tag" --arg link "$origin/$tag/" '{$text, $link}'; done
-    jq -n --arg text 'next (main)' --arg link "$origin/next/" '{$text, $link}'
+    jq -n --arg text 'latest (main)' --arg link "$origin/" '{$text, $link}'
+    for tag in "${tags[@]}"; do jq -n --arg text "$tag" --arg link "$origin/$tag/" '{$text, $link}'; done
   } | jq -sc .
 )
 
-latest_link="[Read the docs for the latest release]($origin/)"
-next_banner="Unreleased: these docs follow \`main\` and may describe features no release has yet. $latest_link"
-old_banner="You are reading the docs for an older release. $latest_link"
-[[ -n $latest ]] || next_banner='Unreleased: these docs follow `main`, and vp has no release with versioned docs yet.'
-
 build() {
   local ref=$1 base=$2 label=$3 banner=$4
-  local tree="$work/$(git -C "$repo" rev-parse --short=12 "$ref^{commit}")"
+  local tree
+  tree="$work/$(git -C "$repo" rev-parse --short=12 "$ref^{commit}")"
   if [[ ! -d $tree ]]; then
     git -C "$repo" worktree add --detach --quiet "$tree" "$ref"
     (cd "$tree/docs/site" && npm ci --ignore-scripts --no-fund --no-audit --loglevel=error)
@@ -50,17 +44,8 @@ build() {
 }
 
 rm -rf "$out"
-if [[ -n $latest ]]; then
-  build "$latest" '' "$latest (latest)" ''
-else
-  build "$next_ref" '' 'next (main)' "$next_banner"
-fi
-build "$next_ref" /next 'next (main)' "$next_banner"
+build "$latest_ref" '' 'latest (main)' ''
 for tag in "${tags[@]}"; do
-  if [[ $tag == "$latest" ]]; then
-    build "$tag" "/$tag" "$tag (latest)" ''
-  else
-    build "$tag" "/$tag" "$tag" "$old_banner"
-  fi
+  build "$tag" "/$tag" "$tag" "These are the docs as released in $tag. [Read the latest docs]($origin/)"
 done
-echo "docs: built root ($([[ -n $latest ]] && echo "$latest" || echo next)), next and ${#tags[@]} release version(s) into dist/site"
+echo "docs: built latest (main) at the root and ${#tags[@]} release version(s) into dist/site"

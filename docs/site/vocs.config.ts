@@ -5,6 +5,12 @@ const version = process.env.DOCS_VERSION
 const versions = JSON.parse(process.env.DOCS_VERSIONS ?? '[]')
 const banner = process.env.DOCS_BANNER
 const switchVersionsInPlace = `document.addEventListener('click', event => {
+  const skip = event.target.closest?.('a[href$="#vocs-content"]')
+  if (skip) {
+    event.preventDefault()
+    location.hash = 'vocs-content'
+    return
+  }
   const link = event.target.closest?.('a[target="_blank"]')
   if (!link || link.origin !== location.origin || event.metaKey || event.ctrlKey || event.shiftKey) return
   event.preventDefault()

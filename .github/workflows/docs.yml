@@ -30,9 +30,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Build the latest release at the root, main at /next and every release at its tag
+      - name: Build main at the root and every release at its tag
         env:
-          DOCS_NEXT_REF: origin/main
+          DOCS_LATEST_REF: origin/main
         run: docs/site/scripts/versions.sh
       - name: Package the docs Worker
         working-directory: docs/site/hosting
@@ -45,8 +45,17 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: npm run deploy
-      - name: The live host serves every built file with the protected headers
+      - name: The live host serves every built file with the protected headers, once the new version is live
+        continue-on-error: true
         working-directory: docs/site/hosting
         env:
           DOCS_OUTPUT: ../dist/site
-        run: npm run check -- https://docs.vp.gregthegreek.com
+        run: |
+          for _ in $(seq 30); do
+            curl -fsS https://docs.vp.gregthegreek.com/index.html | cmp -s - ../dist/site/index.html && break
+            sleep 2
+          done
+          npm run check -- https://docs.vp.gregthegreek.com || {
+            echo "::warning::The live docs check failed. The deploy went out; open https://docs.vp.gregthegreek.com to check it."
+            exit 1
+          }

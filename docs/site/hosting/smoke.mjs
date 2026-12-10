@@ -48,6 +48,13 @@ for (const path of ['/', '/start', '/grants', '/integrations', '/security', '/he
   protectedHeaders(response)
   await response.arrayBuffer()
 }
+for (const [alias, target] of [['/next', '/'], ['/next/', '/'], ['/next/grants?from=old#limits', '/grants?from=old']]) {
+  const response = await fetch(new URL(alias, base), { redirect: 'manual' })
+  assert.equal(response.status, 308, `Alias: ${alias}`)
+  assert.equal(response.headers.get('location'), new URL(target, base).href, `Alias keeps path and query: ${alias}`)
+  protectedHeaders(response)
+  await response.arrayBuffer()
+}
 if (base.hostname === 'docs.vp.gregthegreek.com') {
   for (const path of ['/', '/grants?from=old&label=a%20b', '/start.md', '/assets/not-a-file.js']) {
     const destination = new URL(path, base)
