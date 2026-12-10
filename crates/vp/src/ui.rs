@@ -245,6 +245,7 @@ fn handle(
         ("POST", "/api/machine") => machine_from(ctx, &String::from_utf8_lossy(&body), listen),
         ("POST", "/api/machine/code") => code_from(ctx, &String::from_utf8_lossy(&body), listen),
         ("GET", "/api/setup") => answer(crate::setup::state(ctx, listen)),
+        ("POST", "/api/store/switch") => store_switch(&String::from_utf8_lossy(&body)),
         ("POST", "/api/setup/store") => answer(crate::setup::save_store(ctx, &String::from_utf8_lossy(&body))),
         ("POST", "/api/setup/network") => answer(crate::setup::network_seen(ctx)),
         ("POST", "/api/setup/machine") => answer(crate::setup::machine(ctx, &String::from_utf8_lossy(&body), listen)),
@@ -743,6 +744,44 @@ fn oauth_paste(ctx: &Ctx, body: &str) -> Resp {
         (200, msg) => json(200, format!("{{\"ok\":true,\"message\":{}}}", js(&msg))),
         (status, msg) => err(status, &msg),
     }
+}
+
+fn store_switch(body: &str) -> Resp {
+    let f = form(body);
+    let field = |k: &str| {
+        f.iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.trim().to_string())
+            .unwrap_or_default()
+    };
+    let Some(st) = crate::store::by_scheme(&field("store")).filter(|s| s.configured().is_some())
+    else {
+        return err(400, "pick a connected password manager");
+    };
+    let mut args = vec!["store", "switch", st.scheme()];
+    let vault = field("vault");
+    if st.scheme() == "op" && !vault.is_empty() {
+        args.extend(["--vault", &vault]);
+    }
+    if field("dry_run") == "1" {
+        args.push("--dry-run");
+    }
+    let out = match std::env::current_exe()
+        .and_then(|exe| std::process::Command::new(exe).args(&args).output())
+    {
+        Ok(out) => out,
+        Err(e) => return err(500, &e.to_string()),
+    };
+    if !out.status.success() {
+        let e = String::from_utf8_lossy(&out.stderr);
+        return err(400, e.trim().trim_start_matches("vp: "));
+    }
+    let lines: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(js)
+        .collect();
+    eprintln!("vp serve: owner page: {}", args.join(" "));
+    json(200, format!("{{\"lines\":[{}]}}", lines.join(",")))
 }
 
 fn secret_from(ctx: &Ctx, body: &str) -> Resp {

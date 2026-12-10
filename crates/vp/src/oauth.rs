@@ -1715,12 +1715,12 @@ fn no_secret_in(to: &dyn Store) -> Res<()> {
 pub fn pending_moves(ctx: &Ctx, to: &dyn Store) -> Res<Vec<String>> {
     let mut out = vec![];
     for c in conns(ctx)? {
-        if !c.auth.is_empty() && c.item().is_some_and(|(s, _)| s.scheme() != to.scheme()) {
+        if !c.auth.is_empty() && c.item().is_some_and(|(s, i)| !store::settled(s, i, to)) {
             no_secret_in(to)
                 .map_err(|e| format!("connection {} has a client secret: {e}", c.name))?;
         }
         match c.item() {
-            Some((s, _)) if s.scheme() == to.scheme() => {}
+            Some((s, i)) if store::settled(s, i, to) => {}
             Some((s, _)) if pending_path(ctx, &c.name).exists() => {
                 return Err(format!(
                     "connection {}: renewed tokens still wait on the broker's disk for {}; try again once vp serve saved them",
@@ -1770,7 +1770,7 @@ fn copy_all(ctx: &Ctx, to: &dyn Store, all: &mut [Conn], created: &mut Vec<Strin
         let Some((from, item)) = c.item().map(|(s, i)| (s, i.to_string())) else {
             continue;
         };
-        if from.scheme() == to.scheme() {
+        if store::settled(from, &item, to) {
             continue;
         }
         let access = read_owned(from, &item, "credential")?;

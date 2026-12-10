@@ -14,6 +14,12 @@ pub trait Store: Sync {
     fn configured(&self) -> Option<String>;
     fn check(&self) -> Res<()>;
     fn list(&self) -> Res<Vec<(String, String)>>;
+    fn elsewhere<'a>(&self, _reference: &'a str) -> Option<&'a str> {
+        None
+    }
+    fn list_place(&self, _place: &str) -> Res<Vec<(String, String)>> {
+        self.list()
+    }
     fn check_reference(&self, reference: &str) -> Res<()> {
         if reference.is_empty() {
             Err(format!("an empty {} reference", self.name()))
@@ -192,6 +198,20 @@ pub fn of_source(source: &str) -> Option<(&'static dyn Store, &str)> {
 
 pub fn source(store: &dyn Store, reference: &str) -> String {
     format!("{}:{reference}", store.scheme())
+}
+
+pub fn settled(st: &dyn Store, reference: &str, to: &dyn Store) -> bool {
+    st.scheme() == to.scheme() && to.elsewhere(reference).is_none()
+}
+
+pub fn save_setting(key: &str, value: &str) -> Res<()> {
+    let mut lines: Vec<String> = saved_settings()
+        .into_iter()
+        .filter(|(k, _)| k != key)
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    lines.push(format!("{key}={value}"));
+    write_private(&settings_file(), &(lines.join("\n") + "\n"))
 }
 
 pub fn names(src: &str, store: &dyn Store, reference: &str) -> bool {
@@ -433,17 +453,18 @@ fn match_key(readable: &str) -> &str {
 }
 
 pub fn switch(ctx: &Ctx, args: &[&str]) -> Res<()> {
-    let usage = "usage: vp store switch <SCHEME> [--map NAME=REF]... [--dry-run]";
+    let usage = "usage: vp store switch <SCHEME> [--vault VAULT] [--map NAME=REF]... [--dry-run]";
     let (to, rest) = args.split_first().ok_or(usage)?;
     let to = by_scheme(to).ok_or(format!("unknown store {to}"))?;
-    let label = to
-        .configured()
-        .ok_or(format!("{} is not connected on this broker", to.name()))?;
-    let (mut maps, mut dry) = (vec![], false);
+    let (mut maps, mut dry, mut vault) = (vec![], false, None);
     let mut it = rest.iter();
     while let Some(f) = it.next() {
         match *f {
             "--dry-run" => dry = true,
+            "--vault" if to.scheme() == "op" => {
+                let v = it.next().ok_or(usage)?;
+                vault = op::move_to_vault(v)?.then_some(*v);
+            }
             "--map" => {
                 let (n, r) = it.next().and_then(|m| m.split_once('=')).ok_or(usage)?;
                 to.check_reference(r)?;
@@ -452,7 +473,11 @@ pub fn switch(ctx: &Ctx, args: &[&str]) -> Res<()> {
             _ => return Err(usage.into()),
         }
     }
+    let label = to
+        .configured()
+        .ok_or(format!("{} is not connected on this broker", to.name()))?;
     let target = to.list()?;
+    let mut places: Vec<(String, Vec<(String, String)>)> = vec![];
     let owned = crate::oauth::owned_secrets(ctx)?;
     let mut secrets = ctx.secrets()?;
     let (mut moves, mut missing, mut local) = (vec![], vec![], vec![]);
@@ -487,16 +512,27 @@ pub fn switch(ctx: &Ctx, args: &[&str]) -> Res<()> {
         let Some((from, r)) = of_source(underlying) else {
             continue;
         };
-        if from.scheme() == to.scheme() || !from.switchable() {
+        if settled(from, r, to) || !from.switchable() {
             continue;
         }
         let new = match maps.iter().find(|(n, _)| *n == s.name) {
             Some((_, r)) => Some(r.clone()),
             None => {
                 let (item, field) = from.split_field(r).map_or((r, None), |(i, f)| (i, Some(f)));
-                let key = cached_list(from)
-                    .ok()
-                    .and_then(|l| l.into_iter().find(|(x, _)| x == item));
+                let listing = match from.elsewhere(r) {
+                    Some(place) => {
+                        if !places.iter().any(|(p, _)| p == place) {
+                            let l = from.list_place(place).map_err(|e| format!("{} can't list {place}, where secret {} is, to match it by name: {e}\nName its new field with --map {}=REF. Nothing changed.", from.name(), s.name, s.name))?;
+                            places.push((place.to_string(), l));
+                        }
+                        places
+                            .iter()
+                            .find(|(p, _)| p == place)
+                            .map(|(_, l)| l.clone())
+                    }
+                    None => cached_list(from).ok(),
+                };
+                let key = listing.and_then(|l| l.into_iter().find(|(x, _)| x == item));
                 let key = key.map(|(_, n)| field.map_or(n.clone(), |f| format!("{n} › {f}")));
                 key.and_then(|k| {
                     let k = match_key(&k);
@@ -528,7 +564,7 @@ pub fn switch(ctx: &Ctx, args: &[&str]) -> Res<()> {
     }
     if !missing.is_empty() {
         return Err(format!(
-            "{} has no field matching {}. Add them there (a key kept on this broker goes in an item named like its secret, with one field), or name one with --map NAME=REF (`vp store list {}`). Nothing changed.",
+            "{} ({label}) has no field matching {}. Add them there (a key kept on this broker goes in an item named like its secret, with one field), or name one with --map NAME=REF (`vp store list {}`). Nothing changed.",
             to.name(),
             missing.join(", "),
             to.scheme()
@@ -560,6 +596,9 @@ pub fn switch(ctx: &Ctx, args: &[&str]) -> Res<()> {
     }
     ctx.save_secrets(&secrets)?;
     set_active(ctx, to)?;
+    if let Some(v) = vault {
+        save_setting("VP_OP_VAULT", v)?;
+    }
     ctx.apply(true).map_err(|e| format!("{e}\nThe old store items are kept until a reload succeeds: run `vp store switch {}` again then, and it deletes them.", to.scheme()))?;
     crate::oauth::collect_old(ctx)?;
     for (name, old) in &local {

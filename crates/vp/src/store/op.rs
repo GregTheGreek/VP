@@ -9,8 +9,36 @@ pub const OP_TAG: &str = "vp-oauth";
 
 pub struct OnePassword;
 
+static NEW_VAULT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 fn vault() -> Option<String> {
-    crate::store::setting("VP_OP_VAULT")
+    NEW_VAULT
+        .get()
+        .cloned()
+        .or_else(|| crate::store::setting("VP_OP_VAULT"))
+}
+
+pub fn move_to_vault(new: &str) -> Res<bool> {
+    if new.is_empty() || new.contains('/') || new.contains(char::is_control) {
+        return Err(format!("invalid vault {new:?}: name it without '/'"));
+    }
+    let current = vault().unwrap_or_default();
+    if current == new {
+        return Ok(false);
+    }
+    if std::env::var_os("VP_OP_VAULT").is_some() {
+        return Err(format!(
+            "VP_OP_VAULT is {current} in /etc/vp/broker.env, set by the installer: change it with the install line and --store op, then run `vp store switch op` to move everything into {new}"
+        ));
+    }
+    NEW_VAULT
+        .set(new.to_string())
+        .map_err(|_| "the vault is already chosen")?;
+    Ok(true)
+}
+
+fn vault_of(reference: &str) -> Option<&str> {
+    reference.strip_prefix("op://")?.split('/').next()
 }
 
 impl Store for OnePassword {
@@ -48,6 +76,13 @@ impl Store for OnePassword {
             .filter_map(|v| v.get("name").and_then(crate::tailscale::Json::str))
             .map(|n| (n.to_string(), n.to_string()))
             .collect())
+    }
+    fn elsewhere<'a>(&self, reference: &'a str) -> Option<&'a str> {
+        let place = vault_of(reference)?;
+        (!vault().is_some_and(|v| v.eq_ignore_ascii_case(place))).then_some(place)
+    }
+    fn list_place(&self, place: &str) -> Res<Vec<(String, String)>> {
+        references(place, false)
     }
     fn check_reference(&self, reference: &str) -> Res<()> {
         if reference.starts_with("op://") && reference.len() > 5 {

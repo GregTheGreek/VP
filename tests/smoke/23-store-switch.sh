@@ -73,6 +73,30 @@ check "store switch B -> 1Password: back where it started, tokens in a 1Password
   "$($vp secret list | awk -F'\t' '$1 == "sw-openai" {print $2}') $(sw_item | cut -c1-18)"
 check "store switch: renews from 1Password again" "refreshed" "$($vp connect refresh gh-sw 2>&1 | grep -o refreshed)"
 
+[[ ${VP_REAL_OP:-} == 1 ]] || {
+  settings=.state/setup/stores.env
+  kept_settings=$(cat "$settings" 2>/dev/null || true)
+  mkdir -p .state/setup && printf 'VP_OP_VAULT=fixture-mock\n' >>"$settings"
+  op_vault_items() { jq -r "select(.title == \"vp-oauth-gh-sw\") | .vault.name" .fake-op/items/*.json 2>/dev/null | sort | paste -sd' ' -; }
+  check "store switch --vault: a vault the installer set is refused, nothing changes" "1 fixture-mock" \
+    "$($vp store switch op --vault fixture-next 2>&1 | grep -c 'install line') $(op_vault_items)"
+  out=$(env -u VP_OP_VAULT $vp store switch op --vault fixture-next 2>&1)
+  check "store switch --vault: 1Password secrets move to the new vault by item and field, the connection with them" \
+    "switched to 1Password (fixture-next)|op:op://fixture-next/OpenAI/credential|op:op://fixture-next/Prod DB/password|op://fixture-next/|fixture-next|VP_OP_VAULT=fixture-next" \
+    "$(grep -o '^switched to 1Password (fixture-next)' <<<"$out" || echo "$out" | tail -1)|$($vp secret list | awk -F'\t' '$1 == "sw-openai" || $1 == "sw-db" {print $2}' | paste -sd'|')|$(sw_item | cut -c1-18)|$(op_vault_items)|$(grep '^VP_OP_VAULT=' "$settings")"
+  check "store switch --vault: the connection renews in the new vault" "refreshed" "$(env -u VP_OP_VAULT $vp connect refresh gh-sw 2>&1 | grep -o refreshed)"
+  out=$(env -u VP_OP_VAULT $vp store switch op 2>&1)
+  check "store switch: run again, nothing is left in the old vault" "switched to 1Password (fixture-next): 0 secret(s) and 0 connection(s) moved" "$(grep -o '^switched.*connection(s) moved' <<<"$out")"
+  out=$(env -u VP_OP_VAULT $vp store switch op --vault fixture-mock 2>&1)
+  check "store switch --vault: back to the first vault" "switched op:op://fixture-mock/OpenAI/credential fixture-mock" \
+    "$(grep -o '^switched' <<<"$out") $($vp secret list | awk -F'\t' '$1 == "sw-openai" {print $2}') $(op_vault_items)"
+  if [[ $kept_settings ]]; then printf '%s\n' "$kept_settings" >"$settings"; else rm -f "$settings"; fi
+}
+page_switch() { curl -s -H "Authorization: Bearer $(cat .state/ui-token)" --data-urlencode "store=$1" --data-urlencode "vault=$2" --data-urlencode "dry_run=$3" http://127.0.0.1:9095/api/store/switch; }
+check "ui: the page previews a switch to another store, and nothing changes" "secret sw-openai: op://fixture-mock/OpenAI/credential -> fakea:OpenAI/credential|connection gh-sw: its tokens move into a new Fake store A item|dry run: nothing changed op:op://fixture-mock/OpenAI/credential" \
+  "$(page_switch fakea '' 1 | jq -r '.lines[] | select(startswith("secret sw-openai") or startswith("connection gh-sw") or startswith("dry run"))' | paste -sd'|') $($vp secret list | awk -F'\t' '$1 == "sw-openai" {print $2}')"
+[[ ${VP_REAL_OP:-} == 1 ]] || check "ui: the page refuses a new vault for a 1Password the installer set" "1" "$(page_switch op fixture-next '' | jq -r .error | grep -c 'install line')"
+
 if [[ ${VP_REAL_BWS:-} == 1 ]]; then
   bws_fields=$($vp store list bws 2>/dev/null)
   bws_a=$(awk -F'\t' '$2 == "VP_TESTING › ANTHROPIC_API_KEY" {sub(/^bws:/, "", $1); print $1}' <<<"$bws_fields")

@@ -23,10 +23,11 @@ pub(crate) const USAGE: &str = "usage:
   vp store places <SCHEME>    the vaults, projects, mounts or region the store's credentials reach,
                               which the setup page fills in by itself
   vp store use <SCHEME>       where vp connect keeps new OAuth tokens (default op, 1Password)
-  vp store switch <SCHEME> [--map NAME=REF]... [--dry-run]
+  vp store switch <SCHEME> [--vault VAULT] [--map NAME=REF]... [--dry-run]
                               move every secret and OAuth connection to that store while vp
                               serve runs; grants, placeholders and machines stay as they are. A key
-                              still kept on this broker moves to the item named like its secret
+                              still kept on this broker moves to the item named like its secret;
+                              1Password: into VAULT (saved as VP_OP_VAULT), default VP_OP_VAULT
   vp machine add <name> <ip[,ip...] | any>   the machine's tailnet IPs (or CIDRs), or any address
                               (with --no-tailnet: its token alone identifies it); prints a one-time
                               enrollment code (1h) that the machine trades for its own token

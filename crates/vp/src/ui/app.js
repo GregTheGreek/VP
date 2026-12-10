@@ -609,6 +609,46 @@ function oauthPaste(waiting) {
     el('button', { type: 'submit', class: 'primary' }, 'Finish sign-in')),
   err);
 }
+function storeSwitch() {
+  const now = stores().find((s) => s.active) || stores()[0];
+  const opVault = (stores().find((s) => s.scheme === 'op') || {}).label || '';
+  const sw = view.storeSwitch || (view.storeSwitch = { scheme: now.scheme, vault: opVault, preview: null, error: '', busy: false });
+  const to = stores().find((s) => s.scheme === sw.scheme) || now;
+  const target = () => to.scheme + '|' + (to.scheme === 'op' ? sw.vault.trim() : '');
+  const run = async () => {
+    const dry = !sw.preview || sw.preview.target !== target();
+    sw.error = '';
+    sw.busy = true;
+    render();
+    try {
+      const r = await post('/api/store/switch', new URLSearchParams({ store: to.scheme, vault: to.scheme === 'op' ? sw.vault.trim() : '', dry_run: dry ? '1' : '' }));
+      if (dry) sw.preview = { target: target(), lines: r.lines.filter((l) => !l.startsWith('dry run')) };
+      else {
+        view.storeSwitch = null;
+        toast(r.lines[r.lines.length - 1] || 'Switched');
+        await load();
+      }
+    } catch (e) {
+      sw.preview = null;
+      if (e.message !== 'unauthorized') sw.error = e.message;
+    }
+    sw.busy = false;
+    render();
+  };
+  const ready = sw.preview && sw.preview.target === target();
+  const pick = el('select', { name: 'store', 'data-key': 'switch-store', disabled: sw.busy, onchange: (ev) => { sw.scheme = ev.target.value; sw.error = ''; render(); } },
+    stores().map((s) => el('option', { value: s.scheme, selected: s.scheme === to.scheme }, s.name + (s.active ? ' (active)' : ''))));
+  const vault = to.scheme === 'op' ? el('label', { class: 'field grow' }, 'Vault',
+    el('input', { name: 'vault', spellcheck: 'false', required: true, value: sw.vault, 'data-key': 'switch-vault', disabled: sw.busy, oninput: (ev) => { sw.vault = ev.target.value; } })) : null;
+  return el('form', { class: 'card panelbox', autocomplete: 'off', onsubmit: (ev) => { ev.preventDefault(); run(); } },
+    el('p', { class: 'muted small' }, `Password manager: ${now.name}${now.label ? ' (' + now.label + ')' : ''}. Switching moves every secret and OAuth connection into the one you pick, matching each by its item and field names; grants, placeholders and machines stay as they are. `,
+      el('a', { href: '/setup' }, 'Connect another password manager'), '.'),
+    el('div', { class: 'form-row' },
+      el('label', { class: 'field' }, 'Move everything to', pick), vault,
+      el('button', { type: 'submit', class: ready ? 'primary' : '', disabled: sw.busy }, sw.busy ? 'Working…' : ready ? 'Switch' : 'Preview')),
+    ready ? el('div', { class: 'callout' }, sw.preview.lines.length ? [el('p', {}, 'This moves:'), el('ul', {}, sw.preview.lines.map((l) => el('li', { class: 'mono small' }, l)))] : 'Nothing to move: everything is already there.') : null,
+    sw.error ? el('p', { class: 'error', role: 'alert' }, sw.error) : null);
+}
 function opPanel(notAdded) {
   const field = el('select', { name: 'field', 'aria-label': storesWord() + ' field', 'data-key': 'op-field' },
     el('option', { value: '' }, notAdded.length ? 'pick a field…' : 'none to add'), notAdded.map((f) => el('option', { value: f.ref }, f.name)));
@@ -824,7 +864,8 @@ function brokerView() {
   row(opc.error ? 'bad' : opc.connected ? 'ok' : null, opc.connected ? '1Password connected' : '1Password not connected',
     opc.error || (opc.connected ? `${opc.vault ? 'Vault ' + opc.vault + ' · ' : ''}${plural(op.fields.length, 'field')}, ${op.fields.filter((f) => f.secret).length} added as secrets` : 'Set OP_SERVICE_ACCOUNT_TOKEN and VP_OP_VAULT in /etc/vp/broker.env.'));
   for (const s of stores().filter((s) => s.scheme !== 'op')) row(s.error ? 'bad' : 'ok', `${s.name} connected`, s.error || `${s.label}${s.active ? ' · active: new OAuth connections go here' : ''}`);
-  if (stores().length > 1 && stores().some((s) => s.scheme === 'op' && s.active)) row(null, '1Password is the active store', 'New OAuth connections go there. vp store switch moves everything to another store.');
+  if (stores().length > 1 && stores().some((s) => s.scheme === 'op' && s.active)) row(null, '1Password is the active store', 'New OAuth connections go there.');
+  if (stores().length) rows.push(storeSwitch());
   for (const o of (h && h.oauth) || []) row(o.error ? 'bad' : 'ok', `${o.name}: signed in${o.login ? ' as ' + o.login : ''}`, o.error || (o.expires ? `Renews by itself; current token valid for ${dur(o.expires - state.now)}` : ''));
   const waiting = (h && h.oauth_waiting) || [];
   if (waiting.length) rows.push(oauthPaste(waiting));
