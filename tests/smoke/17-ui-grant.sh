@@ -53,3 +53,31 @@ check "ui create: state holds no placeholder, source or value" "0" \
 $vp revoke --machine smoke-ui-new >/dev/null
 $vp machine rm smoke-ui-new >/dev/null
 $vp secret rm smoke-ui-stripe >/dev/null
+other_tok=$($vp machine add smoke-ui-item 127.0.0.2 | enroll_other)
+$vp secret add smoke-bk-pass 'op:op://fixture-mock/Bookshelf/password' >/dev/null
+$vp secret add smoke-bk-session 'op:op://fixture-mock/Bookshelf/session cookie' >/dev/null
+fake_vault_check "ui item: fields added from one 1Password item share one item key, never its reference" "1 2 true" \
+  "$(uapi $ui/api/op | jq -r '[.fields[] | select(.secret == "smoke-bk-pass" or .secret == "smoke-bk-session") | .item] | "\(unique | length) \(length) \(all(test("^[0-9a-f]{16}$")))"')"
+fake_vault_check "ui item: the 1Password item's website names the host" "httpbin.org" "$(uapi "$ui/api/website?secret=smoke-bk-pass" | jq -r .host)"
+fake_vault_check "vp grant: several secrets at once, each its own grant on the item's website" "2 SMOKE_BK_PASS SMOKE_BK_SESSION 2" \
+  "$(out=$(VP_OP=./fakes/fake-op VP_OP_VAULT=fixture-mock $vp grant smoke-bk-pass smoke-bk-session --machine local 2>&1); echo "$(grep -c '^SMOKE_BK_[A-Z]*=ph_' <<<"$out") $(grep -o '^SMOKE_BK_[A-Z]*' <<<"$out" | paste -sd' ') $(grep -c 'created: secret smoke-bk-[a-z]* as SMOKE_BK_[A-Z]* for httpbin.org' <<<"$out")")"
+check "vp grant: --var is refused for several secrets, and nothing is granted" "1 0" \
+  "$($vp grant smoke-bk-pass smoke-bk-session --machine local --var ONE 2>&1 | grep -c 'grant several secrets without them') $($vp list | awk -F'\t' '$4 == "ONE" && $8 == "active"' | wc -l)"
+revoke_smoke_local
+export VP_FAKE_STORE_A=$PWD/.fake-stores/a
+fa=$VP_FAKE_STORE_A/Shelf
+mkdir -p "$fa" && printf MOCK-fakea-shelf-pass >"$fa/password" && printf MOCK-fakea-shelf-session >"$fa/session cookie" && printf https://httpbin.org/anything/shelf >"$fa/.website"
+$vp secret add smoke-shelf-pass fakea:Shelf/password >/dev/null
+$vp secret add smoke-shelf-session 'fakea:Shelf/session cookie' >/dev/null
+item=$(uapi -d 'secret=smoke-shelf-pass&secret=smoke-shelf-session&machine=smoke-ui-item&header=Cookie' $ui/api/grant)
+check "ui item: one request grants every field, each in its own variable, on the item's website" "SMOKE_SHELF_PASS httpbin.org|SMOKE_SHELF_SESSION httpbin.org" \
+  "$(jq -r '[.grants[] | "\(.var) \(.host)"] | join("|")' <<<"$item")"
+bk_ph=$($vp env smoke-ui-item | grep '^SMOKE_SHELF_SESSION=' | cut -d= -f2)
+bk_cookie() { $vp run -- curl -s --interface 127.0.0.2 -x "http://vp:$other_tok@127.0.0.1:8080" -H "Cookie: sid=$1" https://httpbin.org/anything/shelf | jq -r '.error // "\(.received.Cookie | @base64d | @base64d) \(.headers.Cookie)"'; }
+check "ui item: a session cookie placeholder is swapped in the Cookie header, and the machine sees only its placeholder" "sid=MOCK-fakea-shelf-session sid=$bk_ph" "$(bk_cookie "$bk_ph")"
+$vp revoke "$(jq -r '.grants[] | select(.var == "SMOKE_SHELF_PASS") | .id' <<<"$item")" >/dev/null
+check "ui item: revoking one field's grant leaves the item's other fields granted" "sid=MOCK-fakea-shelf-session sid=$bk_ph" "$(bk_cookie "$bk_ph")"
+$vp revoke --machine smoke-ui-item >/dev/null
+$vp machine rm smoke-ui-item >/dev/null
+for s in smoke-bk-pass smoke-bk-session smoke-shelf-pass smoke-shelf-session; do $vp secret rm $s >/dev/null; done
+rm -rf "$fa"

@@ -22,6 +22,26 @@ This example allows the Anthropic preset's requests for four hours. Presets are 
 
 One variable on a machine has one current grant. Granting it again replaces the prior grant, and the old placeholder stops working. Restart a program under VP if it still holds the old placeholder.
 
+## Grant a whole item
+
+A password-manager item often holds several keys, such as a client ID and its secret. Each becomes its own secret, and you can grant them together:
+
+```sh
+vp grant shop-client-id shop-client-secret --machine laptop
+```
+
+Each field gets its own grant and variable (`SHOP_CLIENT_ID`, `SHOP_CLIENT_SECRET`), so you can still grant or revoke one field alone. On the owner page, pick "All of ITEM" in the grant sheet. Without `--host` or a preset, the grant is for the website saved on the item. A field added to the item later is imported but not granted until you grant it.
+
+## Sign-ins to websites without an API
+
+VP swaps a placeholder into a request header, so it can't type a password into a website's sign-in form. To let an agent use a site while signed in, sign in yourself and save the session cookie in the item as a password field. Then grant that field with the cookie header; the owner page picks it for a field named like a cookie or session:
+
+```sh
+vp grant shop-session --machine laptop --header Cookie
+```
+
+The program sends `Cookie: name=PLACEHOLDER` and the site receives the real cookie. When the site replaces the cookie in a response, the program gets the new one itself, and revoking the grant doesn't end that session; sign out on the site for that. Handing over the real password (`--mode passthrough`) is the alternative for a browser tool that signs in itself.
+
 ## Inspect access and usage
 
 On the broker:

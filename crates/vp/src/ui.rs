@@ -237,6 +237,7 @@ fn handle(
         ("GET", "/api/audit") => timeline(ctx, query).unwrap_or_else(|e| json(500, format!("{{\"error\":{}}}", js(&e)))),
         ("GET", "/api/op" | "/api/stores") => op_fields(ctx).unwrap_or_else(|e| err(500, &e)),
         ("POST", "/api/revoke") => revoke_from(ctx, &String::from_utf8_lossy(&body)),
+        ("GET", "/api/website") => website(ctx, query),
         ("POST", "/api/grant") => grant_from(ctx, &String::from_utf8_lossy(&body)),
         ("POST", "/api/ask") => ask_from(ctx, &String::from_utf8_lossy(&body)),
         ("POST", "/api/secret") => secret_from(ctx, &String::from_utf8_lossy(&body)),
@@ -619,9 +620,13 @@ fn op_fields(ctx: &Ctx) -> Res<Resp> {
                     .find(|s| crate::store::names(&s.source, st, &r))
                 {
                     Some(s) => format!(
-                        "{{\"name\":{},\"store\":{store},\"secret\":{}}}",
+                        "{{\"name\":{},\"store\":{store},\"secret\":{},\"item\":{}}}",
                         js(&name),
-                        js(&s.name)
+                        js(&s.name),
+                        js(
+                            &crate::sha256_hex(crate::store::source(st, st.item(&r)).as_bytes())
+                                [..16]
+                        )
                     ),
                     None => format!(
                         "{{\"name\":{},\"store\":{store},\"ref\":{}}}",
@@ -642,11 +647,40 @@ fn op_fields(ctx: &Ctx) -> Res<Resp> {
     ))
 }
 
+fn website(ctx: &Ctx, query: &str) -> Resp {
+    let secret = form(query)
+        .into_iter()
+        .find(|(k, _)| k == "secret")
+        .map(|(_, v)| v)
+        .unwrap_or_default();
+    match crate::website_of(ctx, &secret) {
+        Ok(host) => json(
+            200,
+            format!("{{\"host\":{}}}", js(&host.unwrap_or_default())),
+        ),
+        Err(e) => err(500, &e),
+    }
+}
+
+fn grant_json(g: &crate::Grant, replaces: &Option<String>) -> String {
+    format!(
+        "\"id\":{},\"secret\":{},\"var\":{},\"machine\":{},\"host\":{},\"mode\":\"{}\",\"expires\":{},\"replaces\":{}",
+        js(&g.id),
+        js(&g.secret),
+        js(&g.var),
+        js(&g.machine),
+        js(&g.host),
+        crate::mode_name(g),
+        g.expires,
+        js(replaces.as_deref().unwrap_or_default())
+    )
+}
+
 fn grant_from(ctx: &Ctx, body: &str) -> Resp {
-    let (mut secret, mut flags) = (String::new(), vec![]);
+    let (mut secrets, mut flags) = (vec![], vec![]);
     for (k, v) in form(body) {
         match k.as_str() {
-            "secret" => secret = v,
+            "secret" if !v.is_empty() => secrets.push(v),
             _ if v.is_empty() => {}
             "read_only" => flags.push("--read-only".to_string()),
             "provider" if v == "aws" => {
@@ -660,33 +694,31 @@ fn grant_from(ctx: &Ctx, body: &str) -> Resp {
             _ => return err(400, &format!("unknown field {k}")),
         }
     }
-    if secret.is_empty() {
+    if secrets.is_empty() {
         return err(400, "pick a secret");
     }
+    let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
     let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
     let _lock = match ctx.lock() {
         Ok(l) => l,
         Err(e) => return err(500, &e),
     };
-    let (g, replaces) = match crate::grant(ctx, &secret, &flags) {
+    let made = match crate::grant_secrets(ctx, &secrets, &flags) {
         Ok(r) => r,
         Err(e) => return err(400, e.lines().next().unwrap_or("")),
     };
+    let ids: Vec<&str> = made.iter().map(|(g, _)| g.id.as_str()).collect();
     if let Err(e) = ctx.apply(true) {
-        return err(500, &format!("grant {} saved, but: {e}", g.id));
+        return err(500, &format!("grant {} saved, but: {e}", ids.join(", ")));
     }
+    let all: Vec<String> = made
+        .iter()
+        .map(|(g, r)| format!("{{{}}}", grant_json(g, r)))
+        .collect();
+    let (g, r) = &made[0];
     json(
         200,
-        format!(
-            "{{\"id\":{},\"secret\":{},\"var\":{},\"machine\":{},\"mode\":\"{}\",\"expires\":{},\"replaces\":{}}}",
-            js(&g.id),
-            js(&g.secret),
-            js(&g.var),
-            js(&g.machine),
-            crate::mode_name(&g),
-            g.expires,
-            js(&replaces.unwrap_or_default())
-        ),
+        format!("{{{},\"grants\":[{}]}}", grant_json(g, r), all.join(",")),
     )
 }
 

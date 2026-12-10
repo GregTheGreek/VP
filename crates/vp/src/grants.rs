@@ -910,6 +910,103 @@ pub(crate) fn grant_with(
     given: Option<Vec<Rule>>,
     id: Option<String>,
 ) -> Res<(Grant, Option<String>)> {
+    let mut grants = ctx.grants()?;
+    let made = add_grant(ctx, &mut grants, secret, rest, given, id)?;
+    ctx.save_pruned(grants, ctx.retain()?, &[audit::row("issued", &made.0)])?;
+    Ok(made)
+}
+
+pub(crate) fn grant_secrets(
+    ctx: &Ctx,
+    secrets: &[&str],
+    rest: &[&str],
+) -> Res<Vec<(Grant, Option<String>)>> {
+    let mut picked: Vec<&str> = vec![];
+    for s in secrets {
+        if !picked.contains(s) {
+            picked.push(s);
+        }
+    }
+    let several = picked.len() > 1;
+    if several && rest.iter().any(|f| matches!(*f, "--var" | "--placeholder")) {
+        return Err("--var and --placeholder name one grant's variable and placeholder: grant several secrets without them, and each gets its own variable, the secret's name in capitals".into());
+    }
+    let infer = !rest.iter().any(|f| matches!(*f, "--host" | "--provider"))
+        && !rest.windows(2).any(|w| w == ["--mode", "passthrough"]);
+    let known = ctx.secrets()?;
+    let mut websites: Vec<(String, Option<String>)> = vec![];
+    let mut grants = ctx.grants()?;
+    let (mut made, mut rows) = (vec![], vec![]);
+    for secret in picked {
+        let mut flags: Vec<String> = rest.iter().map(|f| f.to_string()).collect();
+        if several {
+            flags.extend(["--var".into(), secret.to_uppercase().replace('-', "_")]);
+        }
+        if infer && let Some(host) = item_website(&known, secret, &mut websites) {
+            flags.extend(["--host".into(), host]);
+        }
+        let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+        let (g, replaces) = add_grant(ctx, &mut grants, secret, &flags, None, None)
+            .map_err(|e| if several { format!("{secret}: {e}") } else { e })?;
+        rows.push(audit::row("issued", &g));
+        made.push((g, replaces));
+    }
+    ctx.save_pruned(grants, ctx.retain()?, &rows)?;
+    Ok(made)
+}
+
+fn item_website(
+    known: &[Secret],
+    secret: &str,
+    seen: &mut Vec<(String, Option<String>)>,
+) -> Option<String> {
+    let s = known.iter().find(|s| s.name == secret)?;
+    let (st, item) = store::item_of(&s.source)?;
+    let key = store::source(st, item);
+    if let Some((_, host)) = seen.iter().find(|(k, _)| *k == key) {
+        return host.clone();
+    }
+    let host = st
+        .website(item)
+        .ok()
+        .flatten()
+        .and_then(|url| website_host(&url));
+    seen.push((key, host.clone()));
+    host
+}
+
+pub(crate) fn website_host(url: &str) -> Option<String> {
+    let url = url.trim();
+    let rest = match url.split_once("://") {
+        Some((scheme, rest))
+            if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http") =>
+        {
+            rest
+        }
+        Some(_) => return None,
+        None => url,
+    };
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = host
+        .strip_suffix(":443")
+        .unwrap_or(host)
+        .to_ascii_lowercase();
+    (!host.is_empty() && !openapi::internal(&host) && clean("host", &host).is_ok()).then_some(host)
+}
+
+pub(crate) fn website_of(ctx: &Ctx, secret: &str) -> Res<Option<String>> {
+    Ok(item_website(&ctx.secrets()?, secret, &mut vec![]))
+}
+
+fn add_grant(
+    ctx: &Ctx,
+    grants: &mut Vec<Grant>,
+    secret: &str,
+    rest: &[&str],
+    given: Option<Vec<Rule>>,
+    id: Option<String>,
+) -> Res<(Grant, Option<String>)> {
     let Some(found) = ctx.secrets()?.into_iter().find(|s| s.name == secret) else {
         return Err(format!(
             "unknown secret {secret}; add it with `vp secret add`"
@@ -1013,7 +1110,7 @@ pub(crate) fn grant_with(
         let hint = if provider.is_some() {
             " (this provider has no default host: name the service endpoint, such as s3.us-east-1.amazonaws.com)"
         } else {
-            " (or --provider)"
+            " (or --provider; a password-manager item's website names the host when it has one)"
         };
         return Err(format!("--machine and --host are required{hint}\n{USAGE}"));
     };
@@ -1064,8 +1161,7 @@ pub(crate) fn grant_with(
     {
         return Err(problem);
     }
-    let mut grants = ctx.grants()?;
-    let issued = ctx.issued(&grants)?;
+    let issued = ctx.issued(grants)?;
     let placeholder =
         match placeholder {
             Some(_) if passthrough => return Err(
@@ -1073,10 +1169,10 @@ pub(crate) fn grant_with(
                     .into(),
             ),
             None if passthrough => String::new(),
-            Some(p) => placeholder_problem(&p, sigv4, &grants, &issued).map_or(Ok(p), Err)?,
+            Some(p) => placeholder_problem(&p, sigv4, grants, &issued).map_or(Ok(p), Err)?,
             None => loop {
                 let p = new_placeholder(sigv4)?;
-                if placeholder_problem(&p, sigv4, &grants, &issued).is_none() {
+                if placeholder_problem(&p, sigv4, grants, &issued).is_none() {
                     break p;
                 }
             },
@@ -1113,9 +1209,7 @@ pub(crate) fn grant_with(
         o.revoked = now_;
         replaces = Some(o.id.clone());
     }
-    let issued = audit::row("issued", &g);
     grants.push(g.clone());
-    ctx.save_pruned(grants, ctx.retain()?, &[issued])?;
     Ok((g, replaces))
 }
 

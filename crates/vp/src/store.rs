@@ -74,6 +74,19 @@ pub trait Store: Sync {
     fn join_field(&self, _item: &str, _field: &str) -> Option<String> {
         None
     }
+    fn item<'a>(&self, reference: &'a str) -> &'a str {
+        self.split_field(reference)
+            .map_or(reference, |(item, _)| item)
+    }
+    fn website(&self, _item: &str) -> Res<Option<String>> {
+        Ok(None)
+    }
+}
+
+pub fn item_of(source: &str) -> Option<(&'static dyn Store, &str)> {
+    let (st, r) = of_source(crate::signing::credential_source(source))?;
+    let item = st.item(r);
+    (item != r).then_some((st, item))
 }
 
 pub const SETTINGS: &[(&str, &[&str])] = &[

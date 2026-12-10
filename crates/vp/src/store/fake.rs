@@ -157,6 +157,14 @@ impl Store for Fake {
         }
         self.write(item, fields)
     }
+    fn item<'a>(&self, reference: &'a str) -> &'a str {
+        reference
+            .split_once('/')
+            .map_or(reference, |(item, _)| item)
+    }
+    fn website(&self, item: &str) -> Res<Option<String>> {
+        Ok(fs::read_to_string(self.dir()?.join(item).join(".website")).ok())
+    }
     fn delete_owned(&self, item: &str) -> Res<()> {
         self.writable()?;
         let d = self.dir()?.join(item);

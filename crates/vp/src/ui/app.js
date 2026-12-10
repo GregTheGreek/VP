@@ -974,9 +974,37 @@ function fillSelect(sel, groups) {
   }).flat());
   if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
 }
+const itemTitle = (name) => { const parts = name.split(' › '); return parts[parts.length > 2 ? 1 : 0]; };
+function items() {
+  const by = new Map();
+  for (const f of op.fields) {
+    if (!f.secret || !f.item || !state.secrets.some((s) => s.name === f.secret)) continue;
+    if (!by.has(f.item)) by.set(f.item, { key: f.item, title: itemTitle(f.name), secrets: [] });
+    if (!by.get(f.item).secrets.includes(f.secret)) by.get(f.item).secrets.push(f.secret);
+  }
+  return [...by.values()].filter((i) => i.secrets.length > 1);
+}
+function picked() {
+  const v = form().secret.value;
+  if (v.startsWith('i:')) return (items().find((i) => i.key === v.slice(2)) || { secrets: [] }).secrets;
+  if (v.startsWith('s:')) return [v.slice(2)];
+  return [];
+}
 function secretName() {
   const f = form();
+  if (f.secret.value.startsWith('i:')) return (items().find((i) => i.key === f.secret.value.slice(2)) || {}).title || '';
   return f.secret.value.startsWith('r:') ? (notAdded().find((x) => 'r:' + x.ref === f.secret.value)?.name || '') : f.secret.value.slice(2);
+}
+const cookieLike = (names) => names.length > 0 && names.every((n) => /cookie|session/i.test(n));
+const websites = {};
+function website() {
+  const first = picked()[0];
+  if (!first) return '';
+  if (!(first in websites)) {
+    websites[first] = '';
+    api('/api/website?secret=' + encodeURIComponent(first)).then((r) => { websites[first] = r.host; syncSheet(); }).catch(() => {});
+  }
+  return websites[first];
 }
 function guessPreset() {
   const f = form();
@@ -989,9 +1017,11 @@ function fillSheet() {
   const f = form();
   fillSelect(f.machine, [[null, [['', 'a machine…'], ...state.machines.map((m) => [m.name, m.name])]]]);
   if (!f.machine.value && state.machines.length === 1) f.machine.value = state.machines[0].name;
+  const grouped = items();
   fillSelect(f.secret, [
     [null, [['', 'a secret…']]],
-    ['Secrets', state.secrets.map((s) => ['s:' + s.name, s.name])],
+    ...grouped.map((i) => [i.title, [['i:' + i.key, `All of ${i.title} (${i.secrets.length} fields)`], ...i.secrets.map((n) => ['s:' + n, n])]]),
+    [grouped.length ? 'Other secrets' : 'Secrets', state.secrets.filter((s) => !grouped.some((i) => i.secrets.includes(s.name))).map((s) => ['s:' + s.name, s.name])],
     ...notAddedByStore(notAdded()).map(([heading, fields]) => [heading.replace(/^In /, ''), fields.map((x) => ['r:' + x.ref, x.name])]),
   ]);
   if (!f.provider.options.length) {
@@ -1029,40 +1059,49 @@ function syncSheet() {
   const real = f.mode.value === 'passthrough';
   const p = preset();
   const machine = f.machine.value || 'the machine';
-  const secret = fromOp ? f.secret_name.value : f.secret.value.slice(2);
+  const group = f.secret.value.startsWith('i:') ? picked() : null;
+  const secret = fromOp ? f.secret_name.value : group ? secretName() : f.secret.value.slice(2);
+  const site = p ? '' : website();
+  const cookie = cookieLike(fromOp ? [secretName()] : picked());
   const variable = f.var.value.trim() || (!real && p ? p.var : fallbackVar(secret || 'SECRET_NAME'));
   f.var.placeholder = !real && p ? p.var : fallbackVar(secret || 'SECRET_NAME');
-  const problem = f.secret.value ? (varProblem(variable) || (real ? passthroughProblem(variable) : '')) : '';
+  f.var.closest('label').hidden = !!group;
+  const variables = group ? group.map(fallbackVar) : [variable];
+  const problem = f.secret.value ? variables.map((v) => varProblem(v) || (real ? passthroughProblem(v) : '')).find(Boolean) || '' : '';
   f.var.setCustomValidity(problem && f.var.value.trim() ? problem : '');
   f.provider.closest('label').hidden = real;
   f.host.closest('label').hidden = real;
   $('#custom-rules').hidden = real || !!p;
   $('#header-field').hidden = real;
   $('#read-only-field').hidden = real || !p;
-  f.host.required = !real && !p;
-  f.host.placeholder = p ? p.host : 'api.example.com';
-  f.header.placeholder = p ? p.placement.replace(/ header$/, '') : 'Authorization';
+  f.host.required = !real && !p && !site;
+  f.host.placeholder = p ? p.host : site || 'api.example.com';
+  f.header.placeholder = p ? p.placement.replace(/ header$/, '') : cookie ? 'Cookie' : 'Authorization';
 
   const summary = $('#summary');
   if (!f.secret.value) {
     summary.replaceChildren();
   } else if (problem) {
-    summary.replaceChildren(el('span', {}, problem + (f.var.value.trim() ? '.' : `. Name the variable programs read under Variable.`)));
+    summary.replaceChildren(el('span', {}, problem + (f.var.value.trim() || group ? '.' : `. Name the variable programs read under Advanced, Variable.`)));
   } else if (real) {
-    summary.replaceChildren(el('span', {}, `${machine} gets the real value in `, el('span', { class: 'mono' }, variable), '.'),
+    summary.replaceChildren(el('span', {}, `${machine} gets the real ${group ? 'values' : 'value'} in `, el('span', { class: 'mono' }, variables.join(', ')), '.'),
       el('span', { class: 'muted small' }, 'Use this only for secrets a program uses itself, such as webhook or signing secrets. API keys work better as placeholders.'));
   } else {
-    const host = f.host.value.trim() || (p && p.host) || '';
+    const host = f.host.value.trim() || (p && p.host) || site;
     let rules;
     if (p) rules = `${cap(p.name)}${f.read_only.checked ? ' read-only' : ' preset'}: ` + rulesWords(host, f.read_only.checked ? p.read_only : p.rules);
     else {
       const ms = [...document.querySelectorAll('#grant-form input[name=method]:checked')].map((m) => m.value);
       const ps = f.paths.value.split('\n').map((s) => s.trim()).filter(Boolean);
-      rules = host ? 'Custom: ' + rulesWords(host, `${ms.length ? ms.join(',') : '*'} ${ps.length ? ps.join(',') : '*'}`) : 'Custom rules: name a host under Edit rules.';
+      const header = f.header.value.trim() || (cookie ? 'Cookie' : 'Authorization');
+      rules = host ? rulesWords(host, `${ms.length ? ms.join(',') : '*'} ${ps.length ? ps.join(',') : '*'}`) + `, in the ${header} header` + (site && !f.host.value.trim() ? ", the website saved in its item" : '')
+        : `No site to send it to: ${secretName() || 'this secret'} names no website. Name the host it is for under Advanced.`;
     }
-    summary.replaceChildren(
-      el('span', {}, `Programs on ${machine} get a placeholder in `, el('span', { class: 'mono' }, variable), `. The broker swaps in the real value only on requests these rules allow.`),
-      el('span', { class: 'muted small' }, rules));
+    const login = !p && site && !cookie;
+    summary.replaceChildren(...[
+      el('span', {}, `Programs on ${machine} get ${group ? 'placeholders' : 'a placeholder'} in `, el('span', { class: 'mono' }, variables.join(', ')), `. The broker swaps in the real ${group ? 'values' : 'value'} only on requests these rules allow.`),
+      el('span', { class: 'muted small' }, rules),
+      login ? el('span', { class: 'muted small' }, `If ${site} is a website with no API, a placeholder only helps where a program sends it in a header. To let an agent browse it signed in, sign in yourself, save the session cookie in this item as a password field, and grant that field: it goes out in the Cookie header.`) : null].filter(Boolean));
   }
   const warn = $('#real-warning');
   warn.hidden = !real;
@@ -1090,10 +1129,12 @@ async function createGrant(ev) {
       fillSheet();
       f.secret.value = 's:' + secret;
     }
-    const q = new URLSearchParams({ secret, machine: f.machine.value, mode: f.mode.value, ttl: f.ttl.value, var: f.var.value.trim() });
+    const group = f.secret.value.startsWith('i:') ? picked() : null;
+    const q = new URLSearchParams({ machine: f.machine.value, mode: f.mode.value, ttl: f.ttl.value, var: group ? '' : f.var.value.trim() });
+    for (const s of group || [secret]) q.append('secret', s);
     if (f.mode.value === 'proxy') {
       q.set('host', f.host.value.trim());
-      q.set('header', f.header.value.trim());
+      q.set('header', f.header.value.trim() || (cookieLike(group || [secret]) && !preset() ? 'Cookie' : ''));
       if (preset()) {
         q.set('provider', preset().name);
         if (f.read_only.checked) q.set('read_only', '1');
@@ -1107,11 +1148,11 @@ async function createGrant(ev) {
     const done = $('#granted');
     done.hidden = false;
     done.replaceChildren(el('div', { class: 'granted' },
-      el('div', { class: 'bar' }, dot('ok'), el('h2', {}, `${g.machine} has ${g.secret}`)),
+      el('div', { class: 'bar' }, dot('ok'), el('h2', {}, `${g.machine} has ${g.grants.map((x) => x.secret).join(', ')}`)),
       el('p', {}, g.mode === 'passthrough'
-        ? `The next vp run on ${g.machine} gets the real value in ${g.var}.`
-        : `Programs started with vp run on ${g.machine} now get a placeholder in ${g.var}. Already running? Restart them.`),
-      g.replaces ? el('p', { class: 'muted' }, `It replaces grant ${g.replaces} for ${g.var}, which is revoked: its placeholder stopped working.`) : null,
+        ? `The next vp run on ${g.machine} gets the real ${g.grants.length > 1 ? 'values' : 'value'} in ${g.grants.map((x) => x.var).join(', ')}.`
+        : `Programs started with vp run on ${g.machine} now get ${g.grants.length > 1 ? 'placeholders' : 'a placeholder'} in ${g.grants.map((x) => x.var).join(', ')}, swapped on ${g.host}. Already running? Restart them.`),
+      ...g.grants.filter((x) => x.replaces).map((x) => el('p', { class: 'muted' }, `It replaces grant ${x.replaces} for ${x.var}, which is revoked: its placeholder stopped working.`)),
       el('div', { class: 'bar' },
         el('button', { type: 'button', onclick: () => openSheet({ machine: g.machine }) }, 'Grant another'),
         el('button', { type: 'button', class: 'primary', onclick: closeSheet }, 'Done'))));

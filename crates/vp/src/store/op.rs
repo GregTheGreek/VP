@@ -151,6 +151,30 @@ impl Store for OnePassword {
         let (vault, id) = split(item)?;
         op(&["item", "delete", id, "--vault", vault], None).map(drop)
     }
+    fn item<'a>(&self, reference: &'a str) -> &'a str {
+        let Some(path) = reference.strip_prefix("op://") else {
+            return reference;
+        };
+        match path.match_indices('/').nth(1) {
+            Some((end, _)) => &reference[..5 + end],
+            None => reference,
+        }
+    }
+    fn website(&self, item: &str) -> Res<Option<String>> {
+        let (vault, id) = split(item)?;
+        let got = op(
+            &["item", "get", id, "--vault", vault, "--format", "json"],
+            None,
+        )?;
+        let parsed = parse_all(&got)?;
+        let Some(Json::Arr(urls)) = parsed.first().and_then(|i| i.get("urls")) else {
+            return Ok(None);
+        };
+        Ok(urls.iter().find_map(|u| match u.get("href") {
+            Some(Json::Str(h)) => Some(h.clone()),
+            _ => None,
+        }))
+    }
 }
 
 fn split(item: &str) -> Res<(&str, &str)> {

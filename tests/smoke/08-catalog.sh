@@ -22,7 +22,7 @@ check "catalog: an added 1Password field shows by its secret name only, with its
   "$(row "$ng" <<<"$cat_local")|$(grep -c 'Prod DB/password' <<<"$cat_local")"
 check "catalog: empty 1Password fields and unset dates skipped" "0" "$(grep -c -e 'OpenAI/username' -e 'OpenAI/expires' <<<"$cat_local")"
 check "catalog: no values, real or 1Password" "0" "$(grep -cF -e MOCK-op -e "$real_openai" <<<"$cat_local")"
-check "vp op list: owner sees every reference, no values" "4|0" \
+check "vp op list: owner sees every reference, no values" "7|0" \
   "$(VP_OP=./fakes/fake-op VP_OP_VAULT=fixture-mock $vp op list 2>/dev/null | tee /tmp/op-list | grep -c '^op://')|$(grep -c MOCK-op /tmp/op-list)"
 check "catalog: unregistered address refused" "403" "$(catalog 127.0.0.2 | head -1)"
 cat_tok=$($vp machine add smoke-cat 127.0.0.2 | enroll_other)

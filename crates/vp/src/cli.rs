@@ -80,7 +80,7 @@ pub(crate) const USAGE: &str = "usage:
                               on loopback (default localhost:8790), exits after one handoff
                               or 300 seconds; the broker keeps the verifier and tokens
   vp connect list
-  vp grant <secret> --machine NAME --host HOST [--var ENV_VAR] [--method M]...
+  vp grant <secret>... --machine NAME [--host HOST] [--var ENV_VAR] [--method M]...
            [--path GLOB]... [--header NAME] [--ttl 30s|15m|4h|2d] [--placeholder VALUE]
            [--rate N/min] [--max-requests N]
            the real value is swapped in only over HTTPS on HOST's port 443; HOST:PORT
@@ -89,7 +89,10 @@ pub(crate) const USAGE: &str = "usage:
            shell variable name (letters, digits, _); without it, the preset's or the
            secret's name in capitals. A grant for a variable the machine already has
            revokes the old grant. --placeholder: ph_ and 24+ of A-Z a-z 0-9 _ -, hard
-           to guess and never issued before (default: random)
+           to guess and never issued before (default: random). Without --host or
+           --provider, the host is the website saved on the secret's password-manager item
+           (1Password). Several secrets, such as an item's fields, make one grant each,
+           saved together, each in its own variable (the secret's name in capitals)
   vp grant <secret> --machine NAME --provider NAME [--read-only] [any flag above]
            a built-in preset fills in host, header or signing, variable and narrow
            method/path rules; --read-only keeps GET and HEAD; explicit flags win
@@ -329,20 +332,26 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
             println!("machine {name} removed; its token and its grants' placeholders are now rejected everywhere");
             Ok(())
         }
-        ["grant", secret, rest @ ..] => {
-            let (g, replaces) = grant(&ctx, secret, rest)?;
-            if let Some(old) = replaces {
-                eprintln!("revoked grant {old}: this grant replaces it for {} on machine {}, so its placeholder stops working now", g.var, g.machine);
+        ["grant", first, rest @ ..] if !first.starts_with("--") => {
+            let named = 1 + rest.iter().take_while(|a| !a.starts_with("--")).count();
+            let secrets = &a[1..1 + named];
+            let made = grant_secrets(&ctx, secrets, &rest[named - 1..])?;
+            for (g, replaces) in &made {
+                if let Some(old) = replaces {
+                    eprintln!("revoked grant {old}: this grant replaces it for {} on machine {}, so its placeholder stops working now", g.var, g.machine);
+                }
+                if g.sigv4 {
+                    eprintln!("Sign with {}={} and any AWS_SECRET_ACCESS_KEY; the proxy re-signs with the real key pair.", g.var, g.placeholder);
+                }
+                eprintln!("grant {} created: secret {} as {} for {}", g.id, g.secret, g.var, if g.passthrough { "vp run" } else { &g.host });
             }
-            if g.sigv4 {
-                eprintln!("Sign with {}={} and any AWS_SECRET_ACCESS_KEY; the proxy re-signs with the real key pair.", g.var, g.placeholder);
-            }
-            eprintln!("grant {} created", g.id);
             ctx.apply(true)?;
-            if g.passthrough {
-                println!("{}: passthrough; `vp run` on machine {} gets the real value", g.var, g.machine);
-            } else {
-                println!("{}={}", g.var, g.placeholder);
+            for (g, _) in &made {
+                if g.passthrough {
+                    println!("{}: passthrough; `vp run` on machine {} gets the real value", g.var, g.machine);
+                } else {
+                    println!("{}={}", g.var, g.placeholder);
+                }
             }
             Ok(())
         }

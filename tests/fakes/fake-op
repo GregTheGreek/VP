@@ -29,7 +29,8 @@ fixed_list() {
   cat <<'EOF'
 [{"id":"oai1","title":"OpenAI","category":"API_CREDENTIAL","vault":{"id":"v1","name":"fixture-mock"}},
  {"id":"str1","title":"Stripe ✨","category":"API_CREDENTIAL","vault":{"id":"v1","name":"fixture-mock"}},
- {"id":"db1","title":"Prod DB","category":"DATABASE","vault":{"id":"v1","name":"fixture-mock"}}]
+ {"id":"db1","title":"Prod DB","category":"DATABASE","vault":{"id":"v1","name":"fixture-mock"}},
+ {"id":"bk1","title":"Bookshelf","category":"LOGIN","vault":{"id":"v1","name":"fixture-mock"}}]
 EOF
 }
 fixed_items() {
@@ -60,6 +61,16 @@ fixed_items() {
     {"id": "password", "type": "CONCEALED", "label": "password", "value": "MOCK-op-db", "reference": "op://fixture-mock/Prod DB/password"}
   ]
 }
+{
+  "id": "bk1", "title": "Bookshelf", "version": 1, "category": "LOGIN",
+  "vault": {"id": "v1", "name": "fixture-mock"},
+  "urls": [{"label": "website", "primary": true, "href": "https://httpbin.org/anything/bookshelf"}],
+  "fields": [
+    {"id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "MOCK-op-bookshelf-user", "reference": "op://fixture-mock/Bookshelf/username"},
+    {"id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "MOCK-op-bookshelf-pass", "reference": "op://fixture-mock/Bookshelf/password"},
+    {"id": "session", "type": "CONCEALED", "label": "session cookie", "value": "MOCK-op-bookshelf-session", "reference": "op://fixture-mock/Bookshelf/session cookie"}
+  ]
+}
 EOF
 }
 
@@ -76,6 +87,11 @@ case "$*" in
   in_vault "$5"; called read
   cat >/dev/null
   fixed_items | sed "s/fixture-mock/$vault/g"; stored
+  ;;
+"item get "*" --vault "*" --format json")
+  in_vault "$5"; called read
+  { fixed_items | sed "s/fixture-mock/$vault/g"; stored; } | jq -ce --arg i "$3" 'select(.id == $i or .title == $i)' | head -1 | grep . ||
+    { echo "[ERROR] \"$3\" isn't an item in the \"$vault\" vault" >&2; exit 1; }
   ;;
 "item create --vault "*" --format json")
   in_vault "$4"; called write; writable

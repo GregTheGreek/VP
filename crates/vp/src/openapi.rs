@@ -383,7 +383,7 @@ pub fn generate(doc: &str, o: &Options) -> Res<Generated> {
     Ok(Generated { name, text, notes })
 }
 
-fn internal(host: &str) -> bool {
+pub(crate) fn internal(host: &str) -> bool {
     let name = host.split(':').next().unwrap_or("").to_ascii_lowercase();
     if ["localhost", "local", "internal", "home.arpa"]
         .iter()
