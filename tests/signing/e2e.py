@@ -262,7 +262,7 @@ try:
     vp("machine", "token", "signing", "--write", str(STATE / "machine/token"))
     hosts = HOSTS
     for scheme in COUNTS:
-        vp("secret", "add", scheme, scheme + ":file:" + str(STATE / "vault" / (scheme + ".json")))
+        vp("secret", "add", scheme, scheme + ":fixture:vault/" + scheme + ".json")
         text = vp("grant", scheme, "--machine", "signing", "--provider", scheme, "--host", hosts[scheme], "--ttl", "10m")
         PLACEHOLDERS[scheme] = re.search(r"ph_[A-Za-z0-9_-]+", text)[0]
         check(scheme + " refuses passthrough", "never passthrough" in vp("grant", scheme, "--machine", "signing", "--mode", "passthrough", ok=False))
@@ -387,7 +387,7 @@ try:
         name = "bad-" + scheme
         file = STATE / "vault" / name
         file.write_text(json.dumps({**credentials[scheme], **bad}))
-        vp("secret", "add", name, scheme + ":file:" + str(file))
+        vp("secret", "add", name, scheme + ":fixture:vault/" + name)
         ph = re.search(r"ph_[A-Za-z0-9_-]+", vp("grant", name, "--machine", "signing", "--var", "SIGNING_BAD_" + scheme.upper().replace("-", "_"), "--host", hosts[scheme], "--ttl", "10m"))[0]
         before = dict(COUNTS)
         label = " rejects malformed signing key without exposing it" if "private_key" in bad else " credential cannot choose an unapproved issuer destination"
