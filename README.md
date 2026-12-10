@@ -6,7 +6,9 @@
 
 ## The problem
 
-VP started with my own pain. Every time I tried a different personal agent (Grok, Muse) or coding agent (Amp, T3), I had to push the same secrets into yet another box, and it got extremely frustrating. I was already a power user of iron-proxy, but I needed more flexibility than it gave me. VP is what came out of that.
+VP started with my own pain. Every time I tried a different personal agent (Grok, Muse, Dot, etc.) or coding agent (Amp, T3, etc.), I had to push the same secrets into yet another box, and it got extremely frustrating. Similarly, every secret I had to upload became yet another breach I wasn't in the mood to monitor or think about. I was already a user of [iron-proxy](https://github.com/paradigmxyz/iron-proxy), but I needed more flexibility than it gave me, while managing fleets of tools and agents. VP is what came out of that.
+
+## What is VP?
 
 Far more things need credentials than before: personal agents, developer agents, sandboxes, containers, CI jobs. Each one needs API keys, tokens or OAuth sign-ins for many services. Passing those around is clunky. You copy keys into env files, sandbox settings and CI secrets, the same key ends up in a dozen places, and every new box means doing it again.
 
