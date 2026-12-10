@@ -72,7 +72,7 @@ $vp machine rm smoke-ui-vm >/dev/null
 ph_out=$($vp grant mock-openai-key --machine local --host httpbin.org --path '/anything/ui-rules/*' --var SMOKE_UI_RULES 2>/dev/null | cut -d= -f2)
 call POST https://httpbin.org/anything/elsewhere "$ph_out" >/dev/null
 printf 'MOCK-ui-gone' >.state/vault/smoke-ui-gone
-$vp secret add smoke-ui-gone "file:$PWD/.state/vault/smoke-ui-gone" >/dev/null
+$vp secret add smoke-ui-gone "fixture:vault/smoke-ui-gone" >/dev/null
 ph_gone=$($vp grant smoke-ui-gone --machine local --host httpbin.org --var SMOKE_UI_GONE --max-requests 3 2>/dev/null | cut -d= -f2)
 rm -f .state/vault/smoke-ui-gone
 $vp apply >/dev/null 2>&1

@@ -16,8 +16,8 @@ done
 check "names: vp grant, the owner page's API and its preview accept and refuse the same variable names, with the same words" "$total" "$agree"
 check "names: an invalid --var is refused with a clear error, nothing stored" "1 0" \
   "$($vp grant mock-openai-key --machine local --host httpbin.org --var my.key 2>&1 | grep -c 'is not a valid variable name') $(awk -F'\t' '$5 == "my.key"' .state/grants.tsv | wc -l)"
-printf 'MOCK-dot-key' >/tmp/smoke-dot-key
-$vp secret add my.key file:/tmp/smoke-dot-key >/dev/null
+printf 'MOCK-dot-key' >.state/vault/smoke-dot-key
+$vp secret add my.key fixture:vault/smoke-dot-key >/dev/null
 check "names: a secret whose name makes no variable needs --var" "1" \
   "$($vp grant my.key --machine local --host httpbin.org 2>&1 | grep -c 'secret my.key names no usable variable.*name one with --var')"
 ph=$($vp grant my.key --machine local --host httpbin.org --path '/anything/names/*' --var lower_Dot_9 2>/dev/null | cut -d= -f2)
@@ -26,7 +26,7 @@ check "names: an accepted name reaches the program under vp run, in bash and sh"
      $vp run --schema .state/names.schema -- sh -c 'printf %s "$lower_Dot_9"')"
 check "names: vp run's schema refuses what vp grant refuses" "1 1" \
   "$(echo 'my.key proxy' | $vp run --schema /dev/stdin -- true 2>&1 | grep -c 'not a valid variable name') $(echo 'HTTPS_PROXY proxy' | $vp run --schema /dev/stdin -- true 2>&1 | grep -c 'set by vp run itself')"
-$vp secret rm my.key >/dev/null
+$vp secret rm my.key >/dev/null; rm -f .state/vault/smoke-dot-key
 hijack_msg='changes what a program runs, loads or trusts, or where it connects'
 hijack_names=$( { sed -n '/^pub const HIJACK_VARS/,/^];/p' ../crates/vp-machine/src/lib.rs | grep -o '"[A-Za-z0-9_]*"' | tr -d '"'
   grep '^pub const HIJACK_PREFIXES' ../crates/vp-machine/src/lib.rs | grep -o '"[A-Z0-9_]*"' | tr -d '"' | sed 's/$/X/'

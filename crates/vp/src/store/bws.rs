@@ -66,6 +66,19 @@ impl Store for Bitwarden {
     fn configured(&self) -> Option<String> {
         connected().ok()
     }
+    fn places(&self) -> Res<Vec<(String, String)>> {
+        let Json::Arr(projects) = parse(&bws(&["project", "list"])?)? else {
+            return Err("`bws project list` printed no list".into());
+        };
+        Ok(projects
+            .iter()
+            .filter_map(|p| {
+                let id = p.get("id").and_then(Json::str).filter(|id| is_uuid(id))?;
+                let name = p.get("name").and_then(Json::str).unwrap_or(id);
+                Some((id.to_string(), name.replace(|c: char| c.is_control(), " ")))
+            })
+            .collect())
+    }
     fn check(&self) -> Res<()> {
         project_name(&connected()?).map(drop)
     }

@@ -32,3 +32,4 @@ check "catalog: each request logged with its machine" "200 smoke-cat" \
   "$(grep '"event":"catalog"' .state/vp.log | tail -1 | jq -r '"\(.status) \(.machine)"')"
 check "catalog: its own address without its token is refused" "401" "$(catalog 127.0.0.2 vpm_0000 | head -1)"
 $vp machine rm smoke-cat >/dev/null
+$vp secret rm smoke-op-db >/dev/null

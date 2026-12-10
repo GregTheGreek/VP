@@ -1,5 +1,5 @@
 bk=$(mktemp -d)
-if [[ -f $bk_key ]]; then
+if [[ -s $bk_key ]]; then
   [[ -e .state/audit.log.99 ]] || { echo '{"msg":"rotated"}' >.state/audit.log.99; made_rotated=1; }
   $vp backup "$bk/full.vpbak" 2>/dev/null
   [[ -n ${made_rotated:-} ]] && rm -f .state/audit.log.99
@@ -14,9 +14,24 @@ if [[ -f $bk_key ]]; then
     "$(cmp -s "$bk/full/audit.log" <(head -c "$(wc -c <"$bk/full/audit.log")" .state/audit.log) && echo same)"
   check "backup: restore refuses a state directory in use without --force" "1" \
     "$(restore_to "$bk/full" "$bk/full.vpbak" | grep -c 'already holds a broker')"
-  VP_STATE=$bk/other $vp backup init --key "$bk/other.key" >/dev/null
+  check "backup: post-quantum, sealed to an X-Wing public key; the broker holds no backup private key" "vp-backup-xwing 1 no" \
+    "$(head -1 "$bk/full.vpbak") $(grep -rlqF "$(cut -d: -f2 "$bk_key")" .state && echo yes || echo no)"
+  VP_STATE=$bk/other $vp backup init >"$bk/other.key" 2>/dev/null
   check "backup: the wrong key can't restore it" "1" \
     "$(VP_STATE=$bk/x VP_NO_RELOAD=1 $vp restore "$bk/full.vpbak" --key "$bk/other.key" 2>&1 | grep -c 'cannot decrypt')"
+  mkdir -p .fake-stores/a/smoke-backup && cp "$bk_key" .fake-stores/a/smoke-backup/key
+  check "backup: restore reads the key from a password manager reference" "1" \
+    "$(VP_FAKE_STORE_A=$PWD/.fake-stores/a VP_STATE=$bk/fromstore VP_NO_RELOAD=1 $vp restore "$bk/full.vpbak" --key fakea:smoke-backup/key 2>&1 | grep -c '^restored')"
+  rm -rf .fake-stores/a/smoke-backup "$bk/fromstore"
+  mkdir -p "$bk/legacy" && printf 'smoke-old\top:op://fixture-mock/OpenAI/credential\n' >"$bk/legacy/secrets.tsv"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$bk/legacy.pem" -out "$bk/legacy/backup.crt" -subj '/CN=vp backup' -days 1 2>/dev/null
+  VP_STATE=$bk/legacy $vp backup "$bk/legacy.vpbak" 2>/dev/null
+  check "backup: a broker still on the old P-256 key keeps backing up, says so, and restores with the old key" "1 1" \
+    "$(VP_STATE=$bk/legacy $vp check 2>&1 | grep -c 'backups use the old P-256 key') $(VP_STATE=$bk/legacy-r VP_NO_RELOAD=1 $vp restore "$bk/legacy.vpbak" --key "$bk/legacy.pem" 2>&1 | grep -c '^restored')"
+  VP_STATE=$bk/legacy $vp backup init >"$bk/legacy.key" 2>/dev/null
+  VP_STATE=$bk/legacy $vp backup "$bk/rekeyed.vpbak" 2>/dev/null
+  check "backup: vp backup init replaces the old key; new backups need the new key" "no yes vp-backup-xwing 1 1" \
+    "$([[ -e $bk/legacy/backup.crt ]] && echo yes || echo no) $([[ -e $bk/legacy/backup.pub ]] && echo yes || echo no) $(head -1 "$bk/rekeyed.vpbak") $(VP_STATE=$bk/rekeyed-r VP_NO_RELOAD=1 $vp restore "$bk/rekeyed.vpbak" --key "$bk/legacy.key" 2>&1 | grep -c '^restored')"
   cp "$bk/full.vpbak" "$bk/tampered.vpbak"
   flipped=$(( $(od -An -tu1 -j4000 -N1 "$bk/full.vpbak") ^ 1 ))
   printf "\\$(printf %03o "$flipped")" | dd of="$bk/tampered.vpbak" bs=1 seek=4000 conv=notrunc 2>/dev/null

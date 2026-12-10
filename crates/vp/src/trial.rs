@@ -9,14 +9,12 @@ use vp_machine::run::{broker_url, host_port, machine_token, request};
 const OWNER_VP: &str = "/usr/local/bin/vp";
 const DEFAULT_SECRET: &str = "anthropic";
 const BROKER_STATE: &str = "/var/lib/vp";
-const USAGE: &str =
-    "usage: vp try [[NAME=]file:PATH | [NAME=]env:VAR] [--host HOST] [--machine NAME]
+const USAGE: &str = "usage: vp try [NAME=]SCHEME:REF [--host HOST] [--machine NAME]
        vp try move USER@HOST [--key FILE] [--force] [--yes]";
 
 struct Source {
     name: String,
-    value: String,
-    left: Option<String>,
+    reference: String,
 }
 
 pub fn run(args: &[&str]) -> Res<()> {
@@ -43,10 +41,10 @@ fn start(args: &[&str]) -> Res<()> {
             _ => return Err(USAGE.into()),
         }
     }
-    let source = source.map(read_source).transpose()?;
-    let secret = source
-        .as_ref()
-        .map_or(DEFAULT_SECRET.to_string(), |s| s.name.clone());
+    let source = read_source(source.ok_or(format!(
+        "vp try needs the key's reference in your password manager, such as anthropic=op:op://vault/item/field (vp store list shows them)\n{USAGE}"
+    ))?)?;
+    let secret = source.name.clone();
     let broker = same_machine_broker()?;
     let ca = Path::new("/etc/vp/ca.crt");
     if fs::metadata(ca).is_err() {
@@ -57,7 +55,7 @@ fn start(args: &[&str]) -> Res<()> {
     }
     let user = whoami();
     let machine = clean_name(&machine.unwrap_or_else(hostname))?;
-    let set_up = setup(&broker, &secret, source.as_ref(), host.as_deref(), &machine);
+    let set_up = setup(&broker, &source, host.as_deref(), &machine);
     let _ = Command::new("sudo").arg("-k").status();
     let granted = set_up?;
     let nopasswd = Command::new("sudo")
@@ -74,30 +72,14 @@ fn start(args: &[&str]) -> Res<()> {
     println!("vp try: this computer is its own broker, and machine {machine} on it.");
     println!();
     println!(
-        "This is weaker than a real broker. The key is on this computer, in the broker's state (/var/lib/vp), and only the OS user boundary keeps it from your agents: the broker runs as the vp user, your agents run as {user}. Anything that runs as root, or as {user} with sudo, can read it. A real broker keeps keys on another computer, where agents never run."
+        "This is weaker than a real broker. The broker's password manager credential is on this computer (/etc/vp/broker.env), and only the OS user boundary keeps it from your agents: the broker runs as the vp user, your agents run as {user}. Anything that runs as root, or as {user} with sudo, can read it and every key it reaches. A real broker runs on another computer, where agents never run."
     );
     if nopasswd {
         warnings.push("sudo-without-password");
         println!();
         println!(
-            "Warning: {user} can run sudo without a password, so anything running as {user}, your agents included, can read the key. Use a key you can revoke, or make sudo ask for a password."
+            "Warning: {user} can run sudo without a password, so anything running as {user}, your agents included, can read the broker's password manager credential. Give it access to keys you can revoke, or make sudo ask for a password."
         );
-    }
-    if let Some(left) = source.as_ref().and_then(|s| s.left.as_ref()) {
-        warnings.push(if left.starts_with("env:") {
-            "key-in-env"
-        } else {
-            "key-file-left"
-        });
-        println!();
-        match left.strip_prefix("env:") {
-            Some(var) => println!(
-                "{var} still holds the key in this shell, and agents started from it inherit it: unset {var}, and remove it from your shell profile."
-            ),
-            None => println!(
-                "{left} still holds the key, readable by your agents as {user}: delete it once vp run works (rm {left})."
-            ),
-        }
     }
     println!();
     println!(
@@ -113,7 +95,7 @@ fn start(args: &[&str]) -> Res<()> {
     );
     println!("  vp try move USER@BROKER");
     println!(
-        "It moves the keys, grants and this machine to that broker over ssh, makes this computer one of its machines, and removes the broker and its keys from here."
+        "It moves the secrets, grants and this machine to that broker over ssh, makes this computer one of its machines, and removes the broker from here. It needs the backup key the install printed (--key FILE)."
     );
     println!();
     println!(
@@ -123,13 +105,8 @@ fn start(args: &[&str]) -> Res<()> {
     Ok(())
 }
 
-fn setup(
-    broker: &str,
-    secret: &str,
-    source: Option<&Source>,
-    host: Option<&str>,
-    machine: &str,
-) -> Res<String> {
+fn setup(broker: &str, source: &Source, host: Option<&str>, machine: &str) -> Res<String> {
+    let secret = source.name.as_str();
     let providers = String::from_utf8_lossy(&owner(&["providers"], None)?).into_owned();
     let preset = providers
         .lines()
@@ -169,29 +146,20 @@ fn setup(
         .map(|l| l.split('\t').collect::<Vec<_>>())
         .find(|c| c.first() == Some(&secret))
     {
-        Some(c) if c.get(1) == Some(&format!("file:{BROKER_STATE}/vault/{secret}").as_str()) => {
-            true
-        }
+        Some(c) if c.get(1) == Some(&source.reference.as_str()) => true,
         Some(c) => {
             return Err(format!(
-                "secret {secret} already exists on this broker ({}), and vp try would replace it: name the key you give it something else, such as {secret}-try=file:PATH",
-                c.get(1).unwrap_or(&"another source")
+                "secret {secret} already exists on this broker ({}), and vp try would replace it: name the key you give it something else, such as {secret}-try={}",
+                c.get(1).unwrap_or(&"another source"),
+                source.reference
             ));
         }
         None => false,
     };
 
     let done = (|| -> Res<String> {
-        match source {
-            Some(s) => {
-                owner(&["secret", "paste", secret], Some(s.value.as_bytes()))?;
-            }
-            None => {
-                eprintln!(
-                    "No key given (vp try NAME=file:PATH or NAME=env:VAR): paste the {secret} key instead."
-                );
-                owner(&["secret", "paste", secret], None)?;
-            }
+        if !had_secret {
+            owner(&["secret", "add", secret, &source.reference], None)?;
         }
         let added = if existing {
             None
@@ -224,13 +192,7 @@ fn setup(
         if !had_secret {
             let _ = owner(&["secret", "rm", secret], None);
         }
-        if had_secret {
-            eprintln!(
-                "vp try: undone; the machine it added is gone, and secret {secret} keeps the key you gave it now"
-            );
-        } else {
-            eprintln!("vp try: undone; nothing it added is left on the broker");
-        }
+        eprintln!("vp try: undone; nothing it added is left on the broker");
     }
     done
 }
@@ -250,35 +212,16 @@ fn read_source(arg: &str) -> Res<Source> {
             "invalid secret name {name:?}: letters, digits, . _ and -, not starting with ."
         ));
     }
-    let (value, left) = if let Some(path) = spec.strip_prefix("file:") {
-        let path = match path.strip_prefix("~/") {
-            Some(rest) => std::env::var("HOME")
-                .map(|h| format!("{h}/{rest}"))
-                .unwrap_or(path.to_string()),
-            None => path.to_string(),
-        };
-        (
-            fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?,
-            path,
-        )
-    } else if let Some(var) = spec.strip_prefix("env:") {
-        (
-            std::env::var(var).map_err(|_| format!("env:{var}: {var} is not set in this shell"))?,
-            format!("env:{var}"),
-        )
-    } else {
+    if matches!(spec.split_once(':'), Some(("file" | "env", _)))
+        || crate::store::of_source(spec).is_none()
+    {
         return Err(format!(
-            "{spec}: vp try starts from file:PATH or env:VAR; add a password manager later with the install line's --store"
+            "{spec}: vp try takes a key's reference in your password manager, such as {name}=op:op://vault/item/field; the install line's --store connects one"
         ));
-    };
-    let value = value.trim().to_string();
-    if value.is_empty() {
-        return Err(format!("{spec} is empty: nothing saved"));
     }
     Ok(Source {
         name,
-        value,
-        left: Some(left),
+        reference: spec.to_string(),
     })
 }
 
@@ -496,7 +439,7 @@ openssl req -x509 -new -nodes -key /var/lib/vp/ca/ca.key -sha256 -days 3650 -sub
   -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign' -out /var/lib/vp/ca/ca.crt
 chown -R vp:vp /var/lib/vp
 chmod 644 /var/lib/vp/ca/ca.crt
-install -m 400 -o root -g root "$d/key" /etc/vp/backup.key.from-try
+if grep -q 'BEGIN' "$d/key"; then install -m 400 -o root -g root "$d/key" /etc/vp/backup.key.from-try; fi
 finished=1
 "#;
 
@@ -535,7 +478,6 @@ const REMOVE_LINUX: &str = r#"systemctl disable --now vp-proxy.service vp.servic
 systemctl stop vp-backup.service vp-update.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/vp-proxy.service /etc/systemd/system/vp.service /etc/systemd/system/vp-backup.service /etc/systemd/system/vp-backup.timer /etc/systemd/system/vp-update.service /etc/systemd/system/vp-update.timer
 systemctl daemon-reload
-find /var/lib/vp/vault /var/lib/vp.moving/vault -type f -exec shred -u {} + 2>/dev/null || true
 rm -rf /var/lib/vp /var/lib/vp.* /var/lib/vp-backups /var/lib/vp-update /etc/vp /usr/local/lib/vp /usr/local/bin/vp
 userdel vp 2>/dev/null || true
 [ ! -e /var/lib/vp ] && [ ! -e /var/lib/vp.moving ] && [ ! -e /etc/vp ] && [ ! -e /usr/local/lib/vp ]
@@ -595,7 +537,12 @@ fn move_steps(args: &[&str]) -> Res<()> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match *a {
-            "--key" => key = Some(*it.next().ok_or("--key needs the backup key file")?),
+            "--key" => {
+                key = Some(
+                    *it.next()
+                        .ok_or("--key needs a file holding the backup key the install printed")?,
+                )
+            }
             "--force" => force = true,
             "--yes" => yes = true,
             h if host.is_none() && !h.starts_with('-') => host = Some(h),
@@ -657,7 +604,7 @@ fn move_steps(args: &[&str]) -> Res<()> {
     }
     let key = match key {
         Some(k) => fs::read(k).map_err(|e| format!("{k}: {e}"))?,
-        None => {
+        None if Path::new("/etc/vp/backup.key").exists() => {
             let out = Command::new("sudo")
                 .args(["cat", "/etc/vp/backup.key"])
                 .stderr(Stdio::inherit())
@@ -667,6 +614,9 @@ fn move_steps(args: &[&str]) -> Res<()> {
                 return Err("the backup key isn't in /etc/vp/backup.key: pass the copy you saved with --key FILE".into());
             }
             out.stdout
+        }
+        None => {
+            return Err("vp try move needs the backup key the install printed (vp-backup-key-1:…): save it in a file and pass --key FILE".into());
         }
     };
 
@@ -760,7 +710,7 @@ fn move_steps(args: &[&str]) -> Res<()> {
         ));
     }
     println!(
-        "Machine {machine} is bound to {addr} on {remote}. That broker has a new proxy CA, owner token and management token; backups there still encrypt to your backup key, kept on it as /etc/vp/backup.key.from-try: save it, then delete it there."
+        "Machine {machine} is bound to {addr} on {remote}. That broker has a new proxy CA, owner token and management token; its backups now encrypt to the backup key you passed, not the one its own install printed."
     );
     println!("vp-try-move: ok machine={machine} broker={remote} address={addr}");
     Ok(())

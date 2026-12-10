@@ -32,7 +32,7 @@ jobs:
       - name: Clippy has no warnings
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - uses: ./.github/actions/fuzz-setup
-      - run: cargo build --release --locked
+      - run: cargo build --release --locked --features vp/fake-store
       - run: VP_E2E_PREBUILT=1 tests/setup.sh
       - run: bash fuzz/build.sh
       - run: GOFLAGS=-trimpath iron-proxy/fuzz.sh build

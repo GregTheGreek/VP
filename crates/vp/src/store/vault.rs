@@ -24,6 +24,28 @@ impl Store for Vault {
             crate::store::setting("VAULT_ADDR").unwrap_or_default()
         ))
     }
+    fn places(&self) -> Res<Vec<(String, String)>> {
+        let (status, body) = call("GET", "sys/internal/ui/mounts", None)?;
+        let j = ok(status, &body, "listing the mounts this token can use")?;
+        let Some(Json::Obj(mounts)) = j.get("data").and_then(|d| d.get("secret")) else {
+            return Ok(vec![]);
+        };
+        let mut out: Vec<(String, String)> = mounts
+            .iter()
+            .filter(|(_, m)| {
+                m.get("type").and_then(Json::str) == Some("kv")
+                    && m.get("options")
+                        .and_then(|o| o.get("version"))
+                        .and_then(Json::str)
+                        == Some("2")
+            })
+            .map(|(path, _)| path.trim_matches('/').to_string())
+            .filter(|p| !p.is_empty())
+            .map(|p| (p.clone(), p))
+            .collect();
+        out.sort();
+        Ok(out)
+    }
     fn check(&self) -> Res<()> {
         list_dir(&mount().ok_or("VP_VAULT_MOUNT is not set")?, "").map(drop)
     }
@@ -56,6 +78,20 @@ impl Store for Vault {
             }
         }
         out.sort();
+        Ok(out)
+    }
+    fn keys(&self) -> Res<Vec<(String, String)>> {
+        let mut out = vec![];
+        for (path, readable) in self.list()? {
+            let r = parse(&path)?;
+            if let (Json::Obj(fields), _) = read_data(&r.mount, &r.path)? {
+                for (field, value) in fields {
+                    if matches!(value, Json::Str(_)) && !field.contains(['\t', '\n', '\r', '#']) {
+                        out.push((format!("{path}#{field}"), format!("{readable} › {field}")));
+                    }
+                }
+            }
+        }
         Ok(out)
     }
     fn check_reference(&self, reference: &str) -> Res<()> {

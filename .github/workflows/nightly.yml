@@ -49,8 +49,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: ./.github/actions/e2e-setup
       - uses: ./.github/actions/fuzz-setup
-      - run: cargo build --release --locked
-      - run: cargo test --release --locked
+      - run: cargo build --release --locked --features vp/fake-store
+      - run: cargo test --release --locked --features vp/fake-store
       - run: VP_E2E_PREBUILT=1 tests/setup.sh
       - run: bash fuzz/build.sh
       - run: GOFLAGS=-trimpath iron-proxy/fuzz.sh build

@@ -15,6 +15,57 @@ fn region() -> Option<String> {
     crate::store::setting("VP_AWS_SM_REGION")
 }
 
+fn detected_region() -> Option<String> {
+    let valid = |r: &str| {
+        let r = r.trim();
+        (!r.is_empty()
+            && r.len() < 32
+            && r.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+        .then(|| r.to_string())
+    };
+    let run = |cmd: &mut Command| {
+        cmd.stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+    };
+    let from_env = ["AWS_REGION", "AWS_DEFAULT_REGION"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().and_then(|r| valid(&r)));
+    let from_cli = || {
+        let bin = std::env::var("VP_AWS").unwrap_or_else(|_| "aws".into());
+        run(Command::new(bin)
+            .args(["configure", "get", "region"])
+            .envs(crate::store::saved_env()))
+        .and_then(|r| valid(&r))
+    };
+    let from_instance = || {
+        let imds = std::env::var("VP_AWS_IMDS").unwrap_or_else(|_| "http://169.254.169.254".into());
+        let token = run(Command::new("curl").args([
+            "-sf",
+            "--max-time",
+            "1",
+            "-X",
+            "PUT",
+            "-H",
+            "X-aws-ec2-metadata-token-ttl-seconds: 60",
+            &format!("{imds}/latest/api/token"),
+        ]))?;
+        run(Command::new("curl").args([
+            "-sf",
+            "--max-time",
+            "1",
+            "-H",
+            &format!("X-aws-ec2-metadata-token: {}", token.trim()),
+            &format!("{imds}/latest/meta-data/placement/region"),
+        ]))
+        .and_then(|r| valid(&r))
+    };
+    from_env.or_else(from_cli).or_else(from_instance)
+}
+
 fn split(reference: &str) -> (&str, Option<&str>) {
     match reference.split_once('#') {
         Some((id, key)) => (id, Some(key)),
@@ -34,6 +85,11 @@ impl Store for SecretsManager {
     }
     fn check(&self) -> Res<()> {
         aws(&["list-secrets", "--max-results", "1"], None).map(drop)
+    }
+    fn places(&self) -> Res<Vec<(String, String)>> {
+        Ok(detected_region()
+            .map(|r| vec![(r.clone(), r)])
+            .unwrap_or_default())
     }
     fn list(&self) -> Res<Vec<(String, String)>> {
         let region = region().ok_or("VP_AWS_SM_REGION is not set")?;

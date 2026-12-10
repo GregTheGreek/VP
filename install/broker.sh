@@ -2,7 +2,7 @@
 set -euo pipefail
 [[ $(uname -s) != Darwin ]] || exec "$(dirname "$0")/broker-macos.sh" "$@"
 repo=$(cd "$(dirname "$0")/.." && pwd)
-ip= owner= ui_url= store= dist= notailnet= bind= env_port=9094 proxy_port=8080 kept=() network=auto paste_key= yes= net= warnings=()
+ip= owner= ui_url= store= dist= notailnet= bind= env_port=9094 proxy_port=8080 kept=() network=auto backup_key= yes= net= warnings=()
 while [[ $# -gt 0 ]]; do
   case $1 in
   --ip) ip=${2:?--ip needs an address}; kept+=("$1" "$2"); shift 2 ;;
@@ -15,9 +15,8 @@ while [[ $# -gt 0 ]]; do
   --public-port) env_port=${2:?--public-port needs a port}; kept+=("$1" "$2"); shift 2 ;;
   --public-proxy-port) proxy_port=${2:?--public-proxy-port needs a port}; kept+=("$1" "$2"); shift 2 ;;
   --network) network=${2:?--network needs auto, tailnet, public, private or local}; kept+=("$1" "$2"); shift 2 ;;
-  --key) paste_key=${2:?--key needs a name for the key, such as anthropic}; shift 2 ;;
   --yes) yes=1; shift ;;
-  *) echo "usage: install/broker.sh [--network auto|tailnet|public|private|local] [--ip ADDR] [--no-tailnet [--bind ADDR] [--public-port PORT] [--public-proxy-port PORT]] [--owner LOGIN] [--ui-url URL] [--store op|bws|vault|aws] [--key NAME] [--yes] [--dist DIR]" >&2; exit 2 ;;
+  *) echo "usage: install/broker.sh [--network auto|tailnet|public|private|local] [--ip ADDR] [--no-tailnet [--bind ADDR] [--public-port PORT] [--public-proxy-port PORT]] [--owner LOGIN] [--ui-url URL] [--store op|bws|vault|aws] [--yes] [--dist DIR]" >&2; exit 2 ;;
   esac
 done
 [[ $(id -u) != 0 || -n ${VP_UPDATING:-} ]] || { echo "run as a user with sudo, not as root (the build runs as you)" >&2; exit 1; }
@@ -70,17 +69,12 @@ ask_store() {
 }
 pick_store() {
   local n
-  printf '%s\n' 'Where are the keys vp should hand out?' '  1) Paste an API key now: this broker keeps it, no password manager needed' '  2) 1Password' \
-    '  3) Bitwarden Secrets Manager' '  4) HashiCorp Vault or OpenBao' '  5) AWS Secrets Manager' \
+  printf '%s\n' 'Which password manager holds the keys vp should hand out?' '  1) 1Password' \
+    '  2) Bitwarden Secrets Manager' '  3) HashiCorp Vault or OpenBao' '  4) AWS Secrets Manager' \
     "  Enter) later, in the setup page on the owner page" >/dev/tty
   IFS= read -r -p 'Choice: ' n </dev/tty || true
-  case $n in 2) store=op ;; 3) store=bws ;; 4) store=vault ;; 5) store=aws ;; *) store= ;; esac
-  if [[ $n == 1 ]]; then
-    IFS= read -r -p 'A name for it (Enter: anthropic): ' paste_key </dev/tty || true
-    paste_key=${paste_key:-anthropic}
-  fi
+  case $n in 1) store=op ;; 2) store=bws ;; 3) store=vault ;; 4) store=aws ;; *) store= ;; esac
 }
-vp_has_secret() { sudo -u vp env VP_STATE=/var/lib/vp /usr/local/lib/vp/vp secret list 2>/dev/null | cut -f1 | grep -qxF "$1"; }
 tailscale_cli() { command -v tailscale || { [[ -x /usr/bin/tailscale ]] && echo /usr/bin/tailscale; } || true; }
 warn_hard() {
   local line
@@ -164,7 +158,7 @@ stores_summary() {
     echo "Password manager: none connected yet; add one with $again --store op|bws|vault|aws"
 }
 detect_network
-[[ -n $store || -n $paste_key || -z $tty ]] || sudo test -f /etc/vp/broker.env || pick_store
+[[ -n $store || -z $tty ]] || sudo test -f /etc/vp/broker.env || pick_store
 [[ -z $store ]] || ask_store "$store"
 [[ $ip =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "--ip: $ip is not an IPv4 address" >&2; exit 1; }
 IFS=. read -r o1 o2 _ <<<"$ip"
@@ -251,7 +245,7 @@ fi
 
 id vp >/dev/null 2>&1 || sudo useradd --system --home-dir /var/lib/vp --no-create-home --shell /usr/sbin/nologin vp
 sudo install -d -m 755 /usr/local/lib/vp /etc/vp
-sudo install -d -m 700 -o vp -g vp /var/lib/vp /var/lib/vp/ca /var/lib/vp/vault /var/lib/vp-backups /etc/vp/backup /etc/vp/backup/.ssh
+sudo install -d -m 700 -o vp -g vp /var/lib/vp /var/lib/vp/ca /var/lib/vp-backups /etc/vp/backup /etc/vp/backup/.ssh
 sudo install -m 755 "$own" /usr/local/lib/vp/vp
 sudo rm -rf /usr/local/lib/vp/dist && sudo install -d -m 755 /usr/local/lib/vp/dist
 sudo install -m 644 $(awk -v d="$clients/" '{ print d $2 }' "$clients/SHA256SUMS") "$clients/SHA256SUMS" /usr/local/lib/vp/dist/
@@ -338,11 +332,10 @@ sudo test -f /etc/vp/backup/.ssh/id_ed25519 ||
 printf '%s\n' 'Host *' '  BatchMode yes' '  IdentityFile /etc/vp/backup/.ssh/id_ed25519' \
   '  UserKnownHostsFile /etc/vp/backup/.ssh/known_hosts' '  StrictHostKeyChecking accept-new' '  ConnectTimeout 20' '  ServerAliveInterval 30' |
   sudo -u vp tee /etc/vp/backup/.ssh/config >/dev/null
-if ! sudo test -f /var/lib/vp/backup.crt; then
-  k=$(sudo -u vp mktemp -d)
-  sudo -u vp env VP_STATE=/var/lib/vp /usr/local/lib/vp/vp backup init --key "$k/key" >/dev/null
-  sudo install -m 400 -o root -g root "$k/key" /etc/vp/backup.key && sudo rm -rf "$k"
+if ! sudo test -f /var/lib/vp/backup.pub -o -f /var/lib/vp/backup.crt; then
+  backup_key=$(sudo -u vp env VP_STATE=/var/lib/vp /usr/local/lib/vp/vp backup init 2>/dev/null)
 fi
+[[ -z $store ]] || as_vp "grep -qxF $store /var/lib/vp/import 2>/dev/null || echo $store >>/var/lib/vp/import"
 sudo chmod 644 /var/lib/vp/ca/ca.crt
 [[ $net != local ]] || sudo install -m 644 /var/lib/vp/ca/ca.crt /etc/vp/ca.crt
 
@@ -482,13 +475,6 @@ if [[ $bind != "$ip" ]] && ! timeout 5 bash -c "exec 3<>/dev/tcp/$ip/$env_port" 
   echo "warning: the broker listens on $bind, but $ip:$env_port doesn't answer from here. That is expected where the NAT doesn't loop back. If a machine's install line can't connect, forward TCP $env_port and $proxy_port on $ip to 9094 and 8080 on $bind, or run this line again with --public-port PORT --public-proxy-port PORT: the ports that do reach them." >&2
   warnings+=(ports-unchecked)
 fi
-if [[ -n $paste_key ]]; then
-  if [[ -n $tty ]] && /usr/local/bin/vp secret paste "$paste_key" </dev/tty; then :; else
-    echo "the key for $paste_key is not saved yet: run vp secret paste $paste_key" >&2
-    warnings+=(key-not-saved)
-  fi
-fi
-
 cat <<EOF
 
 The broker is running (vp-proxy.service, vp.service): proxy $scheme://$ip:$proxy_port, machines $scheme://$ip:$env_port.$([[ -z $notailnet ]] || echo "
@@ -507,7 +493,7 @@ else
 fi)
 $(stores_summary 'https://developer.1password.com/docs/cli/get-started/')   (settings in /etc/vp/broker.env)
 
-Backups: on, hourly, into /var/lib/vp-backups. Nothing to do now; once vp works, the owner page shows how to keep the backup key and copies off this computer.
+Backups: on, hourly, into /var/lib/vp-backups, encrypted to a key this broker doesn't keep.$([[ -z $backup_key ]] || printf '\n  Save this backup key in your password manager now. It is shown only once, and no backup restores without it:\n  %s' "$backup_key")
 $(if ! sudo test -s /etc/vp/update/site; then
   echo "Updates: run the install line again. This install has no pinned release key, so automatic updates aren't available."
 elif [[ $(sudo cat /etc/vp/update/auto 2>/dev/null) == on ]]; then
@@ -520,7 +506,7 @@ Licence: Apache-2.0, /usr/local/lib/vp/LICENSE. Third-party licences: /usr/local
 
 Next: the setup page walks you through the rest: $(if [[ -n $url ]]; then echo "${url}setup"; else echo "http://$ui:9095/setup#token=\$(sudo cat /var/lib/vp/ui-token)"; fi)
 Or in the terminal:
-$([[ -n $paste_key ]] && vp_has_secret "$paste_key" || echo "  vp secret paste anthropic        paste a key (or: vp secret add NAME op://<vault>/<item>/<field>)")
+  vp secret add anthropic op:op://<vault>/<item>/<field>   a key in your password manager, by reference (vp store list shows them)
 $(case $net in
   tailnet) echo "  vp machine add laptop <its tailnet IP>   prints a one-time line to run on that machine (or: vp machine import)" ;;
   local) echo "  vp machine add laptop 127.0.0.1, then on this computer: vp enroll <the vpe_ code it prints>   (not its curl line: on the broker that replaces vp)" ;;

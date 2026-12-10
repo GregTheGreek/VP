@@ -51,24 +51,22 @@ pub fn check(ctx: &Ctx, args: &[&str]) -> Res<()> {
         checks.push(warn(
             "secrets",
             "no secret yet",
-            "vp secret paste anthropic (or vp secret add NAME op://…)",
+            "save the key in your password manager, then vp secret add anthropic op:op://vault/item/field (vp store list shows the references)",
         ));
     }
     for s in &secrets {
-        let (scheme, value) = s.source.split_once(':').unwrap_or(("", ""));
+        let scheme = crate::signing::credential_source(&s.source)
+            .split_once(':')
+            .map_or("", |(s, _)| s);
         let name = s.name.as_str();
         checks.push(match (scheme, store::of_source(&s.source)) {
-            ("file", _) => match crate::secret::check_file(ctx, name, value) {
-                Ok(()) => ok("secret", format!("{name}: the proxy can read {value}")),
-                Err(e) => fail("secret", format!("{name}: {e}"), format!("vp secret paste {name}")),
-            },
-            ("env", _) => ok("secret", format!("{name}: read from ${value} in the broker's service settings")),
+            ("file" | "env", _) => fail("secret", format!("{name}: kept on this broker ({}), not in a password manager", s.source), format!("save the key in your password manager, then point {name} at it: vp secret add {name} REF, or vp store switch SCHEME for every such secret at once (it matches them by name)")),
             (_, Some((st, r))) if st.configured().is_some() => match st.read(r) {
                 Ok(_) => ok("secret", format!("{name}: {} returns it", st.name())),
                 Err(e) => fail("secret", format!("{name}: {}: {e}", st.name()), format!("fix the reference with vp secret add {name} …, or the store's access")),
             },
             (_, Some((st, _))) => ok("secret", format!("{name}: in {}, read by the proxy on first use (vp audit shows store_unavailable if that fails)", st.name())),
-            _ => fail("secret", format!("{name}: unsupported source {}", s.source), format!("vp secret paste {name}")),
+            _ => fail("secret", format!("{name}: unsupported source {}", s.source), format!("vp secret add {name} REF, a reference into your password manager")),
         });
     }
     let (now, machines, grants) = (now(), ctx.machines()?, ctx.grants()?);
@@ -106,7 +104,21 @@ pub fn check(ctx: &Ctx, args: &[&str]) -> Res<()> {
         "local" => warn("backups", "backups run, but stay on this computer", "set VP_BACKUP_TO (install/README.md, Backups), and keep the backup key off this computer"),
         "failed" => fail("backups", format!("the last backup failed: {}", b.error), "see vp.log; fix VP_BACKUP_TO or its credentials"),
         "stale" => warn("backups", "no backup in a while", "check vp-backup.timer"),
+        "off" => warn("backups", "backups are off", "vp backup init (as the vp user), then save the key it prints in your password manager"),
         state => warn("backups", format!("backups: {state}"), "they start within the hour after install"),
     });
+    if b.legacy {
+        checks.push(warn("backup key", "backups use the old P-256 key, which a quantum computer could break", "vp backup init (as the vp user), then save the key it prints in your password manager; keep the old key until the backups made with it have expired"));
+    }
+    if !b.key.is_empty() {
+        checks.push(warn(
+            "backup key",
+            format!("{} is still on this broker", b.key),
+            format!(
+                "save it in your password manager, then sudo shred -u {}",
+                b.key
+            ),
+        ));
+    }
     report("broker", &checks, as_json)
 }

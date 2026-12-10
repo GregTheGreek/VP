@@ -7,9 +7,13 @@ pub struct Fake(&'static str, &'static str, &'static str);
 
 pub static A: Fake = Fake("fakea", "Fake store A", "VP_FAKE_STORE_A");
 pub static B: Fake = Fake("fakeb", "Fake store B", "VP_FAKE_STORE_B");
+pub static FIXTURES: Fake = Fake("fixture", "Test fixtures", "");
 
 impl Fake {
     fn dir(&self) -> Res<PathBuf> {
+        if self.2.is_empty() {
+            return Ok(crate::Ctx::from_env().state);
+        }
         std::env::var(self.2)
             .ok()
             .filter(|d| !d.is_empty())
@@ -66,6 +70,9 @@ impl Store for Fake {
         self.1
     }
     fn configured(&self) -> Option<String> {
+        if self.2.is_empty() {
+            return None;
+        }
         let dir = self.dir().ok()?;
         Some(
             dir.file_name()
@@ -106,6 +113,9 @@ impl Store for Fake {
     }
     fn check_reference(&self, reference: &str) -> Res<()> {
         self.path(reference).map(drop)
+    }
+    fn switchable(&self) -> bool {
+        !self.2.is_empty()
     }
     fn source_yaml(&self, reference: &str, indent: &str) -> Res<String> {
         Ok(format!(

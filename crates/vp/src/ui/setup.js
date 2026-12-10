@@ -11,13 +11,12 @@ const TRIES = {
   openai: (v) => `curl -sS https://api.openai.com/v1/models -H "Authorization: Bearer $${v}"`,
   github: (v) => `curl -sS https://api.github.com/user -H "Authorization: Bearer $${v}"`,
 };
-const wiz = { data: null, state: null, at: '', auto: true, added: null, keys: 'paste', store: '', fields: null };
+const wiz = { data: null, state: null, at: '', auto: true, added: null, store: '' };
 
 async function setupLoad() {
   wiz.data = await api('/api/setup');
   wiz.state = await api('/api/state');
   if (wiz.auto || !wiz.data.steps.some((s) => s.id === wiz.at)) wiz.at = wiz.data.next || 'done';
-  if (wiz.at === 'keys' && wiz.data.stores.some((s) => s.connected)) wiz.fields = await api('/api/op').catch(() => null);
   setupRender();
 }
 
@@ -69,54 +68,47 @@ function doneNote(text) {
 }
 
 function storeFields(s) {
+  const pick = wiz.choose && wiz.choose.store === s.scheme ? wiz.choose : null;
+  const typed = (k, v) => (pick && k in pick.values ? pick.values[k] : v);
+  const found = s.scheme === 'aws' ? 'empty: found from this broker' : 'empty: found from the token';
   return s.fields.map((x) => el('label', { class: 'field' }, x.key + (x.optional ? ' (optional)' : ''),
-    el('input', x.secret
-      ? { name: x.key, type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: x.set ? 'saved: leave empty to keep' : '', required: !x.optional && !x.set }
-      : { name: x.key, value: x.value, spellcheck: 'false', required: !x.optional })));
+    pick && pick.choose === x.key
+      ? el('select', { name: x.key, required: true }, pick.choices.map((c) => el('option', { value: c.value }, c.label === c.value ? c.value : `${c.label} (${c.value})`)))
+      : el('input', x.secret
+        ? { name: x.key, type: 'password', autocomplete: 'off', spellcheck: 'false', value: typed(x.key, ''), placeholder: x.set ? 'saved: leave empty to keep' : '', required: !x.optional && !x.set }
+        : { name: x.key, value: typed(x.key, x.value), spellcheck: 'false', placeholder: x.auto ? found : '', required: !x.optional && !x.auto })));
 }
 
 function keysStep(d) {
   const secrets = wiz.state.secrets;
-  const tabs = el('div', { class: 'seg', role: 'group', 'aria-label': 'Where the keys are' },
-    [['paste', 'Paste a key'], ['store', 'Password manager']].map(([k, label]) =>
-      el('button', { type: 'button', 'aria-pressed': String(wiz.keys === k), onclick: () => { wiz.keys = k; setupRender(); } }, label)));
-  const intro = heading('Your keys', 'vp hands out placeholders, never your real keys. Give the broker one key to start: paste it, or connect the password manager that holds it.');
+  const intro = heading('Your keys', 'vp hands out placeholders, never your real keys. Connect the password manager that holds your keys: the broker adds every key in it.');
   const have = secrets.length ? doneNote(`The broker has ${plural(secrets.length, 'secret')}: ${secrets.map((s) => s.name).join(', ')}.`) : null;
   const next = secrets.length ? el('button', { type: 'button', class: 'primary', onclick: () => { wiz.auto = true; wiz.at = ''; setupLoad().catch(report); } }, 'Continue') : null;
-  if (wiz.keys === 'paste') {
-    return stepForm([intro, have, tabs,
-      el('label', { class: 'field' }, 'Name', el('input', { name: 'name', value: secrets.some((s) => s.name === 'anthropic') ? '' : 'anthropic', spellcheck: 'false', required: true })),
-      el('label', { class: 'field' }, 'Key', el('input', { name: 'value', type: 'password', autocomplete: 'off', spellcheck: 'false', required: true, placeholder: 'sk-ant-…' })),
-      el('p', { class: 'muted small' }, 'The broker keeps it in a file only it reads. Machines get a placeholder.'),
-    ], 'Save key', (f) => post('/api/setup/paste', new URLSearchParams({ name: f.name.value.trim(), value: f.value.value })), next);
-  }
   const s = d.stores.find((x) => x.scheme === wiz.store) || d.stores.find((x) => x.connected) || d.stores[0];
   const pick = el('div', { class: 'options compact', role: 'radiogroup', 'aria-label': 'Password manager' }, d.stores.map((x) =>
     el('label', { class: 'option' }, el('input', { type: 'radio', name: 'store', value: x.scheme, checked: x === s, onchange: () => { wiz.store = x.scheme; setupRender(); } }),
       el('span', { class: 'lines' }, el('strong', {}, x.name), x.connected ? el('span', { class: 'small ok-text' }, 'Connected') : null))));
-  const parts = [intro, have, tabs, pick];
+  const parts = [intro, have, pick];
   if (s.installer) {
     parts.push(el('p', { class: 'callout' }, `${s.name} is set in /etc/vp/broker.env by the installer. Change it by running the install line again with --store ${s.scheme}.`));
   } else {
+    if (wiz.choose && wiz.choose.store === s.scheme) parts.push(el('p', { class: 'callout' }, `The token reaches more than one ${wiz.choose.noun}. Pick the one that holds your keys.`));
     parts.push(storeFields(s), el('p', { class: 'muted small' }, 'The broker checks the connection before it saves anything. Tokens stay on the broker, readable only by its service user.'));
   }
   const store = !s.installer ? stepForm(parts, s.connected ? 'Save' : 'Connect', (f) => {
     const q = new URLSearchParams({ store: s.scheme });
     for (const x of s.fields) if (!(x.secret && x.set && !f[x.key].value)) q.set(x.key, f[x.key].value.trim());
-    return post('/api/setup/store', q).then(() => true);
+    return post('/api/setup/store', q).then((r) => {
+      wiz.choose = r.choose ? { ...r, values: Object.fromEntries(s.fields.map((x) => [x.key, f[x.key].value])) } : null;
+      return true;
+    });
   }, next) : el('div', { class: 'card wizard-step' }, parts, el('div', { class: 'bar actions' }, el('span', { class: 'grow' }), next));
-  if (!s.connected || !wiz.fields) return store;
-  const open = wiz.fields.fields.filter((x) => x.ref && (x.store || 'op') === s.scheme);
-  const field = el('select', { name: 'ref', required: true, 'aria-label': 'Field' }, el('option', { value: '' }, open.length ? 'pick a field…' : 'nothing to add'), open.map((x) => el('option', { value: x.ref }, x.name)));
-  const name = el('input', { name: 'name', spellcheck: 'false', placeholder: 'anthropic', required: true });
-  field.addEventListener('change', () => { const x = open.find((o) => o.ref === field.value); if (x) name.value = slug(x.name); });
-  return [stepForm([
-    el('h2', {}, `Add a key from ${s.name}`),
-    el('p', { class: 'muted small' }, `${plural(wiz.fields.fields.length, 'field')} in ${s.name}. The broker keeps only the reference; the value stays there.`),
-    el('div', { class: 'form-row' }, el('label', { class: 'field grow' }, s.scheme === 'vault' ? 'Secret' : 'Field', field),
-      s.scheme === 'vault' ? el('label', { class: 'field' }, 'Key in it', el('input', { name: 'key', spellcheck: 'false', placeholder: 'api_key', required: true })) : null,
-      el('label', { class: 'field' }, 'Name', name)),
-  ], 'Add key', (f) => post('/api/secret', new URLSearchParams({ name: f.name.value.trim(), ref: f.ref.value + (f.key ? '#' + f.key.value.trim() : '') }))), store];
+  if (!s.connected) return store;
+  const mine = secrets.length ? `Every key in ${s.name} is a secret here, named after its item and field. Keys you save there later are added within a minute.` : `${s.name} has no key the broker can add yet. Save one there; the broker adds it within a minute.`;
+  return [store, el('div', { class: 'card wizard-step' },
+    el('h2', {}, `Keys from ${s.name}`),
+    el('p', {}, mine),
+    el('p', { class: 'muted small' }, `The broker keeps only references; the values stay in ${s.name}. No machine can use a key until you grant it.`))];
 }
 
 function networkStep(d) {
@@ -167,6 +159,8 @@ function requestStep() {
   if (!g) {
     const guess = (s) => (st.providers.find((p) => s.toLowerCase().includes(p.name)) || st.providers.find((p) => p.name === 'anthropic') || st.providers[0] || {}).name;
     const secret = el('select', { name: 'secret', required: true, 'aria-label': 'Secret' }, st.secrets.map((s) => el('option', { value: s.name }, s.name)));
+    const known = st.secrets.find((s) => st.providers.some((p) => s.name.toLowerCase().includes(p.name)));
+    if (known) secret.value = known.name;
     const provider = el('select', { name: 'provider', required: true, 'aria-label': 'API' }, st.providers.map((p) => el('option', { value: p.name }, `${cap(p.name)} (${p.host})`)));
     provider.value = guess(secret.value || '');
     secret.addEventListener('change', () => { provider.value = guess(secret.value); });

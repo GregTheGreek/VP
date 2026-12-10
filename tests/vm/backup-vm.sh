@@ -6,8 +6,8 @@ export PATH="$HOME/.local/bin:$PATH" BOXD_TOKEN="${BOXD_TOKEN:-${BOXD_API_KEY:-}
 command -v boxd >/dev/null || { echo "install the boxd CLI first" >&2; exit 1; }
 vp=../target/release/vp
 key=${VP_BACKUP_KEY:-${XDG_CONFIG_HOME:-$HOME/.config}/vp/tests-backup.key}
-if [[ ! -f .state/backup.crt ]]; then mkdir -p "$(dirname "$key")"; $vp backup init --key "$key" >/dev/null || exit 1; fi
-[[ -f $key ]] || { echo "set VP_BACKUP_KEY to the private key of .state/backup.crt" >&2; exit 1; }
+if [[ ! -f .state/backup.pub ]]; then mkdir -p "$(dirname "$key")"; (umask 077; $vp backup init 2>/dev/null >"$key") || exit 1; fi
+[[ -s $key ]] || { echo "set VP_BACKUP_KEY to the private key of .state/backup.pub" >&2; exit 1; }
 
 vm=${VP_VM:-vp-restore-$(openssl rand -hex 3)}
 [[ -n ${VP_VM:-} ]] && KEEP=1
@@ -78,7 +78,7 @@ check "new broker: a fresh VM with no broker state" "fresh" \
   "$(on $vm "mkdir -p ~/vp && tar -xzf /tmp/repo.tgz -C ~/vp && test ! -e ~/vp/tests/.state && echo fresh")"
 for _ in 1 2 3 4 5; do
   on $vm "{ [ -x ~/.cargo/bin/cargo ] || curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal >/dev/null; } &&
-    cd ~/vp && ~/.cargo/bin/cargo build -q --release && echo built" | tail -3 >"$tmp/build"
+    cd ~/vp && ~/.cargo/bin/cargo build -q --release --features vp/fake-store && echo built" | tail -3 >"$tmp/build"
   grep -qx built "$tmp/build" && break
   sleep 5
 done

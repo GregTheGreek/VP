@@ -8,7 +8,7 @@ How to connect Linear, Slack, Google Workspace, Microsoft 365, Atlassian, Notion
 
 Use the simplest credential that works:
 
-- **An API or personal token** where the provider offers a scoped one: Notion, Atlassian, Sentry, Vercel and Cloudflare. Paste it with `vp secret paste NAME` and grant it like any other key. Nothing renews it, so note its expiry date.
+- **An API or personal token** where the provider offers a scoped one: Notion, Atlassian, Sentry, Vercel and Cloudflare. Save it in your password manager, add it with `vp secret add NAME <reference>` and grant it like any other key. Nothing renews it, so note its expiry date.
 - **OAuth** where there is no good token: Linear, Slack user tokens, Google Workspace and Microsoft 365. You create an app in the provider's console, then `vp connect oauth2` signs you in once. The broker keeps the access and refresh tokens in your store and renews them itself. Machines only ever get a placeholder.
 
 ## How the sign-in comes back
@@ -195,18 +195,18 @@ The client sends the token with HTTP Basic auth, your Atlassian email as the use
 2. On the broker:
 
    ```sh
-   vp secret paste jira
+   vp secret add jira op:op://<vault>/<item>/<field>
    vp grant jira --machine laptop --provider jira --host <SITE>.atlassian.net
    ```
 
 **Narrower: a token with scopes.** These work only through `api.atlassian.com/ex/jira/<CLOUD_ID>`, which the `jira` preset doesn't cover, so the grant spells out its rules.
 
-1. Choose **Create API token with scopes**, pick Jira (or Confluence) and scopes such as `read:jira-work` and `read:jira-user`.
+1. Choose **Create API token with scopes**, pick Jira (or Confluence) and scopes such as `read:jira-work` and `read:jira-user`. Save it in your password manager.
 2. Find the cloud ID at `https://<SITE>.atlassian.net/_edge/tenant_info`.
 3. On the broker:
 
    ```sh
-   vp secret paste jira
+   vp secret add jira op:op://<vault>/<item>/<field>
    vp grant jira --machine laptop --host api.atlassian.com --var JIRA_API_TOKEN --method GET --path '/ex/jira/<CLOUD_ID>/rest/api/3/*'
    ```
 
@@ -222,11 +222,11 @@ A personal access token acts as you, with your page permissions. You don't share
 - **Plus:** every member.
 - **Business and Enterprise:** owners by default, and an admin can allow more people.
 
-1. Open [notion.so/developers/tokens](https://www.notion.so/developers/tokens) and choose **New token**. Give it the **Notion API** capability and an expiry of 7 days to 1 year (the default is 1 year).
-2. On the broker:
+1. Open [notion.so/developers/tokens](https://www.notion.so/developers/tokens) and choose **New token**. Give it the **Notion API** capability and an expiry of 7 days to 1 year (the default is 1 year). Save it in your password manager.
+2. On the broker, add it by its reference:
 
    ```sh
-   vp secret paste notion
+   vp secret add notion op:op://<vault>/<item>/<field>
    vp grant notion --machine laptop --provider notion
    ```
 
@@ -235,10 +235,11 @@ A personal access token acts as you, with your page permissions. You don't share
 **Not yet run.** Source: [auth tokens](https://docs.sentry.io/account/auth-tokens/).
 
 - A **personal token** acts as you, with scopes you choose. Make one at [sentry.io → User settings → Personal Tokens](https://sentry.io/settings/account/api/auth-tokens/), with `org:read`, `project:read` and `event:read`. Add `project:releases` for releases and uploads.
+- Save the token in your password manager, then add it by its reference.
 - An **organization token** suits CI (releases and source maps), and its permissions are fixed.
 
 ```sh
-vp secret paste sentry
+vp secret add sentry op:op://<vault>/<item>/<field>
 vp grant sentry --machine laptop --provider sentry
 ```
 
@@ -248,10 +249,10 @@ For an EU organization, add `--host de.sentry.io`.
 
 **Not yet run.** Source: [access tokens](https://vercel.com/docs/rest-api/reference/welcome).
 
-At [vercel.com/account/tokens](https://vercel.com/account/tokens), name the token and set its **Scope** to one team, or one project (narrowest), not Full Account. Then pick an expiry.
+At [vercel.com/account/tokens](https://vercel.com/account/tokens), name the token and set its **Scope** to one team, or one project (narrowest), not Full Account. Then pick an expiry, and save the token in your password manager.
 
 ```sh
-vp secret paste vercel
+vp secret add vercel op:op://<vault>/<item>/<field>
 vp grant vercel --machine laptop --provider vercel
 ```
 
@@ -262,11 +263,11 @@ A full-account token needs `?teamId=` on requests for a team's resources.
 **Not yet run.** Source: [create an API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/).
 
 1. At [dash.cloudflare.com → My Profile → API Tokens](https://dash.cloudflare.com/profile/api-tokens/), choose **Create Token**. Start from the **Read all resources** template, or build one with only the accounts, zones and permissions the agent needs.
-2. Only the broker sends the real token. If the broker has a fixed public IP address, put it in **Client IP Address Filtering**. Set an expiry.
-3. On the broker:
+2. Only the broker sends the real token. If the broker has a fixed public IP address, put it in **Client IP Address Filtering**. Set an expiry, and save the token in your password manager.
+3. On the broker, add it by its reference:
 
    ```sh
-   vp secret paste cloudflare
+   vp secret add cloudflare op:op://<vault>/<item>/<field>
    vp grant cloudflare --machine laptop --provider cloudflare
    ```
 
@@ -280,4 +281,4 @@ The owner page and `/api/state` show each OAuth connection's last error from the
 | Slack | The 30-day refresh-token limit on PKCE apps. |
 | Linear | The broker was off for over 30 days, so the refresh token expired. |
 | Microsoft 365 | A password change or admin revocation, or 90 days unused. |
-| Atlassian, Notion, Vercel, Cloudflare, Sentry | The token's expiry date passed. Make a new one and paste it with `vp secret paste NAME`. |
+| Atlassian, Notion, Vercel, Cloudflare, Sentry | The token's expiry date passed. Make a new one, save it in your password manager in place of the old one, and VP reads the new value on the next request. |

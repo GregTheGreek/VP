@@ -5,11 +5,9 @@ use std::thread;
 use std::time::Duration;
 
 pub(crate) const USAGE: &str = "usage:
-  vp secret add <name> <file:PATH | env:VAR | SCHEME:REF>   SCHEME:REF names a store's item,
-                              such as op://vault/item/field (1Password) or aws:NAME#KEY; `vp store list` shows them
-                              gcp:SOURCE, azure:SOURCE and github-app:SOURCE mint broker-only short-lived tokens
-  vp secret paste <name>      paste a key at a hidden prompt (or pipe it in); the broker keeps it in
-                              its own vault directory, the one place its proxy is sure to read
+  vp secret add <name> <SCHEME:REF>   a key in your password manager, by reference, such as
+                              op://vault/item/field (1Password) or aws:NAME#KEY; `vp store list` shows them
+                              gcp:REF, azure:REF and github-app:REF mint broker-only short-lived tokens
   vp secret list
   vp check [--json]           whether this broker is set up: the proxy, the machine endpoint, each
                               connected store, each secret's source, machines, grants and backups,
@@ -19,10 +17,16 @@ pub(crate) const USAGE: &str = "usage:
   vp secret rm <name>         remove it and revoke its active grants (they fail loudly)
   vp store list [SCHEME]      every field the connected stores can read, by reference
                               (`vp op list`: 1Password's); the active store is marked
+  vp store import <SCHEME> [off]
+                              add every key that store holds as a secret, named from its item and field,
+                              and keep adding new ones every minute (the setup page turns this on)
+  vp store places <SCHEME>    the vaults, projects, mounts or region the store's credentials reach,
+                              which the setup page fills in by itself
   vp store use <SCHEME>       where vp connect keeps new OAuth tokens (default op, 1Password)
   vp store switch <SCHEME> [--map NAME=REF]... [--dry-run]
                               move every secret and OAuth connection to that store while vp
-                              serve runs; grants, placeholders and machines stay as they are
+                              serve runs; grants, placeholders and machines stay as they are. A key
+                              still kept on this broker moves to the item named like its secret
   vp machine add <name> <ip[,ip...] | any>   the machine's tailnet IPs (or CIDRs), or any address
                               (with --no-tailnet: its token alone identifies it); prints a one-time
                               enrollment code (1h) that the machine trades for its own token
@@ -138,15 +142,16 @@ pub(crate) const USAGE: &str = "usage:
                               it with BASH_ENV set to that file (vp up -- nc hand ...)
   vp setup nanocode [DIR]     write vp's instructions into DIR/AGENTS.md, the nanocode brain's
                               workspace (default the current directory)
-  vp try [[NAME=]file:PATH | [NAME=]env:VAR] [--host HOST] [--machine NAME]
+  vp try [NAME=]SCHEME:REF [--host HOST] [--machine NAME]
                               as the user agents run as, on a broker installed with --network local:
-                              save the key, enroll this computer and grant it; `vp try move USER@HOST` moves it all to a real broker
-  vp backup init --key FILE   create the backup key pair; FILE (the private key) must leave the broker
-  vp backup <FILE | ->        the whole state, encrypted to $VP_STATE/backup.crt; safe while `vp serve` runs
+                              add the key by reference, enroll this computer and grant it; `vp try move USER@HOST --key FILE` moves it all to a real broker
+  vp backup init              create the backup key pair (post-quantum); prints the private key once, for your
+                              password manager; the broker keeps only $VP_STATE/backup.pub
+  vp backup <FILE | ->        the whole state, encrypted to $VP_STATE/backup.pub; safe while `vp serve` runs
   vp backup run               the scheduled backup: into $VP_BACKUP_DIR, keep the newest $VP_BACKUP_KEEP (48),
                               then copy offsite with $VP_BACKUP_COPY (a shell command) and/or to
                               $VP_BACKUP_S3 (http(s)://HOST/BUCKET[/PREFIX]); see install/README.md
-  vp restore <FILE | -> --key FILE [--force]
+  vp restore <FILE | -> --key <FILE | SCHEME:REF> [--force]
                               replace the state with a backup (stop the broker first; --force
                               when the state isn't empty, which is kept aside)
   vp version                  this broker's vp version, whether automatic updates are on and whether a newer one is out
@@ -213,10 +218,6 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
             println!("secret {name} saved");
             Ok(())
         }
-        ["secret", "paste", name] => {
-            println!("{}", secret::paste(&ctx, name)?);
-            Ok(())
-        }
         ["check", rest @ ..] => check::check(&ctx, rest),
         ["op", "list"] => catalog::store_list(&ctx, Some("op")),
         ["ask", rest @ ..] => ask::cli(&ctx, rest),
@@ -228,6 +229,8 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
             Ok(())
         }
         ["store", "switch", rest @ ..] => store::switch(&ctx, rest),
+        ["store", "import", rest @ ..] => store::import_cli(&ctx, rest),
+        ["store", "places", scheme] => store::places_cli(scheme),
         ["store", "list", scheme @ ..] if scheme.len() <= 1 => catalog::store_list(&ctx, scheme.first().copied()),
         ["secret", "list"] => {
             for s in ctx.secrets()? {
@@ -472,6 +475,13 @@ pub(crate) fn serve(ctx: &Ctx, interval: u64) -> Res<()> {
     let mut oauth_failed = std::collections::HashMap::new();
     let mut tokens_changed = oauth::any(ctx);
     eprintln!("vp serve: watching {} grant(s)", applied.len());
+    thread::spawn(|| {
+        let ctx = Ctx::from_env();
+        loop {
+            store::import_all(&ctx);
+            thread::sleep(Duration::from_secs(60));
+        }
+    });
     if let Some(r) = update::Status::read(ctx).reminder() {
         eprintln!("vp serve: {r}");
     }

@@ -60,20 +60,15 @@ on $broker "rm -rf ~/vp && mkdir -p ~/vp && tar -xzf /tmp/repo.tgz -C ~/vp && fo
 sed -n '/^The broker is running/,$p' "$tmp/broker.out" | sed 's/^/  | /'
 check "install: backup timer enabled and active; no renewal trigger (vp-backup.path)" "enabled active not-found" \
   "$(on $broker "systemctl is-enabled vp-backup.timer; systemctl is-active vp-backup.timer; systemctl is-enabled vp-backup.path" | paste -sd' ')"
-check "install: backup key pair created; the private key root-only, outside the state" "400 root yes" \
-  "$(on $broker "sudo stat -c '%a %U' /etc/vp/backup.key; sudo test -f /var/lib/vp/backup.crt && echo yes" | paste -sd' ')"
+grep -o 'vp-backup-key-1:[0-9a-f]*' "$tmp/broker.out" | head -1 >"$tmp/backup.key"
+check "install: backup key pair created; the private key printed once and kept nowhere on the broker" "1 no yes 0" \
+  "$(grep -c 'vp-backup-key-1:' "$tmp/broker.out") $(on $broker "sudo test -e /etc/vp/backup.key && echo yes || echo no; sudo test -f /var/lib/vp/backup.pub && echo yes; sudo grep -rlF '$(cut -d: -f2 "$tmp/backup.key")' /var/lib/vp /etc/vp 2>/dev/null | wc -l" | paste -sd' ')"
 wait_run 0
 check "install: the first backup ran right away" "yes" "$([[ $(backups_here | wc -w) -ge 1 ]] && echo yes)"
 check "install: vp.log stays the vp user's, and vp serve never restarted" "vp NRestarts=0" \
   "$(on $broker "sudo stat -c %U /var/lib/vp/vp.log; systemctl show vp.service -p NRestarts" | paste -sd' ')"
-check "owner page: backups work but stay on the broker, and the key is still there" '"local" "/etc/vp/backup.key"' \
-  "$(page | jq -c '.state, .key' | paste -sd' ')"
-
-on $broker "sudo install -m 644 /etc/vp/backup.key /tmp/k.pem" >/dev/null
-boxd machine cp "$broker:/tmp/k.pem" "$tmp/backup.key" >/dev/null 2>&1
-on $broker "sudo shred -u /tmp/k.pem /etc/vp/backup.key" >/dev/null
-check "key moved off the broker: the page stops warning" "1 \"\"" \
-  "$(grep -c 'BEGIN PRIVATE KEY' "$tmp/backup.key") $(page | jq -c .key)"
+check "owner page: backups work but stay on the broker; no key to move, nothing old to replace" '"local" "" false' \
+  "$(page | jq -c '.state, .key, .legacy' | paste -sd' ')"
 
 pub=$(on $broker "sudo cat /etc/vp/backup/.ssh/id_ed25519.pub")
 on $store "id vpstore >/dev/null 2>&1 || sudo useradd -m -s /bin/bash vpstore
@@ -107,8 +102,7 @@ check "owner page: OK, with the newest file and where it went" "\"ok\" \"${there
   "$(page | jq -c '.state, .file, .to' | paste -sd' ')"
 
 on $broker "sudo systemctl stop vp-backup.timer" >/dev/null
-on $broker "sudo -u vp sh -c 'umask 077; echo MOCK-e2e-\$(openssl rand -hex 8) >/var/lib/vp/vault/mock-e2e'
-  vp secret add mock-e2e file:/var/lib/vp/vault/mock-e2e >/dev/null; vp machine add laptop 10.9.9.9 >/dev/null
+on $broker "vp secret add mock-e2e op:op://vp/e2e/credential >/dev/null; vp machine add laptop 10.9.9.9 >/dev/null
   vp grant mock-e2e --machine laptop --host api.example.com >/dev/null 2>&1; vp list" | cut -f1-9 >"$tmp/list"
 t=$(vmnow); on $broker "sudo systemctl start vp-backup.service" >/dev/null; wait_run "$t"
 newest=$(backups_there | awk '{print $NF}')

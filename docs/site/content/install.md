@@ -4,15 +4,15 @@ The [first request](/start) uses the plain install line and the setup page. Ever
 
 ## Install flags
 
-Options go after `sh -s --`, for example to paste the key at a hidden prompt during the install.
+Options go after `sh -s --`, for example to connect 1Password during the install.
 
 ```sh
-curl -fsSL https://vp.gregthegreek.com/install | sh -s -- --key anthropic
+curl -fsSL https://vp.gregthegreek.com/install | sh -s -- --store op
 ```
 
 **Options**
 
-- `--key anthropic`: paste the API key at a hidden prompt instead of in the setup page.
+- `--store op`, `bws`, `vault` or `aws`: connect 1Password, Bitwarden Secrets Manager, Vault or OpenBao, or AWS Secrets Manager during the install instead of in the setup page. VP takes keys only from a password manager.
 - `--yes`: skip choices; without Tailscale this may select public access.
 - `--network tailnet`, `private`, `public` or `local`: choose the network instead of letting the installer detect it; see [Network](#network).
 - `VP_VERSION=X.Y.Z`: put immediately before `sh` to install that release instead of the newest.

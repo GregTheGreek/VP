@@ -1,5 +1,6 @@
 pub mod aws;
 pub mod bws;
+#[cfg(feature = "fake-store")]
 pub mod fake;
 pub mod op;
 pub mod vault;
@@ -22,6 +23,15 @@ pub trait Store: Sync {
     }
     fn source_yaml(&self, reference: &str, indent: &str) -> Res<String>;
     fn read(&self, reference: &str) -> Res<String>;
+    fn keys(&self) -> Res<Vec<(String, String)>> {
+        self.list()
+    }
+    fn switchable(&self) -> bool {
+        true
+    }
+    fn places(&self) -> Res<Vec<(String, String)>> {
+        Ok(vec![])
+    }
 
     fn create_owned(
         &self,
@@ -85,6 +95,24 @@ pub const SETTINGS: &[(&str, &[&str])] = &[
     ),
 ];
 
+pub fn place_setting(scheme: &str) -> Option<&'static str> {
+    match scheme {
+        "op" => Some("VP_OP_VAULT"),
+        "bws" => Some("VP_BWS_PROJECT"),
+        "vault" => Some("VP_VAULT_MOUNT"),
+        "aws" => Some("VP_AWS_SM_REGION"),
+        _ => None,
+    }
+}
+
+pub fn places_cli(scheme: &str) -> Res<()> {
+    let st = by_scheme(scheme).ok_or(format!("unknown store {scheme}"))?;
+    for (value, label) in st.places()? {
+        println!("{value}\t{label}");
+    }
+    Ok(())
+}
+
 pub fn settings_file() -> std::path::PathBuf {
     Ctx::from_env().state.join("setup").join("stores.env")
 }
@@ -134,8 +162,12 @@ pub fn all() -> Vec<&'static dyn Store> {
         &bws::Bitwarden,
         &vault::Vault,
         &aws::SecretsManager,
+        #[cfg(feature = "fake-store")]
         &fake::A,
+        #[cfg(feature = "fake-store")]
         &fake::B,
+        #[cfg(feature = "fake-store")]
+        &fake::FIXTURES,
         &crate::signing::GCP,
         &crate::signing::AZURE,
         &crate::signing::GITHUB_APP,
@@ -212,6 +244,188 @@ pub fn cached_list(store: &dyn Store) -> Result<Vec<(String, String)>, String> {
         .expect("just filled")
 }
 
+const IMPORTING: &str = "import";
+const IMPORTED: &str = "imported";
+
+fn lines_of(ctx: &Ctx, file: &str) -> Vec<String> {
+    std::fs::read_to_string(ctx.state.join(file))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+pub fn importing(ctx: &Ctx) -> Vec<&'static dyn Store> {
+    let on = lines_of(ctx, IMPORTING);
+    all()
+        .into_iter()
+        .filter(|s| on.iter().any(|o| o == s.scheme()))
+        .collect()
+}
+
+pub fn set_importing(ctx: &Ctx, store: &dyn Store, on: bool) -> Res<()> {
+    let mut schemes: Vec<String> = lines_of(ctx, IMPORTING)
+        .into_iter()
+        .filter(|s| s != store.scheme())
+        .collect();
+    if on {
+        schemes.push(store.scheme().to_string());
+    }
+    write_private(
+        &ctx.state.join(IMPORTING),
+        &schemes.iter().map(|s| format!("{s}\n")).collect::<String>(),
+    )
+}
+
+fn import_name(readable: &str) -> String {
+    let parts: Vec<&str> = readable.split(" › ").collect();
+    let kept = if parts.len() > 1 {
+        &parts[1..]
+    } else {
+        &parts[..]
+    };
+    let mut name = String::new();
+    for c in kept.join(" ").chars() {
+        if c.is_ascii_alphanumeric() {
+            name.push(c.to_ascii_lowercase());
+        } else if !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    let name = name.trim_matches('-');
+    if name.is_empty() {
+        "secret".into()
+    } else {
+        name.to_string()
+    }
+}
+
+pub fn import(ctx: &Ctx, store: &dyn Store) -> Res<Vec<String>> {
+    let keys = store.keys()?;
+    let _lock = ctx.lock()?;
+    let mut done = lines_of(ctx, IMPORTED);
+    let secrets = ctx.secrets()?;
+    let mut names: Vec<String> = secrets.iter().map(|s| s.name.clone()).collect();
+    let (mut added, mut fresh) = (vec![], vec![]);
+    for (reference, readable) in keys {
+        let src = source(store, &reference);
+        if done.contains(&src) {
+            continue;
+        }
+        if secrets
+            .iter()
+            .any(|s| crate::signing::credential_source(&s.source) == src)
+        {
+            fresh.push(src.clone());
+            done.push(src);
+            continue;
+        }
+        let base = import_name(&readable);
+        let name = (1..)
+            .map(|n| {
+                if n == 1 {
+                    base.clone()
+                } else {
+                    format!("{base}-{n}")
+                }
+            })
+            .find(|n| !names.contains(n))
+            .expect("a free name");
+        match crate::add_secret(ctx, &name, &src) {
+            Ok(name) => {
+                names.push(name.clone());
+                added.push(name);
+                fresh.push(src.clone());
+                done.push(src);
+            }
+            Err(e) => eprintln!(
+                "vp: importing {} from {}: {e}",
+                shown(store, &reference),
+                store.name()
+            ),
+        }
+    }
+    if !fresh.is_empty() {
+        write_private(
+            &ctx.state.join(IMPORTED),
+            &done.iter().map(|s| format!("{s}\n")).collect::<String>(),
+        )?;
+    }
+    Ok(added)
+}
+
+pub fn import_cli(ctx: &Ctx, args: &[&str]) -> Res<()> {
+    let usage = "usage: vp store import <SCHEME> [off]";
+    let (scheme, on) = match args {
+        [s] => (*s, true),
+        [s, "off"] => (*s, false),
+        _ => return Err(usage.into()),
+    };
+    let st = by_scheme(scheme).ok_or(format!("unknown store {scheme}"))?;
+    if !on {
+        let _lock = ctx.lock()?;
+        set_importing(ctx, st, false)?;
+        println!(
+            "{}: no longer imported; the secrets already imported stay",
+            st.name()
+        );
+        return Ok(());
+    }
+    st.configured()
+        .ok_or(format!("{} is not connected on this broker", st.name()))?;
+    {
+        let _lock = ctx.lock()?;
+        set_importing(ctx, st, true)?;
+    }
+    let added = import(ctx, st)?;
+    println!(
+        "{}: {} key(s) imported{}; vp serve imports new ones every minute",
+        st.name(),
+        added.len(),
+        if added.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", added.join(", "))
+        }
+    );
+    Ok(())
+}
+
+pub fn import_all(ctx: &Ctx) {
+    for st in importing(ctx) {
+        if st.configured().is_none() {
+            continue;
+        }
+        match import(ctx, st) {
+            Ok(added) if !added.is_empty() => {
+                eprintln!("vp serve: imported {} from {}", added.join(", "), st.name())
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("vp serve: importing from {}: {e}", st.name()),
+        }
+    }
+}
+
+fn named(target: &[(String, String)], name: &str) -> Option<String> {
+    let same = |n: &str| n.eq_ignore_ascii_case(name);
+    let whole = target.iter().find(|(_, n)| same(match_key(n)));
+    let fields: Vec<_> = target
+        .iter()
+        .filter(|(_, n)| {
+            match_key(n)
+                .rsplit_once(" › ")
+                .is_some_and(|(h, _)| same(h))
+        })
+        .collect();
+    whole
+        .or(match fields[..] {
+            [one] => Some(one),
+            _ => None,
+        })
+        .map(|(r, _)| r.clone())
+}
+
 fn match_key(readable: &str) -> &str {
     readable
         .split_once(" › ")
@@ -241,7 +455,7 @@ pub fn switch(ctx: &Ctx, args: &[&str]) -> Res<()> {
     let target = to.list()?;
     let owned = crate::oauth::owned_secrets(ctx)?;
     let mut secrets = ctx.secrets()?;
-    let (mut moves, mut missing) = (vec![], vec![]);
+    let (mut moves, mut missing, mut local) = (vec![], vec![], vec![]);
     for s in secrets.iter_mut().filter(|s| !owned.contains(&s.name)) {
         let (signing, underlying) = if crate::signing::is_source(&s.source) {
             let (scheme, reference) = s.source.split_once(':').expect("signing source");
@@ -249,10 +463,31 @@ pub fn switch(ctx: &Ctx, args: &[&str]) -> Res<()> {
         } else {
             (String::new(), s.source.as_str())
         };
+        if matches!(underlying.split_once(':'), Some(("file" | "env", _))) {
+            let new = maps
+                .iter()
+                .find(|(n, _)| *n == s.name)
+                .map(|(_, r)| r.clone())
+                .or_else(|| named(&target, &s.name));
+            match new {
+                Some(new) => {
+                    crate::oauth::refuse_owned_field(ctx, &s.name, &source(to, &new))?;
+                    moves.push(format!(
+                        "secret {}: {underlying} (on this broker) -> {}",
+                        s.name,
+                        shown(to, &new)
+                    ));
+                    local.push((s.name.clone(), underlying.to_string()));
+                    s.source = signing + &source(to, &new);
+                }
+                None => missing.push(format!("{} (kept on this broker)", s.name)),
+            }
+            continue;
+        }
         let Some((from, r)) = of_source(underlying) else {
             continue;
         };
-        if from.scheme() == to.scheme() {
+        if from.scheme() == to.scheme() || !from.switchable() {
             continue;
         }
         let new = match maps.iter().find(|(n, _)| *n == s.name) {
@@ -293,7 +528,7 @@ pub fn switch(ctx: &Ctx, args: &[&str]) -> Res<()> {
     }
     if !missing.is_empty() {
         return Err(format!(
-            "{} has no field matching {}. Add them there, or name one with --map NAME=REF (`vp store list {}`). Nothing changed.",
+            "{} has no field matching {}. Add them there (a key kept on this broker goes in an item named like its secret, with one field), or name one with --map NAME=REF (`vp store list {}`). Nothing changed.",
             to.name(),
             missing.join(", "),
             to.scheme()
@@ -327,6 +562,9 @@ pub fn switch(ctx: &Ctx, args: &[&str]) -> Res<()> {
     set_active(ctx, to)?;
     ctx.apply(true).map_err(|e| format!("{e}\nThe old store items are kept until a reload succeeds: run `vp store switch {}` again then, and it deletes them.", to.scheme()))?;
     crate::oauth::collect_old(ctx)?;
+    for (name, old) in &local {
+        crate::secret::forget(ctx, name, old)?;
+    }
     println!(
         "switched to {} ({label}): {} secret(s) and {} connection(s) moved; grants, placeholders and machines are unchanged, and the proxy reloaded",
         to.name(),

@@ -33,7 +33,7 @@ check "machine add --grant: adds the machine and grants the secret with the name
 check "machine add --grant: an unknown secret stops before the machine is saved" "1 0" \
   "$($vp machine add smoke-gb any --grant nope 2>&1 | grep -c 'unknown secret nope') $($vp machine list | grep -c '^smoke-gb')"
 printf 'MOCK-gone' >.state/vault/smoke-key-gone
-$vp secret add smoke-key-gone "file:$PWD/.state/vault/smoke-key-gone" >/dev/null
+$vp secret add smoke-key-gone "fixture:vault/smoke-key-gone" >/dev/null
 out=$($vp machine key --count 2 --name-prefix smoke-orph- --grant smoke-key-gone=openai)
 $vp secret rm smoke-key-gone >/dev/null; rm -f .state/vault/smoke-key-gone
 enroll_with "$(sed -n 's/^key: //p' <<<"$out")" >/dev/null

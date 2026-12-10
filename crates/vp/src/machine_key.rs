@@ -67,7 +67,7 @@ pub fn grant_spec(ctx: &Ctx, spec: &str) -> Res<String> {
     let (secret, provider) = spec.split_once('=').unwrap_or((spec, spec));
     if !ctx.secrets()?.iter().any(|s| s.name == secret) {
         return Err(format!(
-            "--grant {spec}: unknown secret {secret}; add it with `vp secret paste {secret}` or `vp secret add`"
+            "--grant {spec}: unknown secret {secret}; add it with `vp secret add {secret} REF`, a reference into your password manager"
         ));
     }
     let preset = presets::find(&ctx.state, provider).map_err(|e| match spec.contains('=') {

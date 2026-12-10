@@ -91,6 +91,18 @@ fn network(listen: Option<&str>) -> String {
     )
 }
 
+fn guess(key: &str) -> String {
+    let local = "127.0.0.1:8200".parse().expect("a socket address");
+    if key == "VAULT_ADDR"
+        && std::net::TcpStream::connect_timeout(&local, std::time::Duration::from_millis(200))
+            .is_ok()
+    {
+        format!("http://{local}")
+    } else {
+        String::new()
+    }
+}
+
 fn stores() -> String {
     let saved = store::saved_settings();
     let rows: Vec<String> = store::SETTINGS
@@ -101,9 +113,14 @@ fn stores() -> String {
                 .iter()
                 .map(|k| {
                     let secret = SECRET_SETTINGS.contains(k);
-                    let value = if secret { String::new() } else { store::setting(k).unwrap_or_default() };
+                    let value = if secret { String::new() } else { store::setting(k).unwrap_or_else(|| guess(k)) };
                     let set = store::setting(k).is_some();
-                    format!("{{\"key\":\"{k}\",\"secret\":{secret},\"optional\":{},\"value\":{},\"set\":{set}}}", OPTIONAL_SETTINGS.contains(k), js(&value))
+                    format!(
+                        "{{\"key\":\"{k}\",\"secret\":{secret},\"optional\":{},\"auto\":{},\"value\":{},\"set\":{set}}}",
+                        OPTIONAL_SETTINGS.contains(k),
+                        store::place_setting(scheme) == Some(k),
+                        js(&value)
+                    )
                 })
                 .collect();
             Some(format!(
@@ -135,6 +152,26 @@ fn field(f: &[(String, String)], k: &str) -> String {
         .find(|(n, _)| n == k)
         .map(|(_, v)| v.trim().to_string())
         .unwrap_or_default()
+}
+
+fn last_line(stderr: &[u8]) -> String {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches("vp: ")
+        .to_string()
+}
+
+fn place_noun(scheme: &str) -> &'static str {
+    match scheme {
+        "op" => "vault",
+        "bws" => "project",
+        "vault" => "mount",
+        _ => "region",
+    }
 }
 
 pub fn save_store(ctx: &Ctx, body: &str) -> Answer {
@@ -170,7 +207,8 @@ pub fn save_store(ctx: &Ctx, body: &str) -> Answer {
                 format!("{k} can't hold a line break or control character"),
             ));
         }
-        if v.is_empty() && !OPTIONAL_SETTINGS.contains(k) {
+        if v.is_empty() && !OPTIONAL_SETTINGS.contains(k) && store::place_setting(scheme) != Some(k)
+        {
             return Err((400, format!("{} needs {k}", st.name())));
         }
         values.push((k.to_string(), v));
@@ -185,21 +223,61 @@ pub fn save_store(ctx: &Ctx, body: &str) -> Answer {
         return Err((400, "give both the AWS access key ID and its secret, or neither to use an instance role or profile".into()));
     }
     let exe = std::env::current_exe().map_err(|e| (500, e.to_string()))?;
+    if let Some(place) = store::place_setting(scheme)
+        && let Some(slot) = values.iter().position(|(k, v)| k == place && v.is_empty())
+    {
+        let out = Command::new(&exe)
+            .args(["store", "places", scheme])
+            .envs(values.iter().filter(|(_, v)| !v.is_empty()).cloned())
+            .output()
+            .map_err(|e| (500, e.to_string()))?;
+        if !out.status.success() {
+            return Err((
+                400,
+                format!(
+                    "{} didn't connect, so nothing was saved: {}",
+                    st.name(),
+                    last_line(&out.stderr)
+                ),
+            ));
+        }
+        let found: Vec<(String, String)> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(v, l)| (v.to_string(), l.to_string()))
+            .collect();
+        match found.as_slice() {
+            [] => {
+                return Err((
+                    400,
+                    format!(
+                        "{} connected, but couldn't tell which {} to use: fill in {place}",
+                        st.name(),
+                        place_noun(scheme)
+                    ),
+                ));
+            }
+            [(v, _)] => values[slot].1 = v.clone(),
+            _ => {
+                let list: Vec<String> = found
+                    .iter()
+                    .map(|(v, l)| format!("{{\"value\":{},\"label\":{}}}", js(v), js(l)))
+                    .collect();
+                return Ok(format!(
+                    "{{\"store\":\"{scheme}\",\"choose\":\"{place}\",\"noun\":\"{}\",\"choices\":[{}]}}",
+                    place_noun(scheme),
+                    list.join(",")
+                ));
+            }
+        }
+    }
     let out = Command::new(exe)
         .args(["store", "list", scheme])
         .envs(values.iter().cloned())
         .output()
         .map_err(|e| (500, e.to_string()))?;
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let line = err
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("")
-            .trim()
-            .trim_start_matches("vp: ")
-            .to_string();
+        let line = last_line(&out.stderr);
         return Err((
             400,
             format!("{} didn't connect, so nothing was saved: {line}", st.name()),
@@ -209,7 +287,7 @@ pub fn save_store(ctx: &Ctx, body: &str) -> Answer {
         .lines()
         .count()
         .saturating_sub(1);
-    let _lock = ctx.lock().map_err(|e| (500, e))?;
+    let lock = ctx.lock().map_err(|e| (500, e))?;
     let mut lines: Vec<String> = saved
         .into_iter()
         .filter(|(k, _)| !keys.contains(&k.as_str()))
@@ -221,28 +299,43 @@ pub fn save_store(ctx: &Ctx, body: &str) -> Answer {
             .filter(|(_, v)| !v.is_empty())
             .map(|(k, v)| format!("{k}={v}")),
     );
-    write_private(&store::settings_file(), &(lines.join("\n") + "\n")).map_err(|e| (500, e))?;
+    let settings = lines.join("\n") + "\n";
+    if std::fs::read_to_string(store::settings_file())
+        .ok()
+        .as_deref()
+        != Some(settings.as_str())
+    {
+        write_private(&store::settings_file(), &settings).map_err(|e| (500, e))?;
+    }
     if store::active(ctx).configured().is_none() {
         store::set_active(ctx, st).map_err(|e| (500, e))?;
     }
+    store::set_importing(ctx, st, true).map_err(|e| (500, e))?;
+    drop(lock);
     eprintln!(
         "vp serve: owner page: {} connected from the setup page",
         st.name()
     );
-    Ok(format!("{{\"store\":\"{scheme}\",\"fields\":{fields}}}"))
-}
-
-pub fn paste(ctx: &Ctx, body: &str) -> Answer {
-    let f = form(body);
-    let (name, value) = (field(&f, "name"), field(&f, "value"));
-    if value.is_empty() {
-        return Err((400, "paste the key first".into()));
+    let imported = store::import(ctx, st).map_err(|e| {
+        (
+            500,
+            format!(
+                "{} connected, but importing its keys failed: {e}",
+                st.name()
+            ),
+        )
+    })?;
+    if !imported.is_empty() {
+        eprintln!(
+            "vp serve: imported {} from {}",
+            imported.join(", "),
+            st.name()
+        );
     }
-    let _lock = ctx.lock().map_err(|e| (500, e))?;
-    let name = crate::secret::paste_value(ctx, &name, &value)
-        .map(|_| name)
-        .map_err(|e| (400, e))?;
-    Ok(format!("{{\"secret\":{}}}", js(&name)))
+    Ok(format!(
+        "{{\"store\":\"{scheme}\",\"fields\":{fields},\"imported\":[{}]}}",
+        imported.iter().map(|n| js(n)).collect::<Vec<_>>().join(",")
+    ))
 }
 
 pub fn network_seen(ctx: &Ctx) -> Answer {

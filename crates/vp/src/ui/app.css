@@ -227,5 +227,4 @@ a.button.primary:hover { color: var(--on-solid); opacity: .88; }
   .wizard-step { padding: 20px; }
 }
 @media (max-width: 720px) { .wizard-step .actions > .grow:first-child { flex-basis: 0; } .wizard-step .actions button.primary { min-width: 50%; } }
-.wizard-step .seg { justify-self: start; }
 [aria-sort=ascending] .sort-mark, [aria-sort=descending] .sort-mark { color: var(--accent); }

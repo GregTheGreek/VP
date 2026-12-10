@@ -79,12 +79,11 @@ check "oauth2 health: renewed, expiry ahead, no error or code, since is the last
   "$(oa_health oa-loop | jq -r --argjson now "$(date +%s)" --argjson b "$before" '.expires > $now and .error == "" and .code == "" and .since >= $b and .since <= $now')"
 printf 'MOCK-not-the-token' >.state/vault/oa-loop-other
 {
-  $vp secret add oa-loop file:.state/vault/oa-loop-other
-  printf 'MOCK-pasted-over' | $vp secret paste oa-loop
+  $vp secret add oa-loop fixture:vault/oa-loop-other
   $vp secret rm oa-loop
 } >/dev/null 2>"$oa_tmp/own-row.err"
-check "oauth2 credential row: vp secret add, paste and rm on a connection's name are refused, pointing to vp connect rm, and its row and renewal are untouched" \
-  "3 oa-loop	op:$store/credential no-vault-file refreshed" \
+check "oauth2 credential row: vp secret add and rm on a connection's name are refused, pointing to vp connect rm, and its row and renewal are untouched" \
+  "2 oa-loop	op:$store/credential no-vault-file refreshed" \
   "$(grep -c 'remove the connection with `vp connect rm oa-loop`' "$oa_tmp/own-row.err") $($vp secret list | grep '^oa-loop	') $([[ -e .state/vault/oa-loop ]] && echo vault-file || echo no-vault-file) $(oa_refresh oa-loop | grep -o refreshed)"
 rm -f .state/vault/oa-loop-other
 
@@ -160,10 +159,10 @@ oa_begin oa-race --client-id pub-race
 race_cb=$(oa_redirect)
 items_before=$(ls .fake-op/items | wc -l)
 printf 'race-owner-secret' >.state/vault/oa-race-own
-$vp secret add oa-race file:.state/vault/oa-race-own >/dev/null
+$vp secret add oa-race fixture:vault/oa-race-own >/dev/null
 curl -s -o /dev/null "$race_cb"
 oa_end
-check "oauth2 secret created during the wait: the sign-in is refused, the owner's secret and item count are untouched" "refused file:.state/vault/oa-race-own 0 $items_before" \
+check "oauth2 secret created during the wait: the sign-in is refused, the owner's secret and item count are untouched" "refused fixture:vault/oa-race-own 0 $items_before" \
   "$( ((oa_code)) && echo refused || echo installed) $($vp secret list | awk -F'\t' '$1 == "oa-race" {print $2}') $(store_of oa-race | wc -l) $(ls .fake-op/items | wc -l)"
 $vp secret rm oa-race >/dev/null; rm -f .state/vault/oa-race-own
 

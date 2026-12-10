@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-ip= owner= ui_url= dist= ask_token= op_vault= store= awake= open=1 uninstall= purge= notailnet= bind= kept=() network=auto paste_key= yes= net= warnings=()
+ip= owner= ui_url= dist= ask_token= op_vault= store= awake= open=1 uninstall= purge= notailnet= bind= kept=() network=auto backup_key= yes= net= warnings=()
 while [[ $# -gt 0 ]]; do
   case $1 in
   --ip) ip=${2:?--ip needs an address}; kept+=("$1" "$2"); shift 2 ;;
@@ -17,7 +17,6 @@ while [[ $# -gt 0 ]]; do
   --no-tailnet) notailnet=1; kept+=("$1"); shift ;;
   --bind) bind=${2:?--bind needs an address of this Mac}; kept+=("$1" "$2"); shift 2 ;;
   --network) network=${2:?--network needs auto, tailnet, public, private or local}; kept+=("$1" "$2"); shift 2 ;;
-  --key) paste_key=${2:?--key needs a name for the key, such as anthropic}; shift 2 ;;
   --yes) yes=1; open=; shift ;;
   --uninstall) uninstall=1; shift ;;
   --purge) purge=1; shift ;;
@@ -28,7 +27,6 @@ or, without a clone (install/get.sh):
 
   [--network auto|tailnet|public|private|local] [--ip ADDR] [--no-tailnet [--bind ADDR]] [--owner LOGIN] [--ui-url URL]
                      as on Linux (install/broker.sh)
-  [--key NAME]       paste that key at a hidden prompt once the broker runs
   [--yes]            ask nothing but secrets; don't open the owner page
   [--op-token]       ask for the 1Password service account token again
   [--op-vault NAME]  the vault vp reads (VP_OP_VAULT)
@@ -252,17 +250,12 @@ ask_store() {
 }
 pick_store() {
   local n
-  printf '%s\n' 'Where are the keys vp should hand out?' '  1) Paste an API key now: this broker keeps it, no password manager needed' '  2) 1Password' \
-    '  3) Bitwarden Secrets Manager' '  4) HashiCorp Vault or OpenBao' '  5) AWS Secrets Manager' \
+  printf '%s\n' 'Which password manager holds the keys vp should hand out?' '  1) 1Password' \
+    '  2) Bitwarden Secrets Manager' '  3) HashiCorp Vault or OpenBao' '  4) AWS Secrets Manager' \
     "  Enter) later, in the setup page this opens in your browser" >/dev/tty
   IFS= read -r -p 'Choice: ' n </dev/tty || true
-  case $n in 2) store=op ;; 3) store=bws ;; 4) store=vault ;; 5) store=aws ;; *) store= ;; esac
-  if [[ $n == 1 ]]; then
-    IFS= read -r -p 'A name for it (Enter: anthropic): ' paste_key </dev/tty || true
-    paste_key=${paste_key:-anthropic}
-  fi
+  case $n in 1) store=op ;; 2) store=bws ;; 3) store=vault ;; 4) store=aws ;; *) store= ;; esac
 }
-vp_has_secret() { /usr/local/bin/vp secret list 2>/dev/null | cut -f1 | grep -qxF "$1"; }
 env_with_stores() {
   local i
   local -a drop=()
@@ -283,7 +276,7 @@ stores_summary() {
 }
 [[ -z ${OP_SERVICE_ACCOUNT_TOKEN:-}$ask_token$op_vault ]] || store=${store:-op}
 [[ -z $op_vault ]] || env_set VP_OP_VAULT "$op_vault"
-[[ -n $store || -n $paste_key || -z $tty ]] || sudo test -f /etc/vp/broker.env || pick_store
+[[ -n $store || -z $tty ]] || sudo test -f /etc/vp/broker.env || pick_store
 [[ -z $store ]] || ask_store "$store"
 
 url=
@@ -318,7 +311,7 @@ sudo dscl . -create /Users/_vp RealName 'vp broker'
 
 for l in $labels; do sudo launchctl bootout "system/$l" 2>/dev/null || true; done
 sudo install -d -m 755 /usr/local/bin /usr/local/lib /usr/local/lib/vp /etc/vp /var/lib
-sudo install -d -m 700 -o _vp -g _vp /var/lib/vp /var/lib/vp/ca /var/lib/vp/vault /var/lib/vp-backups /etc/vp/backup /etc/vp/backup/.ssh
+sudo install -d -m 700 -o _vp -g _vp /var/lib/vp /var/lib/vp/ca /var/lib/vp-backups /etc/vp/backup /etc/vp/backup/.ssh
 sudo install -m 755 "$dist/vp-broker-darwin-$arch" /usr/local/lib/vp/vp
 sudo install -m 755 "$dist/iron-proxy-darwin-$arch" /usr/local/lib/vp/iron-proxy
 sudo install -m 755 "$repo/install/broker-macos.sh" /usr/local/lib/vp/broker-macos.sh
@@ -421,11 +414,10 @@ sudo test -f /etc/vp/backup/.ssh/id_ed25519 ||
 printf '%s\n' 'Host *' '  BatchMode yes' '  IdentityFile /etc/vp/backup/.ssh/id_ed25519' \
   '  UserKnownHostsFile /etc/vp/backup/.ssh/known_hosts' '  StrictHostKeyChecking accept-new' '  ConnectTimeout 20' '  ServerAliveInterval 30' |
   sudo -u _vp tee /etc/vp/backup/.ssh/config >/dev/null
-if ! sudo test -f /var/lib/vp/backup.crt; then
-  k=$(sudo -u _vp mktemp -d /tmp/vp-backup.XXXXXX)
-  as_vp "VP_STATE=/var/lib/vp /usr/local/lib/vp/vp backup init --key $k/key >/dev/null"
-  sudo install -m 400 -o root -g wheel "$k/key" /etc/vp/backup.key && sudo rm -rf "$k"
+if ! sudo test -f /var/lib/vp/backup.pub -o -f /var/lib/vp/backup.crt; then
+  backup_key=$(as_vp "VP_STATE=/var/lib/vp /usr/local/lib/vp/vp backup init 2>/dev/null")
 fi
+[[ -z $store ]] || as_vp "grep -qxF $store /var/lib/vp/import 2>/dev/null || echo $store >>/var/lib/vp/import"
 sudo chmod 644 /var/lib/vp/ca/ca.crt
 [[ $net != local ]] || sudo install -m 644 /var/lib/vp/ca/ca.crt /etc/vp/ca.crt
 
@@ -500,13 +492,6 @@ if [[ $bind != "$ip" ]] && ! nc -z -G 5 "$ip" 9094 2>/dev/null; then
   echo "warning: the broker listens on $bind, but $ip:9094 doesn't answer from here. That is expected where the NAT doesn't loop back. If a machine's install line can't connect, forward TCP 9094 and 8080 on $ip to this Mac ($bind), or re-run with --bind ADDR." >&2
   warnings+=(ports-unchecked)
 fi
-if [[ -n $paste_key ]]; then
-  if [[ -n $tty ]] && /usr/local/bin/vp secret paste "$paste_key" </dev/tty; then :; else
-    echo "the key for $paste_key is not saved yet: run vp secret paste $paste_key" >&2
-    warnings+=(key-not-saved)
-  fi
-fi
-
 page=${url:-http://$ui:9095/}setup#token=$(sudo cat /var/lib/vp/ui-token)
 cat <<EOF
 
@@ -526,7 +511,7 @@ $(stores_summary 'brew install 1password-cli')   (settings in /etc/vp/broker.env
 Sleep: agents fail while this Mac sleeps or is off the tailnet, and work again on wake.
   $(if [[ $awake == on ]]; then echo "--stay-awake: it doesn't sleep while on power (--allow-sleep undoes it)."; else echo "To keep it awake while on power: $again --stay-awake"; fi)
 
-Backups: on, hourly, into /var/lib/vp-backups. Nothing to do now; once vp works, the owner page shows how to keep the backup key and copies off this Mac.
+Backups: on, hourly, into /var/lib/vp-backups, encrypted to a key this Mac doesn't keep.$([[ -z $backup_key ]] || printf '\n  Save this backup key in your password manager now. It is shown only once, and no backup restores without it:\n  %s' "$backup_key")
 $(if ! sudo test -s /etc/vp/update/site; then
   echo "Updates: run the install line again. This install has no pinned release key, so automatic updates aren't available."
 elif [[ $(sudo cat /etc/vp/update/auto 2>/dev/null) == on ]]; then
@@ -539,7 +524,7 @@ Licence: Apache-2.0, /usr/local/lib/vp/LICENSE. Third-party licences: /usr/local
 
 Next: the setup page walks you through the rest: $([[ -n $url ]] && echo "${url}setup" || echo "http://$ui:9095/setup#token=\$(sudo cat /var/lib/vp/ui-token)")
 Or in the terminal:
-$([[ -n $paste_key ]] && vp_has_secret "$paste_key" || echo "  vp secret paste anthropic        paste a key (or: vp secret add NAME op://<vault>/<item>/<field>)")
+  vp secret add anthropic op:op://<vault>/<item>/<field>   a key in your password manager, by reference (vp store list shows them)
 $(if [[ $net == tailnet ]]; then echo "  vp machine add laptop <its tailnet IP>   prints a one-time line to run on that machine (or: vp machine import)"
 elif [[ $net == local ]]; then echo "  vp machine add laptop 127.0.0.1, then on this Mac: vp enroll <the vpe_ code it prints>   (not its curl line: on the broker that replaces vp)"
 else echo "  vp machine add laptop any      prints a one-time line to run on that machine"; fi)

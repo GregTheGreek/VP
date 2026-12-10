@@ -123,7 +123,7 @@ tok=$(curl -s -d 'client_id=Iv1.mock&device_code=dev_mock&grant_type=urn:ietf:pa
 old_access=$(sed 's/.*access_token=\([^&]*\).*/\1/' <<<"$tok") old_refresh=$(sed 's/.*refresh_token=\([^&]*\).*/\1/' <<<"$tok")
 (umask 077; printf '%s' "$old_access" >.state/vault/gh-legacy)
 n=$(vplines)
-$vp secret add gh-legacy file:.state/vault/gh-legacy >/dev/null
+printf 'gh-legacy\tfile:.state/vault/gh-legacy\n' >>.state/secrets.tsv
 printf 'gh-legacy\tgithub\thttp://127.0.0.1:18777\tIv1.mock\t%s\t%s\t%s\t0\n' "$old_refresh" "$(($(date +%s) + 3600))" $life >>.state/oauth.tsv
 logged "moved connection gh-legacy's tokens into 1Password" "$n"
 store=$(store_of gh-legacy)

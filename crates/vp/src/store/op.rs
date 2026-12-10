@@ -32,7 +32,22 @@ impl Store for OnePassword {
         .map(drop)
     }
     fn list(&self) -> Res<Vec<(String, String)>> {
-        references(&vault().ok_or("VP_OP_VAULT is not set")?)
+        references(&vault().ok_or("VP_OP_VAULT is not set")?, false)
+    }
+    fn keys(&self) -> Res<Vec<(String, String)>> {
+        references(&vault().ok_or("VP_OP_VAULT is not set")?, true)
+    }
+    fn places(&self) -> Res<Vec<(String, String)>> {
+        let out = op(&["vault", "list", "--format", "json"], None)?;
+        let list = crate::tailscale::parse(&out)?;
+        let crate::tailscale::Json::Arr(vaults) = list else {
+            return Err("`op vault list` printed no list".into());
+        };
+        Ok(vaults
+            .iter()
+            .filter_map(|v| v.get("name").and_then(crate::tailscale::Json::str))
+            .map(|n| (n.to_string(), n.to_string()))
+            .collect())
     }
     fn check_reference(&self, reference: &str) -> Res<()> {
         if reference.starts_with("op://") && reference.len() > 5 {
@@ -131,7 +146,7 @@ fn item_template(conn: &str, fields: &[(&str, &str)]) -> String {
     )
 }
 
-fn references(vault: &str) -> Res<Vec<(String, String)>> {
+fn references(vault: &str, hidden_only: bool) -> Res<Vec<(String, String)>> {
     let list = op(
         &["item", "list", "--vault", vault, "--format", "json"],
         None,
@@ -142,13 +157,16 @@ fn references(vault: &str) -> Res<Vec<(String, String)>> {
     {
         return Ok(vec![]);
     }
-    references_in(&op(
-        &["item", "get", "-", "--vault", vault, "--format", "json"],
-        Some(&list),
-    )?)
+    references_in(
+        &op(
+            &["item", "get", "-", "--vault", vault, "--format", "json"],
+            Some(&list),
+        )?,
+        hidden_only,
+    )
 }
 
-pub(crate) fn references_in(items: &str) -> Res<Vec<(String, String)>> {
+pub(crate) fn references_in(items: &str, hidden_only: bool) -> Res<Vec<(String, String)>> {
     let mut refs = vec![];
     for item in parse_all(items)?.iter().flat_map(|v| {
         if let Json::Arr(a) = v {
@@ -176,6 +194,9 @@ pub(crate) fn references_in(items: &str) -> Res<Vec<(String, String)>> {
             text(item.get("title")),
         ];
         for f in fields {
+            if hidden_only && !matches!(f.get("type"), Some(Json::Str(t)) if t == "CONCEALED") {
+                continue;
+            }
             let date = matches!(f.get("type"), Some(Json::Str(t)) if t == "DATE");
             let set = matches!(f.get("value"), Some(Json::Str(v)) if !v.is_empty() && !(date && v == "0"));
             if let (Some(Json::Str(r)), true) = (f.get("reference"), set)

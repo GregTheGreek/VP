@@ -134,14 +134,14 @@ write_secret mock-stripe-key "sk_test_MOCK"
 [[ -f "$STATE/mgmt-token" ]] || { openssl rand -hex 24 >"$STATE/mgmt-token"; chmod 600 "$STATE/mgmt-token"; }
 
 [[ -f "$HOME/.cargo/env" ]] && source "$HOME/.cargo/env"
-if [[ ${VP_E2E_PREBUILT:-} != 1 ]]; then cargo build --quiet --release --locked --manifest-path ../Cargo.toml; fi
+if [[ ${VP_E2E_PREBUILT:-} != 1 ]]; then cargo build --quiet --release --locked --features vp/fake-store --manifest-path ../Cargo.toml; fi
 vp=../target/release/vp
 [[ -x $vp && -x ../target/release/vp-machine ]] || { echo "missing prebuilt vp or vp-machine" >&2; exit 1; }
 
 if [[ ! -f "$STATE/secrets.tsv" ]]; then
   export VP_NO_RELOAD=1
-  $vp secret add mock-openai-key file:.state/vault/mock-openai-key >/dev/null
-  $vp secret add mock-github-token file:.state/vault/mock-github-token >/dev/null
+  $vp secret add mock-openai-key fixture:vault/mock-openai-key >/dev/null
+  $vp secret add mock-github-token fixture:vault/mock-github-token >/dev/null
   $vp machine add local 127.0.0.1 >/dev/null
   $vp grant mock-openai-key --machine local --var OPENAI_API_KEY --host httpbin.org \
     --path '/anything/openai/*' --placeholder ph_fixture_openai_7f3a9c4e8b21d605 >/dev/null
@@ -150,11 +150,11 @@ if [[ ! -f "$STATE/secrets.tsv" ]]; then
 fi
 [[ -f "$STATE/machine-token" ]] || VP_NO_RELOAD=1 $vp machine token local --write "$STATE/machine-token" >/dev/null
 for name in mock-anthropic-key mock-stripe-key mock-aws-key; do
-  grep -q "^$name	" "$STATE/secrets.tsv" || VP_NO_RELOAD=1 $vp secret add $name file:.state/vault/$name >/dev/null
+  grep -q "^$name	" "$STATE/secrets.tsv" || VP_NO_RELOAD=1 $vp secret add $name fixture:vault/$name >/dev/null
 done
 if ! grep -q '^mock-webhook-secret' "$STATE/secrets.tsv"; then
   export VP_NO_RELOAD=1
-  $vp secret add mock-webhook-secret file:.state/vault/mock-webhook-secret >/dev/null
+  $vp secret add mock-webhook-secret fixture:vault/mock-webhook-secret >/dev/null
   $vp grant mock-webhook-secret --machine local --var WEBHOOK_SECRET --mode passthrough >/dev/null 2>&1
 fi
 

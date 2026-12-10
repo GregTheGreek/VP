@@ -12,9 +12,14 @@ name = "vp"
 path = "src/main.rs"
 
 [dependencies]
+ring = { version = "0.17", default-features = false, features = ["std"] }
 rustls.workspace = true
 rustls-webpki.workspace = true
 vp-machine.workspace = true
+x-wing = { version = "0.1", default-features = false, features = ["getrandom", "zeroize"] }
+
+[features]
+fake-store = []
 
 [lints]
 workspace = true

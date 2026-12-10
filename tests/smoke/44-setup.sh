@@ -3,11 +3,10 @@ wz_vp=$PWD/$vp
 rm -rf "$wz" && mkdir -p "$wz/.state/ca" && chmod 700 "$wz" "$wz/.state"
 cp .state/ca/ca.crt .state/ca/ca.key "$wz/.state/ca/"
 openssl rand -hex 24 >"$wz/.state/mgmt-token"
-wz_pasted=MOCK-wizard-pasted-$(openssl rand -hex 8)
 wz_pids=()
 wz_env=(env -u VAULT_ADDR -u VAULT_TOKEN -u VP_VAULT_MOUNT -u VAULT_NAMESPACE -u VP_OP_VAULT -u OP_SERVICE_ACCOUNT_TOKEN -u BWS_ACCESS_TOKEN -u VP_BWS_PROJECT
   -u VP_AWS_SM_REGION -u VP_FAKE_STORE_A -u VP_FAKE_STORE_B -u VP_UI_URL -u VP_TOKEN_FILE -u VP_OWNER
-  VP_OP="$wz/no-op-cli/op" VP_STATE="$wz/.state" VP_BASE="$PWD/iron-proxy.base.yaml" VP_MGMT=127.0.0.1:19392 VP_BROKER=http://127.0.0.1:19394 VP_PROXY=http://127.0.0.1:19380)
+  VP_OP="$wz/no-op-cli/op" VP_BWS="$here/fakes/fake-bws" VP_STATE="$wz/.state" VP_BASE="$PWD/iron-proxy.base.yaml" VP_MGMT=127.0.0.1:19392 VP_BROKER=http://127.0.0.1:19394 VP_PROXY=http://127.0.0.1:19380)
 (cd "$wz" && "${wz_env[@]}" VP_NO_RELOAD=1 "$wz_vp" apply >/dev/null)
 (cd "$wz" && exec env HTTPS_PROXY=http://127.0.0.1:18781 HTTP_PROXY=http://127.0.0.1:18781 NO_PROXY=localhost,127.0.0.1 SSL_CERT_FILE="$here/.state/upstream/trust.pem" \
   IRON_PROXY_UPSTREAM_DENY_CIDRS=169.254.169.254/32 IRON_MANAGEMENT_API_KEY="$(cat "$wz/.state/mgmt-token")" IRON_PROXY_TUNNEL_LISTEN=127.0.0.1:19380 \
@@ -31,19 +30,37 @@ source .state/bao.env
 wz_noop=$(wapi --data-urlencode store=op --data-urlencode OP_SERVICE_ACCOUNT_TOKEN=ops_MOCK-no-cli --data-urlencode VP_OP_VAULT=fixture-mock $wui/api/setup/store)
 check "setup: choosing 1Password on a broker without the op CLI says to install it, and nothing is saved" "1 1 no" \
   "$(grep -c "isn't installed" <<<"$wz_noop") $(grep -c 'developer.1password.com/docs/cli' <<<"$wz_noop") $([[ -e $wz/.state/setup/stores.env ]] && echo yes || echo no)"
+wz_pick=$(wapi --data-urlencode store=bws --data-urlencode BWS_ACCESS_TOKEN=0.fake-bws-machine-account --data-urlencode VP_BWS_PROJECT= $wui/api/setup/store)
+check "setup: left empty, the Bitwarden project is looked up from the token; when it reaches two, the page asks which, by name, and nothing is saved" "VP_BWS_PROJECT fixture-mock,other-team no" \
+  "$(jq -r '"\(.choose) \([.choices[].label] | join(","))"' <<<"$wz_pick") $([[ -e $wz/.state/setup/stores.env ]] && echo yes || echo no)"
 check "setup: a store that doesn't connect is refused and nothing is saved" "400 no" \
   "$(wcode --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode VAULT_TOKEN=wrong-token --data-urlencode VP_VAULT_MOUNT=secret $wui/api/setup/store) $([[ -e $wz/.state/setup/stores.env ]] && echo yes || echo no)"
-check "setup: connecting Vault from the page checks it, then saves its settings privately on the broker" "vault 600 1" \
-  "$(wapi --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode "VAULT_TOKEN=$VAULT_TOKEN" --data-urlencode VP_VAULT_MOUNT=secret $wui/api/setup/store | jq -r .store) $(stat -c %a "$wz/.state/setup/stores.env") $(grep -c "^VAULT_TOKEN=$VAULT_TOKEN$" "$wz/.state/setup/stores.env")"
+wz_conn=$(wapi --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode "VAULT_TOKEN=$VAULT_TOKEN" --data-urlencode VP_VAULT_MOUNT= $wui/api/setup/store)
+check "setup: connecting Vault from the page checks it, finds its one KV mount from the token, then saves its settings privately on the broker" "vault 600 1 1" \
+  "$(jq -r .store <<<"$wz_conn") $(stat -c %a "$wz/.state/setup/stores.env") $(grep -c "^VAULT_TOKEN=$VAULT_TOKEN$" "$wz/.state/setup/stores.env") $(grep -c '^VP_VAULT_MOUNT=secret$' "$wz/.state/setup/stores.env")"
+wz_ref() { awk -F'\t' -v n="$1" '$1 == n {print $2}' "$wz/.state/secrets.tsv"; }
+check "setup: connecting imports every key in the store at once, named from its path and field, as references; the keys step is done" \
+  "3 vault:secret/fixture/openai#api_key vault:secret/fixture/openai#org vault:secret/fixture/team/stripe#secret_key network" \
+  "$(jq '[.imported[] | select(. == "fixture-openai-api-key" or . == "fixture-openai-org" or . == "fixture-team-stripe-secret-key")] | length' <<<"$wz_conn") $(wz_ref fixture-openai-api-key) $(wz_ref fixture-openai-org) $(wz_ref fixture-team-stripe-secret-key) $(wnext)"
 wstate=$(wapi $wui/api/setup)
 check "setup: the page shows the connected store and its mount, never its token" "true secret  true 0" \
   "$(jq -r '.stores[] | select(.scheme == "vault") | "\(.connected) \(.fields[] | select(.key == "VP_VAULT_MOUNT") | .value) \(.fields[] | select(.key == "VAULT_TOKEN") | .value) \(.fields[] | select(.key == "VAULT_TOKEN") | .set)"' <<<"$wstate") $(grep -cF "$VAULT_TOKEN" <<<"$wstate")"
-check "setup: saving again with the token left empty keeps the saved token" "vault 1" \
-  "$(wapi --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode VP_VAULT_MOUNT=secret $wui/api/setup/store | jq -r .store) $(grep -c "^VAULT_TOKEN=$VAULT_TOKEN$" "$wz/.state/setup/stores.env")"
-check "setup: the running broker lists the store's fields without a restart" "1" \
-  "$(wapi $wui/api/op | jq '[.fields[] | select(.store == "vault" and (.ref | test("fixture/openai")))] | length > 0' | grep -c true)"
-check "setup: a key pasted on the page becomes a secret only the broker reads, and the keys step is done" "anthropic 600 network" \
-  "$(wapi --data-urlencode name=anthropic --data-urlencode "value=$wz_pasted" $wui/api/setup/paste | jq -r .secret) $(stat -c %a "$wz/.state/vault/anthropic") $(wnext)"
+wz_restarts() { grep -c 'restarting the proxy' "$wz/.state/audit.log"; }
+for _ in $(seq 40); do [[ $(wz_restarts) == 1 ]] && port_up 19392 && break; sleep 0.25; done
+check "setup: saving again with the token left empty keeps the saved token, imports nothing twice, and doesn't restart the proxy" "vault 1 0 1" \
+  "$(wapi --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode VP_VAULT_MOUNT=secret $wui/api/setup/store | jq -r '"\(.store) \(.imported | length)"' | awk '{print $1, "'"$(grep -c "^VAULT_TOKEN=$VAULT_TOKEN$" "$wz/.state/setup/stores.env")"'", $2}') $(sleep 1.5; wz_restarts)"
+check "setup: the running broker lists the store's fields without a restart, each already added as a secret" "1" \
+  "$(wapi $wui/api/op | jq '[.fields[] | select(.store == "vault" and (.name | test("fixture › openai")) and .secret != null)] | length > 0' | grep -c true)"
+check "setup: the page has no way to type a key into the broker" "404" \
+  "$(wcode --data-urlencode name=anthropic --data-urlencode value=MOCK-wizard-typed $wui/api/setup/paste)"
+wz_later=wizard-later-$(openssl rand -hex 3)
+"$VAULT_CLI" kv put -mount=secret "$wz_later" token=MOCK-bao-later >/dev/null
+(cd "$wz" && "${wz_env[@]}" "$wz_vp" secret rm fixture-openai-org >/dev/null)
+wz_again=$(cd "$wz" && "${wz_env[@]}" VAULT_ADDR="$VAULT_ADDR" VAULT_TOKEN="$VAULT_TOKEN" VP_VAULT_MOUNT=secret "$wz_vp" store import vault 2>&1)
+check "setup: a key saved in the store later is imported by the next check; a secret the owner removed doesn't come back" \
+  "1 vault:secret/$wz_later#token 0" \
+  "$(grep -c '1 key(s) imported' <<<"$wz_again") $(wz_ref "$wz_later-token") $(grep -c '^fixture-openai-org' "$wz/.state/secrets.tsv")"
+"$VAULT_CLI" kv metadata delete -mount=secret "$wz_later" >/dev/null
 check "setup: the network step shows where machines reach the broker" "local http://127.0.0.1:19394" \
   "$(wapi $wui/api/setup | jq -r '"\(.network.kind) \(.network.address)"')"
 check "setup: the network step is done once seen" "machine" "$(wapi -X POST $wui/api/setup/network >/dev/null; wnext)"
@@ -55,25 +72,24 @@ check "setup: the machine step waits until the machine enrolls" "machine" "$(wne
 (cd / && "${wz_env[@]}" VP_TOKEN_FILE="$wz/machine-token" VP_CA="$wz/.state/ca/ca.crt" "$wz_vp" enroll "$(jq -r .install <<<"$wm" | grep -oE 'vpe_[0-9a-f]+')" >/dev/null 2>&1)
 check "setup: once it enrolls, the first request is next" "request" "$(wnext)"
 check "setup: the main page's state names the next step too" "request" "$(wapi $wui/api/state | jq -r .setup.next)"
-wg=$(wapi -d secret=anthropic -d machine=wizard-laptop -d host=httpbin.org -d header=Authorization -d var=WIZARD_KEY -d 'path=/anything/wizard/*' $wui/api/grant)
-check "setup: the page grants the pasted key to the machine" "wizard-laptop" "$(jq -r .machine <<<"$wg")"
-wz_out=$(cd / && "${wz_env[@]}" VP_TOKEN_FILE="$wz/machine-token" VP_CA="$wz/.state/ca/ca.crt" "$wz_vp" run -- sh -c 'curl -s -H "Authorization: $WIZARD_KEY" https://httpbin.org/anything/wizard/first' 2>/dev/null)
-check "setup: the first request through vp arrives with the real key swapped in" "$wz_pasted" "$(jq -r '.received.Authorization | @base64d | @base64d' <<<"$wz_out" 2>/dev/null)"
-for _ in $(seq 40); do [[ -z $(wnext) ]] && break; sleep 0.25; done
-wapi --data-urlencode name=wizard-vault --data-urlencode 'ref=vault:secret/fixture/openai#api_key' $wui/api/secret >/dev/null
-wapi -d secret=wizard-vault -d machine=wizard-laptop -d host=httpbin.org -d header=Authorization -d var=WIZARD_VAULT -d 'path=/anything/wizard/*' $wui/api/grant >/dev/null
-wz_out=$(cd / && "${wz_env[@]}" VP_TOKEN_FILE="$wz/machine-token" VP_CA="$wz/.state/ca/ca.crt" "$wz_vp" run -- sh -c 'curl -s -H "Authorization: $WIZARD_VAULT" https://httpbin.org/anything/wizard/vault' 2>/dev/null)
-check "setup: the proxy reads a key from the store connected on the page, with no broker.env entry" "MOCK-bao-openai-" \
+wg=$(wapi -d secret=fixture-openai-api-key -d machine=wizard-laptop -d host=httpbin.org -d header=Authorization -d var=WIZARD_KEY -d 'path=/anything/wizard/*' $wui/api/grant)
+check "setup: the page grants the store's key to the machine" "wizard-laptop" "$(jq -r .machine <<<"$wg")"
+for _ in $(seq 20); do
+  wz_out=$(cd / && "${wz_env[@]}" VP_TOKEN_FILE="$wz/machine-token" VP_CA="$wz/.state/ca/ca.crt" "$wz_vp" run -- sh -c 'curl -s -H "Authorization: $WIZARD_KEY" https://httpbin.org/anything/wizard/first' 2>/dev/null)
+  [[ -n $wz_out ]] && break; sleep 0.5
+done
+check "setup: the first request through vp arrives with the store's key swapped in, read with no broker.env entry" "MOCK-bao-openai-" \
   "$(jq -r '.received.Authorization | @base64d | @base64d' <<<"$wz_out" 2>/dev/null | cut -c1-16)"
+for _ in $(seq 40); do [[ -z $(wnext) ]] && break; sleep 0.25; done
 check "setup: after the first swapped request every step is done" "|keys network machine request" "$(wnext)|$(wdone)"
 check "setup: re-running every step on a set-up broker keeps it set up" "|keys network machine request" \
   "$(wapi -X POST $wui/api/setup/network >/dev/null; wnext)|$(wdone)"
 check "setup: an installer-set store can't be changed from the page" "409" \
   "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ui_tok" --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode VAULT_TOKEN=x --data-urlencode VP_VAULT_MOUNT=secret $ui/api/setup/store)"
-check "setup: no store token or pasted key in the broker's log, the proxy log, the page or its answers" "0" \
-  "$({ cat "$wz/serve.log" "$wz/.state"/*.log 2>/dev/null; wapi $wui/api/setup; wapi $wui/api/state; wapi $wui/api/op; curl -s $wui/setup $wui/setup.js; } | grep -cF -e "$VAULT_TOKEN" -e "$wz_pasted")"
-(cd "$wz" && "${wz_env[@]}" "$wz_vp" backup init --key "$wz/bk.key" >/dev/null 2>&1 && "${wz_env[@]}" "$wz_vp" backup "$wz/bk.cms" 2>/dev/null)
+check "setup: no store token in the broker's log, the proxy log, the page or its answers" "0" \
+  "$({ cat "$wz/serve.log" "$wz/.state"/*.log 2>/dev/null; wapi $wui/api/setup; wapi $wui/api/state; wapi $wui/api/op; curl -s $wui/setup $wui/setup.js; } | grep -cF -e "$VAULT_TOKEN")"
+(cd "$wz" && "${wz_env[@]}" "$wz_vp" backup init >"$wz/bk.key" 2>/dev/null && "${wz_env[@]}" "$wz_vp" backup "$wz/bk.cms" 2>/dev/null)
 (cd "$wz" && "${wz_env[@]}" VP_STATE="$wz/restored" VP_NO_RELOAD=1 "$wz_vp" restore "$wz/bk.cms" --key "$wz/bk.key" >/dev/null 2>&1)
 check "setup: backups leave out the setup directory, so the tokens saved there stay on the broker" "yes no" \
-  "$([[ -f $wz/restored/vault/anthropic ]] && echo yes || echo no) $([[ -e $wz/restored/setup ]] && echo yes || echo no)"
+  "$(grep -q '^fixture-openai-api-key	vault:' "$wz/restored/secrets.tsv" && echo yes || echo no) $([[ -e $wz/restored/setup ]] && echo yes || echo no)"
 for p in "${wz_pids[@]}"; do kill -- -"$p" 2>/dev/null; done

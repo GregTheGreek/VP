@@ -62,6 +62,10 @@ EOF
 }
 
 case "$*" in
+"vault list --format json")
+  called list
+  jq -n --arg v "$vault" '[{id: "v1", name: $v}]'
+  ;;
 "item list --vault "*" --format json")
   in_vault "$4"; called list
   jq -s '.[0] + [.[1:][] | {id, title, category, tags, vault}]' <(fixed_list) <(stored)

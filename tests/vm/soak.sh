@@ -58,7 +58,7 @@ on "$broker" "cd ~/soak && setsid nohup python3 echo.py $bip ~/vp/tests/.state/v
   for _ in \$(seq 40); do grep -q 'tunnel proxy starting' /tmp/broker.log && break; sleep 0.5; done" >/dev/null
 on "$broker" "grep -q 'tunnel proxy starting' /tmp/broker.log" >/dev/null || { echo "the broker did not start:"; on "$broker" "tail /tmp/broker.log"; exit 1; }
 vp() { on "$broker" "cd ~/vp/tests && VP_RETAIN=5m ../target/release/vp $*"; }
-for s in 1 2 3 4 5 6; do vp secret add soak-s$s file:.state/vault/soak-s$s >/dev/null; done
+for s in 1 2 3 4 5 6; do vp secret add soak-s$s fixture:vault/soak-s$s >/dev/null; done
 names=()
 for i in $(seq "$n"); do vp machine add "soak-$i" "${ip[${machines[i - 1]}]}" >/dev/null; names+=("soak-$i"); done
 

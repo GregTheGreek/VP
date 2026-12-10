@@ -55,17 +55,18 @@ revoked_old=$(legacy_successor SMOKE_LEGACY_REVOKED 0 $(($(date +%s) - 60)))
 check "upgrade: a revoked legacy successor still supersedes the older grant" "0 credential_revoked" "$(legacy_old_state SMOKE_LEGACY_REVOKED "$revoked_old")"
 revoke_smoke_local
 race_dir=$(mktemp -d)
-echo mock-race-value >"$race_dir/v"
-$vp secret add smoke-race-secret "file:$race_dir/v" >/dev/null
+race_v=.state/vault/smoke-race-v
+echo mock-race-value >"$race_v"
+$vp secret add smoke-race-secret fixture:vault/smoke-race-v >/dev/null
 $vp grant smoke-race-secret --machine local --mode passthrough --var SMOKE_RACE_TOKEN >/dev/null 2>&1
 race_id=$($vp list | awk -F'\t' '$2 == "local" && $4 == "SMOKE_RACE_TOKEN" && $8 !~ /^(revoked|expired)$/ {print $1}')
-rm "$race_dir/v"
-mkfifo "$race_dir/v"
+rm "$race_v"
+mkfifo "$race_v"
 curl -s -m 30 -o "$race_dir/body" -w '%{http_code}' -H "Authorization: Bearer $(cat "$VP_TOKEN_FILE")" 'http://127.0.0.1:9094/v1/env?release=SMOKE_RACE_TOKEN' >"$race_dir/code" &
 race_curl=$!
-timeout 20 bash -c 'exec 9>"$1"; sleep 0.5; $2 revoke "$3" >/dev/null; echo mock-race-value >&9' _ "$race_dir/v" "$here/$vp" "$race_id"
+timeout 20 bash -c 'exec 9>"$1"; sleep 0.5; $2 revoke "$3" >/dev/null; echo mock-race-value >&9' _ "$race_v" "$here/$vp" "$race_id"
 wait "$race_curl"
 check "release: a grant revoked while its value is being read is refused, with no released row after the revoke" "409 0 0" \
   "$(cat "$race_dir/code") $(grep -c "$(printf mock-race-value | od -An -tx1 | tr -d " \n")" "$race_dir/body") $(awk -F'\t' '$2 == "released" && $3 == "'"$race_id"'"' .state/events.tsv | wc -l)"
-rm -rf "$race_dir"
+rm -rf "$race_dir" "$race_v"
 $vp secret rm smoke-race-secret >/dev/null

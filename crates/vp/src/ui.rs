@@ -246,7 +246,6 @@ fn handle(
         ("POST", "/api/machine/code") => code_from(ctx, &String::from_utf8_lossy(&body), listen),
         ("GET", "/api/setup") => answer(crate::setup::state(ctx, listen)),
         ("POST", "/api/setup/store") => answer(crate::setup::save_store(ctx, &String::from_utf8_lossy(&body))),
-        ("POST", "/api/setup/paste") => answer(crate::setup::paste(ctx, &String::from_utf8_lossy(&body))),
         ("POST", "/api/setup/network") => answer(crate::setup::network_seen(ctx)),
         ("POST", "/api/setup/machine") => answer(crate::setup::machine(ctx, &String::from_utf8_lossy(&body), listen)),
         ("POST", "/api/restart") => restart(ctx, if via == "tailnet" { owner } else { "the owner token" }).unwrap_or_else(|e| err(500, &e)),
@@ -422,14 +421,15 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
         .collect();
     let b = crate::backup::status(ctx);
     let backup = format!(
-        "{{\"state\":\"{}\",\"ok\":{},\"finished\":{},\"file\":{},\"to\":{},\"error\":{},\"key\":{}}}",
+        "{{\"state\":\"{}\",\"ok\":{},\"finished\":{},\"file\":{},\"to\":{},\"error\":{},\"key\":{},\"legacy\":{}}}",
         b.state,
         b.ok,
         b.finished,
         js(&b.file),
         js(&b.to),
         js(&b.error),
-        js(&b.key)
+        js(&b.key),
+        b.legacy
     );
     let providers: Vec<String> = crate::presets::PRESETS
         .iter()

@@ -199,7 +199,8 @@ function attention() {
   else if (b.state === 'stale') out.push(['bad', 'Backups have stopped. Check vp-backup.timer on the broker.', 'broker']);
   else if (b.state === 'off') out.push(['bad', 'Backups are off. A lost disk loses every grant.', 'broker']);
   else if (b.state === 'local') out.push(['warn', 'Backups stay on this broker, so a lost disk loses them too.', 'broker']);
-  if (b.key) out.push(['warn', 'The backup key is still on the broker. Save it in 1Password, then delete it.', 'broker']);
+  if (b.key) out.push(['warn', 'The backup key is still on the broker. Save it in your password manager, then delete it.', 'broker']);
+  if (b.legacy) out.push(['warn', 'Backups use the old backup key, which a quantum computer could break.', 'broker']);
   const u = state.update;
   if (u && u.newer) out.push(['warn', `vp ${u.version || 'broker-' + u.latest} is out.` + (u.auto ? ' Automatic updates install it within a day.' : ' Run the install line again, or turn on automatic updates.'), 'broker']);
   if (u && /rolled back|failed/.test(u.result) && state.now - u.at < 7 * 86400) out.push(['bad', `Update: ${u.result}`, 'broker']);
@@ -801,11 +802,12 @@ function brokerView() {
   const last = b.ok ? `Last good backup ${ago(b.ok)}` : 'No backup has worked yet';
   if (b.state === 'failed') row('bad', 'Backup failed', `${ago(b.finished)}: `, el('span', { class: 'mono' }, b.error), `. ${last}.`);
   else if (b.state === 'stale') row('bad', 'Backups have stopped', `${last}. Check vp-backup.timer on the broker.`);
-  else if (b.state === 'off') row('bad', 'Backups are off', 'On the broker run ', el('code', {}, 'vp backup init --key FILE'), ', then keep FILE off the broker (in 1Password).');
+  else if (b.state === 'off') row('bad', 'Backups are off', 'On the broker, as the vp user, run ', el('code', {}, 'vp backup init'), ' and save the key it prints in your password manager.');
   else if (b.state === 'never') row('warn', 'No backup has run yet', 'vp-backup.timer runs one every hour.');
   else if (b.state === 'local') row('warn', 'Backups stay on this broker', `${last}. Set `, el('code', {}, 'VP_BACKUP_TO'), ' in /etc/vp/broker.env to another machine (', el('code', {}, 'nas:vp-backups'), ') or a bucket.');
   else row('ok', 'Backups OK', `${last} (${b.file})${b.to ? ', copied to ' + b.to : ''}.`);
-  if (b.key) row('warn', 'The backup key is still on the broker', 'Save ', el('code', {}, b.key), ' in 1Password, then delete it from the broker (', el('code', {}, `sudo shred -u ${b.key}`), '). No backup restores without it.');
+  if (b.key) row('warn', 'The backup key is still on the broker', 'Save ', el('code', {}, b.key), ' in your password manager, then delete it from the broker (', el('code', {}, `sudo shred -u ${b.key}`), '). No backup made with it restores without it.');
+  if (b.legacy) row('warn', 'Backups use the old backup key', 'It is P-256, which a quantum computer could break. On the broker, as the vp user, run ', el('code', {}, 'vp backup init'), ' and save the key it prints in your password manager. Keep the old key until the backups made with it have expired.');
   const u = state.update;
   if (u) {
     const auto = !u.available ? 'Automatic updates aren\'t available on this install (no pinned release key); run the install line again to upgrade.'

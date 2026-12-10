@@ -72,7 +72,8 @@ check "health: a real failed OAuth renewal alerts once" "1" "$(health_count 'OAu
 touch "$hs/oauth-ready"
 kill -STOP "$health_worker"
 hvp machine add health-machine 127.0.0.1 >/dev/null
-hvp secret add health-secret env:HEALTH_KEY >/dev/null
+mkdir -p "$hs/vault" && printf 'MOCK-health-key' >"$hs/vault/health-key"
+hvp secret add health-secret fixture:vault/health-key >/dev/null
 health_ph=$(hvp grant health-secret --machine health-machine --host httpbin.org --path '/anything/health/*' 2>/dev/null | cut -d= -f2)
 sed -i 's|\t/anything/health/\*\t|\tinvalid-health-path\t|' "$hs/grants.tsv"
 kill -CONT "$health_worker"

@@ -8,14 +8,17 @@ use std::process::{Command, Stdio};
 use crate::{Ctx, Res, fmt_utc, now, write_private};
 
 const MAGIC: &str = "vp-backup 1";
-const CERT: &str = "backup.crt";
+const SEALED: &[u8] = b"vp-backup-xwing 1\n";
+const PUBLIC: &str = "backup.pub";
+const LEGACY_CERT: &str = "backup.crt";
+const KEY_PREFIX: &str = "vp-backup-key-1:";
 const STATUS: &str = "backup.status";
 const KEEP: usize = 48;
 const STALE: u64 = 86400;
 
 pub fn backup(ctx: &Ctx, args: &[&str]) -> Res<()> {
     match args {
-        ["init", "--key", key] => init(ctx, key),
+        ["init"] => init(ctx),
         ["run"] => run(ctx),
         [out] if !out.starts_with("--") => write(ctx, out),
         _ => Err(crate::USAGE.into()),
@@ -360,6 +363,7 @@ pub struct Status {
     pub to: String,
     pub error: String,
     pub key: String,
+    pub legacy: bool,
 }
 
 pub fn status(ctx: &Ctx) -> Status {
@@ -367,7 +371,8 @@ pub fn status(ctx: &Ctx) -> Status {
     let n = |k: &str| s.get(k).and_then(|v| v.parse().ok()).unwrap_or(0);
     let (ok, finished) = (n("ok"), n("finished"));
     let error = s.get("error").cloned().unwrap_or_default();
-    let state = if !ctx.state.join(CERT).exists() {
+    let legacy = !ctx.state.join(PUBLIC).exists() && ctx.state.join(LEGACY_CERT).exists();
+    let state = if !ctx.state.join(PUBLIC).exists() && !legacy {
         "off"
     } else if !error.is_empty() {
         "failed"
@@ -393,69 +398,111 @@ pub fn status(ctx: &Ctx) -> Status {
         to: get("to"),
         error,
         key,
+        legacy,
     }
 }
 
-fn init(ctx: &Ctx, key: &str) -> Res<()> {
-    let cert = ctx.state.join(CERT);
-    if cert.exists() {
+fn init(ctx: &Ctx) -> Res<()> {
+    use x_wing::{Decapsulator, Generate, KeyExport};
+    let public = ctx.state.join(PUBLIC);
+    if public.exists() {
         return Err(format!(
             "{} exists: backups already go to its key",
-            cert.display()
+            public.display()
         ));
     }
-    if Path::new(key).exists() {
-        return Err(format!("{key} exists"));
+    let secret = x_wing::DecapsulationKey::try_generate().map_err(|e| format!("random: {e}"))?;
+    let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    write_private(
+        &public,
+        &format!("{}\n", hex(&secret.encapsulation_key().to_bytes())),
+    )?;
+    let legacy = ctx.state.join(LEGACY_CERT);
+    let replaced = legacy.exists();
+    if replaced {
+        fs::remove_file(&legacy).map_err(|e| format!("{}: {e}", legacy.display()))?;
     }
-    fs::create_dir_all(&ctx.state).map_err(|e| format!("{}: {e}", ctx.state.display()))?;
-    let dir = Path::new(key)
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let canon = |p: &Path| fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
-    if canon(dir)?.starts_with(canon(&ctx.state)?) {
-        return Err(
-            "keep the backup key outside the state directory, or every backup carries its own key"
-                .into(),
+    println!("{KEY_PREFIX}{}", hex(secret.as_bytes()));
+    eprintln!(
+        "Backups are now encrypted to {} (X-Wing: ML-KEM-768 and X25519). The line above is the only copy of the backup key: save it in your password manager now. `vp restore` needs it, and this broker can't read its own backups.",
+        public.display()
+    );
+    if replaced {
+        eprintln!(
+            "Backups made before now still need the old backup key; keep it until they have expired."
         );
     }
-    let cert_s = cert.display().to_string();
-    openssl(
-        &[
-            "req",
-            "-x509",
-            "-newkey",
-            "ec",
-            "-pkeyopt",
-            "ec_paramgen_curve:P-256",
-            "-nodes",
-            "-keyout",
-            key,
-            "-out",
-            &cert_s,
-            "-subj",
-            "/CN=vp backup",
-            "-days",
-            "36500",
-        ],
-        None,
-    )?;
-    fs::set_permissions(key, fs::Permissions::from_mode(0o600))
-        .map_err(|e| format!("{key}: {e}"))?;
-    println!(
-        "Backups are now encrypted to {cert_s}. Move {key} off this machine (for example into 1Password):"
-    );
-    println!(
-        "`vp restore` needs it, and anyone holding it and a backup holds every secret of this broker."
-    );
     Ok(())
 }
 
+fn seal(public: &str, plain: Vec<u8>) -> Res<Vec<u8>> {
+    use x_wing::{Encapsulate, TryKeyInit};
+    let bytes = unhex(public.trim()).ok_or("backup.pub: not a backup key")?;
+    let public = x_wing::EncapsulationKey::new_from_slice(&bytes)
+        .map_err(|_| "backup.pub: not a backup key")?;
+    let (ct, shared) = public.encapsulate();
+    let mut out = [SEALED, ct.as_slice()].concat();
+    let mut body = plain;
+    aead(&shared)?
+        .seal_in_place_append_tag(
+            ring::aead::Nonce::assume_unique_for_key([0; 12]),
+            ring::aead::Aad::from(&out),
+            &mut body,
+        )
+        .map_err(|_| "encrypting the backup failed")?;
+    out.extend(body);
+    Ok(out)
+}
+
+fn open(key: &str, data: &[u8]) -> Res<Vec<u8>> {
+    use x_wing::Decapsulate;
+    let wrong = "wrong key, or the file was changed or cut short";
+    let seed: [u8; 32] = key
+        .strip_prefix(KEY_PREFIX)
+        .and_then(unhex)
+        .and_then(|b| b.try_into().ok())
+        .ok_or("--key: not a backup key (it starts with vp-backup-key-1:)")?;
+    let secret = x_wing::DecapsulationKey::from(seed);
+    let head = SEALED.len() + x_wing::CIPHERTEXT_SIZE;
+    if data.len() < head + 16 {
+        return Err(wrong.into());
+    }
+    let ct = x_wing::Ciphertext::try_from(&data[SEALED.len()..head]).map_err(|_| wrong)?;
+    let shared = secret.decapsulate(&ct);
+    let mut body = data[head..].to_vec();
+    let plain = aead(&shared)?
+        .open_in_place(
+            ring::aead::Nonce::assume_unique_for_key([0; 12]),
+            ring::aead::Aad::from(&data[..head]),
+            &mut body,
+        )
+        .map_err(|_| wrong)?;
+    Ok(plain.to_vec())
+}
+
+fn aead(shared: &[u8]) -> Res<ring::aead::LessSafeKey> {
+    ring::aead::UnboundKey::new(&ring::aead::AES_256_GCM, shared)
+        .map(ring::aead::LessSafeKey::new)
+        .map_err(|_| "backup key: bad length".into())
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    (s.len().is_multiple_of(2) && s.is_ascii())
+        .then(|| {
+            (0..s.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+                .collect()
+        })
+        .flatten()
+}
+
 fn write(ctx: &Ctx, out: &str) -> Res<()> {
-    let cert = ctx.state.join(CERT);
-    if !cert.exists() {
+    let public = fs::read_to_string(ctx.state.join(PUBLIC)).ok();
+    let cert = ctx.state.join(LEGACY_CERT);
+    if public.is_none() && !cert.exists() {
         return Err(
-            "no backup key: run `vp backup init --key FILE` once and keep FILE off this machine"
+            "no backup key: run `vp backup init` once and save the key it prints in your password manager"
                 .into(),
         );
     }
@@ -463,18 +510,21 @@ fn write(ctx: &Ctx, out: &str) -> Res<()> {
         let _lock = ctx.lock()?;
         snapshot(&ctx.state)?
     };
-    let enc = openssl(
-        &[
-            "cms",
-            "-encrypt",
-            "-binary",
-            "-aes-256-gcm",
-            "-outform",
-            "DER",
-            &cert.display().to_string(),
-        ],
-        Some(archive),
-    )?;
+    let enc = match public {
+        Some(public) => seal(&public, archive)?,
+        None => openssl(
+            &[
+                "cms",
+                "-encrypt",
+                "-binary",
+                "-aes-256-gcm",
+                "-outform",
+                "DER",
+                &cert.display().to_string(),
+            ],
+            Some(archive),
+        )?,
+    };
     if out == "-" {
         std::io::stdout()
             .write_all(&enc)
@@ -604,7 +654,7 @@ pub fn restore(ctx: &Ctx, args: &[&str]) -> Res<()> {
         }
     }
     let input = input.ok_or(crate::USAGE)?;
-    let key = key.ok_or("--key FILE: the private key `vp backup init` wrote")?;
+    let key = key.ok_or("--key KEY: the backup key `vp backup init` printed, in a file or as a password manager reference such as op:op://vault/item/field")?;
     let data = if input == "-" {
         let mut d = vec![];
         std::io::stdin()
@@ -614,15 +664,23 @@ pub fn restore(ctx: &Ctx, args: &[&str]) -> Res<()> {
     } else {
         fs::read(input).map_err(|e| format!("{input}: {e}"))?
     };
-    let plain = openssl(
-        &[
-            "cms", "-decrypt", "-binary", "-inform", "DER", "-inkey", key,
-        ],
-        Some(data),
-    )
-    .map_err(|e| {
-        format!("cannot decrypt {input}: wrong key, or the file was changed or cut short\n{e}")
-    })?;
+    let plain = if data.starts_with(SEALED) {
+        let value = match crate::store::of_source(key) {
+            Some((store, reference)) if !Path::new(key).exists() => store.read(reference)?,
+            _ => fs::read_to_string(key).map_err(|e| format!("{key}: {e}"))?,
+        };
+        open(value.trim(), &data).map_err(|e| format!("cannot decrypt {input}: {e}"))?
+    } else {
+        openssl(
+            &[
+                "cms", "-decrypt", "-binary", "-inform", "DER", "-inkey", key,
+            ],
+            Some(data),
+        )
+        .map_err(|e| {
+            format!("cannot decrypt {input}: wrong key, or the file was changed or cut short\n{e}")
+        })?
+    };
     let (taken, files) = parse(&plain)?;
 
     let sibling = |suffix: &str| {

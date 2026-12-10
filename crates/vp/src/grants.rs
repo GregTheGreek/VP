@@ -849,35 +849,36 @@ pub(crate) fn add_secret(ctx: &Ctx, name: &str, source: &str) -> Res<String> {
         source
     };
     oauth::refuse_connection(ctx, &name)?;
-    if signing::is_source(&source) {
-        if ctx
+    if signing::is_source(&source)
+        && ctx
             .grants()?
             .iter()
             .any(|g| g.secret == name && g.active(now()) && (g.passthrough || g.sigv4))
-        {
-            return Err("revoke passthrough and SigV4 grants before using a signing source".into());
-        }
-        if let Some(path) = signing::credential_source(&source).strip_prefix("file:") {
-            secret::check_file(ctx, &name, path)?;
-        }
+    {
+        return Err("revoke passthrough and SigV4 grants before using a signing source".into());
     }
-    match (source.split_once(':'), store::of_source(&source)) {
-        (Some(("file", v)), _) if !v.is_empty() => secret::check_file(ctx, &name, v)?,
-        (Some(("env", v)), _) if !v.is_empty() => {}
-        (_, Some((store, r))) => store.check_reference(r)?,
-        _ => {
+    if matches!(
+        signing::credential_source(&source).split_once(':'),
+        Some(("file" | "env", _))
+    ) {
+        return Err(format!(
+            "{source}: vp hands out keys from a password manager only. Save the key in one (1Password, Bitwarden Secrets Manager, Vault or OpenBao, AWS Secrets Manager), then add its reference: vp secret add {name} op:op://vault/item/field"
+        ));
+    }
+    match store::of_source(&source) {
+        Some((store, r)) => store.check_reference(r)?,
+        None => {
             let stores: Vec<String> = store::all()
                 .iter()
                 .map(|s| format!("{}:REF ({})", s.scheme(), s.name()))
                 .collect();
             return Err(format!(
-                "unsupported source {source}: use file:PATH, env:VAR, {}",
+                "unsupported source {source}: use {}",
                 stores.join(", ")
             ));
         }
     }
     oauth::refuse_owned_field(ctx, &name, signing::credential_source(&source))?;
-    secret::refuse_pasted_alias(ctx, &name, signing::credential_source(&source))?;
     let mut secrets = ctx.secrets()?;
     let replaced = secrets
         .iter()

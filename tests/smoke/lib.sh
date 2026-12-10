@@ -86,8 +86,8 @@ store_of() { awk -F'\t' -v n="$1" '$1 == n {print $5}' .state/oauth.tsv; }
 logged() { for _ in $(seq 30); do tail -n +"$(($2 + 1))" .state/vp.log | grep -- "$1" >/dev/null && return; sleep 0.5; done; return 1; }
 vplines() { wc -l <.state/vp.log; }
 bk_key=${XDG_CONFIG_HOME:-$HOME/.config}/vp/tests-backup.key
-if [[ ! -f .state/backup.crt ]]; then mkdir -p "$(dirname "$bk_key")"; rm -f "$bk_key"; $vp backup init --key "$bk_key" >/dev/null; fi
-[[ -f $bk_key ]] || echo "SKIP  backup: .state/backup.crt belongs to another key than $bk_key"
+if [[ ! -f .state/backup.pub ]]; then mkdir -p "$(dirname "$bk_key")"; (umask 077; $vp backup init 2>/dev/null >"$bk_key"); fi
+[[ -s $bk_key ]] || echo "SKIP  backup: .state/backup.pub belongs to another key than $bk_key"
 restore_to() { VP_STATE=$1 VP_NO_RELOAD=1 $vp restore "$2" --key "$bk_key" 2>&1; }
 catalog() {
   $vp run -- sh -c 'u=$VP_CATALOG; [ -n "$2" ] && u="http://vp:$2@${VP_CATALOG#*@}"; curl -s ${1:+--interface "$1"} -w "\n%{http_code}" "$u"' _ "$@" |

@@ -6,7 +6,7 @@ Install VP, finish its setup page, pair one machine and make one request with th
 
 - **Broker:** an always-on Mac (macOS 11+) or Linux server with systemd (x86_64/aarch64); [keep agents off it](../install/README.md#agents-on-the-same-machine-as-the-broker).
 - **Agent machine:** a different computer with Claude Code already installed.
-- **API key:** an Anthropic key, not a Claude.ai subscription login.
+- **API key:** an Anthropic key, not a Claude.ai subscription login, saved in a password manager: 1Password, Bitwarden Secrets Manager, HashiCorp Vault or OpenBao, or AWS Secrets Manager. VP hands out keys only from one of these.
 - **Recommended:** [Tailscale](https://tailscale.com) signed in on both computers.
 
 Enter secrets only at hidden prompts in your own terminal, never in agent chat.
@@ -27,7 +27,9 @@ curl -fsSL https://vp.gregthegreek.com/install | sh
 
 ## 2. Finish the setup page
 
-Follow the setup page on the broker until it reaches First machine; it adds your Anthropic key and chooses the network, so nothing secret goes through chat or a URL.
+Follow the setup page on the broker until it reaches First machine; it connects your password manager, adds your Anthropic key from it by reference and chooses the network, so nothing secret goes through chat or a URL.
+
+The install prints a backup key once (`vp-backup-key-1:…`). Save it in your password manager: the broker doesn't keep it, and no backup restores without it.
 
 ## 3. Pair the agent machine
 
@@ -56,17 +58,17 @@ CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 vp run -- claude
 
 ## Install options
 
-Options go after `sh -s --` in the install line, for example `curl -fsSL https://vp.gregthegreek.com/install | sh -s -- --key anthropic`.
+Options go after `sh -s --` in the install line, for example `curl -fsSL https://vp.gregthegreek.com/install | sh -s -- --store op`.
 
 **Options**
 
-- `--key anthropic`: paste the API key at a hidden prompt during the install instead of in the setup page, never in chat.
+- `--store op`, `bws`, `vault` or `aws`: connect that password manager during the install instead of in the setup page.
 - `--yes`: skip choices; without Tailscale this may select public access.
 - `--network private`: trusted LAN only, using plain HTTP; [all network choices](#choose-the-network).
-- **1Password:** choose it in the setup page, then [register the key](#optional-register-a-1password-key) before continuing.
+- **1Password:** choose it in the setup page, then [register the key](#register-a-1password-key) before continuing.
 - Password managers: choose one in the setup page's Your keys step, then register each key it hands out.
 
-### Optional: register a 1Password key
+### Register a 1Password key
 
 Run these on the broker because configuring the service account does not register its API key.
 
@@ -212,10 +214,9 @@ When an agent lacks a key, `vp run` and the proxy print a link to the owner page
 | It says | Do this |
 | --- | --- |
 | `WARNING: NO TAILNET` | Nothing, if internet or local-network access is what you want. Otherwise sign in to Tailscale and run the install line again. |
-| `the proxy can't read …` from `vp secret add` | The proxy can't see that file. Use `vp secret paste NAME` instead. |
+| `… from a password manager only` from `vp secret add` | Save the key in your password manager, then `vp secret add NAME <reference>` (`vp store list` shows them). |
 | `… is not a registered machine` | On the broker: `vp machine add NAME <that address>` (or `any`), then try again. |
 | a failed line from `vp check` | Its `Next:` says what to do. |
-| `the key for … is not saved yet` at the end of install | On the broker: `vp secret paste NAME`. |
 
 ## Problems
 

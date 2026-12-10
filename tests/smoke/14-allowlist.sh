@@ -16,7 +16,7 @@ check "vp prune: fixture grants untouched" "Bearer $real_openai" "$(call POST $u
 check "vp audit: a pruned grant keeps its timeline" \
   "issued@local swapped@local revoked@local rejected:revoked@local" "$(timeline "$id_host")"
 
-$vp secret add smoke-rm file:.state/vault/mock-openai-key >/dev/null
+$vp secret add smoke-rm fixture:vault/mock-openai-key >/dev/null
 ph=$($vp grant smoke-rm --machine local --host httpbin.org --path '/anything/openai/*' 2>/dev/null | cut -d= -f2)
 $vp grant smoke-rm --machine local --var SMOKE_RM_TOKEN --mode passthrough >/dev/null 2>&1
 check "vp secret rm: grant swapped before" "Bearer $real_openai" "$(call POST $url "$ph")"
@@ -30,9 +30,9 @@ check "vp secret rm: revocations in the audit timeline" "issued@local swapped@lo
   "$(timeline "$ph" | cut -d' ' -f1-3)"
 check "vp secret rm: unknown secret is an error" "vp: unknown secret smoke-rm" "$($vp secret rm smoke-rm 2>&1)"
 printf 'sk-smoke-newline-%s\n' "$(openssl rand -hex 8)" >.state/vault/smoke-newline && chmod 600 .state/vault/smoke-newline
-$vp secret add smoke-newline file:.state/vault/smoke-newline >/dev/null
+$vp secret add smoke-newline fixture:vault/smoke-newline >/dev/null
 ph=$($vp grant smoke-newline --machine local --host httpbin.org --path '/anything/openai/*' 2>/dev/null | cut -d= -f2)
-check "file: secret saved with echo: the swap sends the key without its trailing newline" "Bearer $(head -1 .state/vault/smoke-newline)" "$(call POST $url "$ph")"
+check "fixture secret saved with echo: the swap sends the key without its trailing newline" "Bearer $(head -1 .state/vault/smoke-newline)" "$(call POST $url "$ph")"
 $vp secret rm smoke-newline >/dev/null; rm -f .state/vault/smoke-newline
 for ending in crlf double-newline cr spaces; do
   case $ending in
@@ -43,10 +43,10 @@ for ending in crlf double-newline cr spaces; do
   esac
   printf %s "$value" >".state/vault/smoke-$ending"
   chmod 600 ".state/vault/smoke-$ending"
-  $vp secret add "smoke-$ending" "file:.state/vault/smoke-$ending" >/dev/null
+  $vp secret add "smoke-$ending" "fixture:vault/smoke-$ending" >/dev/null
   ph=$($vp grant "smoke-$ending" --machine local --host httpbin.org --path '/anything/openai/*' 2>/dev/null | cut -d= -f2)
   got=$($vp run -- curl -s -X POST -u "user:$ph" "$url" | jq -r '(.received.Authorization | values | @base64d | @base64d)')
-  check "file: $ending preserves bytes except one trailing line break" "Basic $(printf 'user:%s' "$want" | base64 -w0)" "$got"
+  check "fixture: $ending preserves bytes except one trailing line break" "Basic $(printf 'user:%s' "$want" | base64 -w0)" "$got"
   $vp secret rm "smoke-$ending" >/dev/null
   rm -f ".state/vault/smoke-$ending"
 done

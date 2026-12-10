@@ -120,7 +120,7 @@ else
   vp machine add machine-a "$aip" >/dev/null
   vp machine add machine-b "$bbip" >/dev/null
 fi
-vp secret add mock-anthropic-key-$sfx "file:.state/vault/mock-anthropic-key-$sfx" >/dev/null
+vp secret add mock-anthropic-key-$sfx "fixture:vault/mock-anthropic-key-$sfx" >/dev/null
 grant() { vp grant "$@" "2>/dev/null" | grep -m1 '^[A-Z_]*=ph_' | cut -d= -f2; }
 a_openai=$(grant mock-openai-key --machine $na --var OPENAI_API_KEY --host httpbin.org --path "'/anything/openai/*'")
 a_github=$(grant mock-github-token --machine $na --var GITHUB_TOKEN --host httpbin.org --method GET --path "'/anything/github/*'")

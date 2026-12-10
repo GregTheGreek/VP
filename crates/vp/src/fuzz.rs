@@ -245,7 +245,7 @@ fn listings(data: &[u8]) {
         }
         for d in cuts {
             match *what {
-                "op" => checked("op listing", op::references_in(d)),
+                "op" => checked("op listing", op::references_in(d, false)),
                 "bws" => checked("bws listing", bws::references_in("p", d)),
                 "aws-names" => checked(
                     "aws names",

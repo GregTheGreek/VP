@@ -6,10 +6,10 @@ All commands below run on the broker unless stated otherwise. Start with the mac
 
 ## Add another credential
 
-Paste the credential at the broker's hidden prompt:
+Save the credential in your password manager, then add it on the broker by its reference (`vp store list` shows them):
 
 ```sh
-vp secret paste anthropic
+vp secret add anthropic op:op://<vault>/<item>/<field>
 ```
 
 Grant it with a provider preset and an expiry:
