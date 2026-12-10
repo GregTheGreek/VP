@@ -245,7 +245,14 @@ fn aws(args: &[&str], stdin: Option<&str>) -> Res<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("{bin}: {e}"))?;
+        .map_err(|e| {
+            crate::store::cli_error(
+                &bin,
+                "AWS Secrets Manager",
+                "install the AWS CLI, https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+                e,
+            )
+        })?;
     let input = stdin.unwrap_or("").to_string();
     let mut pipe = child.stdin.take();
     let writer = thread::spawn(move || pipe.as_mut().map(|p| p.write_all(input.as_bytes())));

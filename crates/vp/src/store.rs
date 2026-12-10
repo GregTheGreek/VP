@@ -118,6 +118,16 @@ pub fn saved_env() -> Vec<(String, String)> {
         .collect()
 }
 
+pub fn cli_error(bin: &str, name: &str, install: &str, e: std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        format!(
+            "{name} needs its command-line tool `{bin}` on this broker, and it isn't installed: {install}"
+        )
+    } else {
+        format!("{bin}: {e}")
+    }
+}
+
 pub fn all() -> Vec<&'static dyn Store> {
     vec![
         &op::OnePassword,

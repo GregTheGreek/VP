@@ -7,7 +7,7 @@ wz_pasted=MOCK-wizard-pasted-$(openssl rand -hex 8)
 wz_pids=()
 wz_env=(env -u VAULT_ADDR -u VAULT_TOKEN -u VP_VAULT_MOUNT -u VAULT_NAMESPACE -u VP_OP_VAULT -u OP_SERVICE_ACCOUNT_TOKEN -u BWS_ACCESS_TOKEN -u VP_BWS_PROJECT
   -u VP_AWS_SM_REGION -u VP_FAKE_STORE_A -u VP_FAKE_STORE_B -u VP_UI_URL -u VP_TOKEN_FILE -u VP_OWNER
-  VP_STATE="$wz/.state" VP_BASE="$PWD/iron-proxy.base.yaml" VP_MGMT=127.0.0.1:19392 VP_BROKER=http://127.0.0.1:19394 VP_PROXY=http://127.0.0.1:19380)
+  VP_OP="$wz/no-op-cli/op" VP_STATE="$wz/.state" VP_BASE="$PWD/iron-proxy.base.yaml" VP_MGMT=127.0.0.1:19392 VP_BROKER=http://127.0.0.1:19394 VP_PROXY=http://127.0.0.1:19380)
 (cd "$wz" && "${wz_env[@]}" VP_NO_RELOAD=1 "$wz_vp" apply >/dev/null)
 (cd "$wz" && exec env HTTPS_PROXY=http://127.0.0.1:18781 HTTP_PROXY=http://127.0.0.1:18781 NO_PROXY=localhost,127.0.0.1 SSL_CERT_FILE="$here/.state/upstream/trust.pem" \
   IRON_PROXY_UPSTREAM_DENY_CIDRS=169.254.169.254/32 IRON_MANAGEMENT_API_KEY="$(cat "$wz/.state/mgmt-token")" IRON_PROXY_TUNNEL_LISTEN=127.0.0.1:19380 \
@@ -28,6 +28,9 @@ check "setup: /setup serves the owner page, and its API wants the owner token" "
 check "setup: an unconfigured broker starts at the keys step, with every step open" "keys|keys network machine request|" \
   "$(wnext)|$(wapi $wui/api/setup | jq -r '[.steps[].id] | join(" ")')|$(wdone)"
 source .state/bao.env
+wz_noop=$(wapi --data-urlencode store=op --data-urlencode OP_SERVICE_ACCOUNT_TOKEN=ops_MOCK-no-cli --data-urlencode VP_OP_VAULT=fixture-mock $wui/api/setup/store)
+check "setup: choosing 1Password on a broker without the op CLI says to install it, and nothing is saved" "1 1 no" \
+  "$(grep -c "isn't installed" <<<"$wz_noop") $(grep -c 'developer.1password.com/docs/cli' <<<"$wz_noop") $([[ -e $wz/.state/setup/stores.env ]] && echo yes || echo no)"
 check "setup: a store that doesn't connect is refused and nothing is saved" "400 no" \
   "$(wcode --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode VAULT_TOKEN=wrong-token --data-urlencode VP_VAULT_MOUNT=secret $wui/api/setup/store) $([[ -e $wz/.state/setup/stores.env ]] && echo yes || echo no)"
 check "setup: connecting Vault from the page checks it, then saves its settings privately on the broker" "vault 600 1" \

@@ -225,12 +225,15 @@ ask() {
   [[ $v != *"'"* && $v != *'\'* && $v != *$'\n'* ]] || { echo "$key can't hold ', \\ or a line break" >&2; exit 1; }
   [[ -z $v ]] || env_set "$key" "$v"
 }
+need_cli() { command -v "${!1:-$2}" >/dev/null || { echo "$3 needs its command-line tool \`$2\` on this broker, and it isn't installed. Install it ($4), then run this line again." >&2; exit 1; }; }
 ask_store() {
   case $1 in
   op)
+    need_cli VP_OP op 1Password "brew install 1password-cli"
     ask OP_SERVICE_ACCOUNT_TOKEN "1Password service account token for vp (Enter to skip)" hidden
     ask VP_OP_VAULT "Its 1Password vault for vp (VP_OP_VAULT)" ;;
   bws)
+    need_cli VP_BWS bws "Bitwarden Secrets Manager" "install bws from https://github.com/bitwarden/sdk-sm/releases?q=bws into /usr/local/bin (install/README.md)"
     ask BWS_ACCESS_TOKEN "Bitwarden Secrets Manager machine account access token (Enter to skip)" hidden
     ask VP_BWS_PROJECT "Its project ID (VP_BWS_PROJECT)"
     ask BWS_SERVER_URL "Bitwarden server URL (Enter for bitwarden.com; https://vault.bitwarden.eu for the EU)" ;;
@@ -240,6 +243,7 @@ ask_store() {
     ask VP_VAULT_MOUNT "Its KV version 2 mount (VP_VAULT_MOUNT), such as secret"
     ask VAULT_NAMESPACE "Vault Enterprise namespace (Enter for none)" ;;
   aws)
+    need_cli VP_AWS aws "AWS Secrets Manager" "brew install awscli"
     ask VP_AWS_SM_REGION "AWS Secrets Manager region (VP_AWS_SM_REGION), such as us-east-1"
     ask AWS_ACCESS_KEY_ID "AWS access key ID (Enter to use an instance role or profile instead)"
     ! env_has AWS_ACCESS_KEY_ID || ask AWS_SECRET_ACCESS_KEY "AWS secret access key" hidden ;;

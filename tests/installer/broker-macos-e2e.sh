@@ -98,7 +98,7 @@ if [[ $mode == release ]]; then
 fi
 
 lib_was=$(test -d /usr/local/lib && echo kept || echo new)
-out=$(umask 077; OP_SERVICE_ACCOUNT_TOKEN=ops_MOCKtoken install_broker --op-vault fixture-mock --stay-awake)
+out=$(umask 077; VP_OP=$t/fake-op OP_SERVICE_ACCOUNT_TOKEN=ops_MOCKtoken install_broker --op-vault fixture-mock --stay-awake)
 sed 's/^/  | /' <<<"$out"
 has "install: running" "The broker is running" "$out"
 has "install: owner page behind tailscale serve, the token on this Mac" "Owner page: https://macbroker.example.ts.net/   (from your other devices you are signed in as owner@github through the tailnet;

@@ -210,7 +210,14 @@ pub fn op(args: &[&str], stdin: Option<&str>) -> Res<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("{bin}: {e}"))?;
+        .map_err(|e| {
+            crate::store::cli_error(
+                &bin,
+                "1Password",
+                "install the 1Password CLI, https://developer.1password.com/docs/cli/get-started/",
+                e,
+            )
+        })?;
     let input = stdin.unwrap_or("").to_string();
     let mut pipe = child.stdin.take();
     let writer = thread::spawn(move || pipe.as_mut().map(|p| p.write_all(input.as_bytes())));

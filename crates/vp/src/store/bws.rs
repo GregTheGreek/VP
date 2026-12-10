@@ -214,7 +214,14 @@ fn bws(args: &[&str]) -> Res<String> {
         .args(["--output", "json", "--color", "no"])
         .envs(crate::store::saved_env())
         .output()
-        .map_err(|e| format!("{bin}: {e}"))?;
+        .map_err(|e| {
+            crate::store::cli_error(
+                &bin,
+                "Bitwarden",
+                "install bws from https://github.com/bitwarden/sdk-sm/releases?q=bws into /usr/local/bin",
+                e,
+            )
+        })?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let err: String = err
