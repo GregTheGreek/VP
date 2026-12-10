@@ -81,6 +81,7 @@ while IFS= read -r f; do
     crates/vp/src/secret.rs) add secret-source ;;
     crates/vp/src/machine_key.rs) add machine-key ;;
     crates/vp/src/check.rs) add check ;;
+    crates/vp/src/supervise.rs) add ui setup ;;
     crates/vp/src/audit.rs) add log ask run-identity ui ui-machines grant-faults ;;
     tests/smoke/usage.py) add ui log ;;
     crates/vp/src/backup.rs) add backup placeholder ;;

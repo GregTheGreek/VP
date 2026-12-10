@@ -164,3 +164,26 @@ check "ui health: a failed reload without fallback is saved, not live or paused"
   "$(uapi http://127.0.0.1:19095/api/health | jq -r '"\(.proxy.state) \(.proxy.ok)"')"
 kill "$ui_saved_pid"; wait "$ui_saved_pid" 2>/dev/null
 rm -f .state/ui-saved.yaml
+rs=$PWD/.state/ui-restart rs_vp=$PWD/$vp
+rm -rf "$rs" && mkdir -p "$rs/.state" && chmod 700 "$rs" "$rs/.state"
+printf 'VP_OP_VAULT=fixture-mock\n' >"$rs/broker.env"
+rs_env=(env -u VP_OWNER VP_STATE="$rs/.state" VP_MGMT=127.0.0.1:1 VP_BROKER_ENV="$rs/broker.env")
+(cd "$rs" && exec "${rs_env[@]}" setsid bash -c 'while :; do echo up >>proxy.starts; "$0" supervise proxy -- sleep 600; done' "$rs_vp" >proxy.log 2>&1) &
+rs_proxy=$!
+(cd "$rs" && exec "${rs_env[@]}" setsid bash -c 'while :; do echo up >>serve.starts; "$0" serve --ui 127.0.0.1:19595 --interval 3600; done' "$rs_vp" >serve.log 2>&1) &
+rs_serve=$!
+rui=http://127.0.0.1:19595
+for _ in $(seq 60); do curl -s -o /dev/null $rui/ && [[ -s $rs/.state/ui-token ]] && break; sleep 0.25; done
+rapi() { curl -s -H "Authorization: Bearer $(cat "$rs/.state/ui-token")" "$@"; }
+rs_started=$(rapi $rui/api/state | jq .broker.started)
+check "ui restart: the broker says when broker.env changed after it started" "false true" \
+  "$(rapi $rui/api/state | jq .broker.settings_changed) $(touch "$rs/broker.env"; rapi $rui/api/state | jq .broker.settings_changed)"
+check "ui restart: restarting needs the owner" "401" "$(curl -s -o /dev/null -w '%{http_code}' -X POST $rui/api/restart)"
+check "ui restart: the owner page asks for a restart" "200" "$(rapi -o /dev/null -w '%{http_code}' -X POST $rui/api/restart)"
+for _ in $(seq 40); do [[ $(wc -l <"$rs/serve.starts") == 2 && $(wc -l <"$rs/proxy.starts") == 2 ]] && curl -s -o /dev/null $rui/ && break; sleep 0.25; done
+rs_after=$(rapi $rui/api/state)
+check "ui restart: vp serve exits and the proxy's supervisor stops it and exits, so their services start both again" "2 2 new false" \
+  "$(wc -l <"$rs/serve.starts") $(wc -l <"$rs/proxy.starts") $([[ $(jq .broker.started <<<"$rs_after") -gt $rs_started ]] && echo new || echo same) $(jq .broker.settings_changed <<<"$rs_after")"
+check "ui restart: vp audit and the Activity tab record it and who asked" "restarted	from the owner page by the owner token|restarted" \
+  "$("${rs_env[@]}" "$rs_vp" audit 2>/dev/null | awk -F'\t' '$4 == "restarted" {print $4 "\t" $5}')|$(rapi $rui/api/audit | jq -r '.rows[] | select(.event == "restarted") | .event')"
+for p in $rs_proxy $rs_serve; do kill -- -"$p" 2>/dev/null; done

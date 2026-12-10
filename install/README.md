@@ -50,9 +50,9 @@ The address is `tailscale ip -4`, from whichever Tailscale CLI it finds (`PATH`,
 - **OAuth renewals on wake.** `vp serve` checks its connections every second, so after a sleep past an access token's expiry it renews on wake. If GitHub isn't reachable yet (Wi-Fi still joining), the renewal fails, the owner page shows the error, and it retries every minute until it works. The refresh token lasts six months, so a Mac that sleeps for a week loses nothing.
 - **The tailnet address can change** if the Mac is removed from the tailnet and added again. Re-run `install/broker.sh` then, and re-run the installer line on the machines.
 
-Upgrade: run the install line again (state, CA, tokens and settings are kept). Uninstall: `/usr/local/lib/vp/broker-macos.sh --uninstall` removes the services, binaries, `/usr/local/bin/vp`, and the `tailscale serve` entry and keeps the state, so a re-install picks up where it left off; `--uninstall --purge` also erases `/var/lib/vp`, `/etc/vp`, the backups and the `_vp` user. Restart a service: `sudo launchctl kickstart -k system/vp.proxy` (or `vp.serve`). Run a backup now: `sudo launchctl kickstart system/vp.backup`. `tests/installer/broker-macos-e2e.sh` runs all of this on a throwaway Mac.
+Upgrade: run the install line again (state, CA, tokens and settings are kept). Uninstall: `/usr/local/lib/vp/broker-macos.sh --uninstall` removes the services, binaries, `/usr/local/bin/vp`, and the `tailscale serve` entry and keeps the state, so a re-install picks up where it left off; `--uninstall --purge` also erases `/var/lib/vp`, `/etc/vp`, the backups and the `_vp` user. Restart the services: `vp restart` (or `vp restart proxy`, `vp restart serve`), or Restart broker on the owner page's Broker tab. Run a backup now: `sudo launchctl kickstart system/vp.backup`. `tests/installer/broker-macos-e2e.sh` runs all of this on a throwaway Mac.
 
-The rest of this section (secrets, owner page, backups) applies to both. On a Mac, read `systemctl restart vp-proxy vp` as `sudo launchctl kickstart -k system/vp.proxy; sudo launchctl kickstart -k system/vp.serve`, and `shred -u` as `rm -P`. The 1Password CLI is `brew install 1password-cli`.
+The rest of this section (secrets, owner page, backups) applies to both. On a Mac, read `shred -u` as `rm -P`. The 1Password CLI is `brew install 1password-cli`.
 
 ### On Linux
 
@@ -75,7 +75,7 @@ It builds patched iron-proxy (the pinned tag plus `iron-proxy/patches`, with the
 
 The proxy (`:8080`) and the machine endpoint (`:9094`: `vp run`, `vp list`, the catalog and the machine installer) listen on the tailnet address. The owner page (`:9095`) listens on loopback behind `tailscale serve` (see below), or on the tailnet address when Tailscale HTTPS is off. The broker's other ports stay on loopback. Re-running `broker.sh` upgrades the binaries and keeps the state. Logs: `sudo tail -f /var/lib/vp/vp.log /var/lib/vp/audit.log`. Both rotate at 64 MB, `audit.log` into `audit.log.1` … `audit.log.10` and `vp.log` into `vp.log.1` … `vp.log.10` (`VP_LOG_MAX`, `VP_LOG_KEEP` in `/etc/vp/broker.env`); `vp audit` reads all the audit files.
 
-Secrets, then grants. `broker.sh` asks which password manager holds the keys and for its settings (`--store op|bws|vault|aws` asks again on a later run); the rest of this section is what it writes to `/etc/vp/broker.env`, to set by hand instead. Real values come from 1Password: put `OP_SERVICE_ACCOUNT_TOKEN` (a service account with access to only the vault meant for VP, and write access to it if you use `vp connect github`, which keeps its tokens there) and `VP_OP_VAULT` in `/etc/vp/broker.env`, install `op`, and `sudo systemctl restart vp-proxy vp`. To try it with a fake value first:
+Secrets, then grants. `broker.sh` asks which password manager holds the keys and for its settings (`--store op|bws|vault|aws` asks again on a later run); the rest of this section is what it writes to `/etc/vp/broker.env`, to set by hand instead. Real values come from 1Password: put `OP_SERVICE_ACCOUNT_TOKEN` (a service account with access to only the vault meant for VP, and write access to it if you use `vp connect github`, which keeps its tokens there) and `VP_OP_VAULT` in `/etc/vp/broker.env`, install `op`, and `vp restart` (the services read `broker.env` only when they start; the Broker tab says when it changed since; re-running the installer restarts them too). To try it with a fake value first:
 
 ```sh
 vp secret add openai 'op:op://vp/OpenAI/credential'
@@ -104,7 +104,7 @@ Owner page: `https://<broker>.<tailnet>.ts.net/`, which `broker.sh` prints. Open
 
 The proxy refuses to connect to private addresses, even for a granted host: loopback, RFC1918 (`10/8`, `172.16/12`, `192.168/16`), the tailnet range `100.64/10`, link-local (cloud metadata included), `0/8`, `198.18/15` and their IPv6 counterparts (`upstream_deny_cidrs` in the template). It checks the address after the DNS lookup, so a public name that resolves to a private address is refused too. The request gets a 502 and the proxy logs `denied by upstream_deny_cidrs`. This keeps a grant, a wrong DNS record or DNS rebinding from turning the broker into a way into your tailnet or LAN.
 
-To grant a host on your own network, replace the list with one line in `/etc/vp/broker.env`, then restart the proxy (`sudo systemctl restart vp-proxy`, or `sudo launchctl kickstart -k system/vp.proxy` on a Mac). Keep the metadata addresses and leave out only the range you need, for example:
+To grant a host on your own network, replace the list with one line in `/etc/vp/broker.env`, then `vp restart proxy`. Keep the metadata addresses and leave out only the range you need, for example:
 
 ```
 IRON_PROXY_UPSTREAM_DENY_CIDRS=0.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.168.0.0/16,198.18.0.0/15,::/128,::1/128,fc00::/7,fe80::/10

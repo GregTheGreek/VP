@@ -352,6 +352,12 @@ has_src() {
   return 1
 }
 case "\$1" in try) exec env VP_BROKER=$scheme://$ip:9094 /usr/local/lib/vp/vp "\$@" ;; esac
+case "\$1" in restart)
+  case "\$#:\${2:-all}" in 1:all | 2:all) set -- vp.proxy vp.serve ;; 2:proxy) set -- vp.proxy ;; 2:serve) set -- vp.serve ;; *) echo "usage: vp restart [proxy|serve|all]" >&2; exit 2 ;; esac
+  for l; do sudo launchctl kickstart -k "system/\$l" || exit; done
+  for _ in \$(seq 30); do sleep 1; nc -z -G 2 $bind 8080 2>/dev/null && nc -z -G 2 $bind 9094 2>/dev/null && break; done
+  exec /usr/local/bin/vp check ;;
+esac
 $([[ $net == local ]] && echo 'case "$1" in run | up | enroll | list) [ "$(id -un)" = _vp ] || exec env VP_STATE=/var/lib/vp VP_BROKER=http://127.0.0.1:9094 VP_PROXY=http://127.0.0.1:8080 VP_CA=/etc/vp/ca.crt /usr/local/lib/vp/vp "$@" ;; esac')
 if [ "\$(id -un)" != _vp ]; then
   if [ "\$1 \$2" = "machine import" ] && [ -n "$ts" ] && ! has_src "\$@"; then
@@ -359,7 +365,7 @@ if [ "\$(id -un)" != _vp ]; then
     printf '%s\n' "\$st" | sudo -u _vp /usr/local/bin/vp "\$@" -
     exit
   fi
-  exec sudo -u _vp /usr/local/bin/vp "\$@"
+  exec sudo /usr/local/lib/vp/launch cli "\$@"
 fi
 export VP_STATE=/var/lib/vp VP_BASE=/etc/vp/iron-proxy.base.yaml VP_BROKER=$scheme://$ip:9094 VP_TAILSCALE="$ts"
 export VP_UI_URL=$ui_url
@@ -376,7 +382,7 @@ grep -q "tunnel_listen: \"$bind:8080\"" /etc/vp/iron-proxy.base.yaml || { echo "
       '# Bitwarden Secrets Manager: BWS_ACCESS_TOKEN (a machine account) and VP_BWS_PROJECT (its project ID); install bws (install/README.md).' \
       '# Vault or OpenBao: VAULT_ADDR, VAULT_TOKEN and VP_VAULT_MOUNT (a KV version 2 mount); VAULT_NAMESPACE and VAULT_CACERT if needed.' \
       '# AWS Secrets Manager: VP_AWS_SM_REGION, and AWS_ACCESS_KEY_ID with AWS_SECRET_ACCESS_KEY unless an instance role or profile is used.' \
-      '# install/broker.sh --store op|bws|vault|aws asks for any of these.' \
+      '# install/broker.sh --store op|bws|vault|aws asks for any of these. After editing this file by hand: vp restart' \
       '# Backups run hourly and keep VP_BACKUP_KEEP=48. Where copies go (install/README.md), one of:' \
       '#   VP_BACKUP_TO=backup@nas:vp-backups      another machine over ssh, as key /etc/vp/backup/.ssh/id_ed25519.pub' \
       '#   VP_BACKUP_TO=s3://BUCKET/vp             with AWS_ACCESS_KEY_ID=, AWS_SECRET_ACCESS_KEY=, AWS_REGION=' \
@@ -428,7 +434,7 @@ sudo tee /usr/local/lib/vp/launch >/dev/null <<'EOF'
 set -a
 . /etc/vp/broker.env
 set +a
-export VP_STATE=/var/lib/vp VP_BASE=/etc/vp/iron-proxy.base.yaml VP_BACKUP_KEY=/etc/vp/backup.key HOME=/var/lib/vp
+export VP_STATE=/var/lib/vp VP_BASE=/etc/vp/iron-proxy.base.yaml VP_BACKUP_KEY=/etc/vp/backup.key HOME=/var/lib/vp VP_BROKER_ENV=/etc/vp/broker.env
 export PATH=/usr/local/lib/vp:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 cd /var/lib/vp
 case $1 in
@@ -438,10 +444,13 @@ proxy)
 serve)
   export VP_RUN_AS="$(id -u _vp):$(id -g _vp)" USER=_vp LOGNAME=_vp
   exec /bin/sh -c '/usr/local/lib/vp/vp serve --listen "$VP_ADDR:9094" --ui "$VP_UI_ADDR:9095" 2>&1 | sudo -u _vp /usr/local/lib/vp/vp log /var/lib/vp/vp.log >/dev/null' ;;
+cli)
+  shift
+  exec sudo --preserve-env=HOME,PATH,OP_SERVICE_ACCOUNT_TOKEN,VP_OP_VAULT,VP_OP,BWS_ACCESS_TOKEN,VP_BWS_PROJECT,BWS_SERVER_URL,VP_BWS,VAULT_ADDR,VAULT_TOKEN,VP_VAULT_MOUNT,VAULT_NAMESPACE,VAULT_CACERT,VP_AWS_SM_REGION,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,VP_AWS -u _vp /usr/local/bin/vp "$@" ;;
 backup)
   export VP_BACKUP_DIR=/var/lib/vp-backups HOME=/etc/vp/backup
   exec sudo -E -u _vp /bin/sh -c 'exec /usr/local/lib/vp/vp backup run >>/var/lib/vp/vp.log 2>&1' ;;
-*) echo "usage: launch proxy|serve|backup" >&2; exit 2 ;;
+*) echo "usage: launch proxy|serve|backup|cli" >&2; exit 2 ;;
 esac
 EOF
 sudo chmod 755 /usr/local/lib/vp/launch

@@ -14,3 +14,10 @@ check "check: a working machine passes: token, broker, CA, proxy and its grants"
 out=$(VP_TOKEN_FILE=/nonexistent ../target/release/vp-machine check --json); rc=$?
 check "check: a machine without its token fails, and says to pair it" "1 false fail 1" \
   "$rc $(jq .ok <<<"$out") $(jq -r '.checks[] | select(.name == "token") | .status' <<<"$out") $(jq '[.checks[] | select(.name == "token" and (.next | contains("vp pair")))] | length' <<<"$out")"
+out=$(VP_OP=./fakes/fake-op VP_OP_VAULT=fixture-mock $vp check --json)
+check "check: each connected store is checked by name" "ok 1Password (fixture-mock) answers" \
+  "$(jq -r '.checks[] | select(.name == "store" and (.detail | startswith("1Password"))) | "\(.status) \(.detail)"' <<<"$out")"
+out=$(VP_OP=$PWD/.state/no-op-cli/op VP_OP_VAULT=fixture-mock $vp check --json)
+check "check: a store whose CLI isn't installed fails, saying so and that no restart is needed" "fail 1 1" \
+  "$(jq -r '.checks[] | select(.name == "store" and (.detail | startswith("1Password"))) | "\(.status) \(.detail | test("no-op-cli/op. on this broker, and it isn.t installed")) \(.next | test("no restart"))"' <<<"$out" | sed 's/true/1/g')"
+check "check: a proxy that doesn't answer says to run vp restart proxy" "1" "$(VP_MGMT=127.0.0.1:1 $vp check 2>&1 | grep -c '^fail  proxy: .*Next: vp restart proxy$')"

@@ -64,7 +64,7 @@ sudo ifconfig lo0 alias $ip netmask 255.255.255.255
 python3 $t/mock-github.py 18778 20 >$t/mock-github.log 2>&1 & mock=$!; disown
 python3 $t/relay.py 18777 18778 & fwd=$!; disown
 site=
-trap 'kill $mock $fwd 2>/dev/null; sudo kill $(cat $t/relay.pid 2>/dev/null) 2>/dev/null; kill $site 2>/dev/null; sudo rm -rf /opt/vp-test /usr/local/bin/tailscale /tmp/vp-test-serve.json' EXIT
+trap 'kill $mock $fwd 2>/dev/null; sudo kill $(cat $t/relay.pid 2>/dev/null) 2>/dev/null; kill $site 2>/dev/null; sudo rm -rf /opt/vp-test /opt/.fake-op /usr/local/bin/tailscale /tmp/vp-test-serve.json' EXIT
 
 if [[ $mode == release ]]; then
   endpoint=http://127.0.0.1:18787 tr=$t/repo
@@ -156,7 +156,25 @@ check "logs: audit.log rotated" "1" "$(sudo test -f /var/lib/vp/audit.log.1 && e
 
 printf '%s\n' VP_OP=$t/fake-op FAKE_OP_STORE=/var/lib/vp/fake-op VP_GITHUB_URL=http://127.0.0.1:18777 VP_GITHUB_API_URL=http://127.0.0.1:18777 |
   sudo tee -a /etc/vp/broker.env >/dev/null
-sudo launchctl kickstart -k system/vp.serve && up
+pids() { echo "$(pgrep -u _vp -f '^/usr/local/lib/vp/vp supervise proxy') $(pgrep -u _vp -f '^/usr/local/lib/vp/vp serve')"; }
+moved() { local a=$1 b=$2; [[ ${a% *} == "${b% *}" ]] && printf 'proxy-same ' || printf 'proxy-new '; [[ ${a#* } == "${b#* }" ]] && echo serve-same || echo serve-new; }
+before=$(pids)
+out=$(vp restart serve 2>&1)
+sed 's/^/  | /' <<<"$out"
+check "restart: vp restart serve restarts only vp serve, then prints vp check" "proxy-same serve-new 1" "$(moved "$before" "$(pids)") $(grep -c '^ok    proxy' <<<"$out")"
+has "restart: vp check names the store and whether it answers" "ok    store: 1Password (fixture-mock) answers" "$out"
+sudo install -d -o _vp -g _vp /opt/.fake-op
+has "wrapper: vp op list reads the store settings in broker.env" "op://fixture-mock/" "$(vp op list 2>&1)"
+has "wrapper: vp store list too" "# 1Password (fixture-mock, active)" "$(vp store list 2>&1)"
+before=$(pids)
+vp restart >/dev/null 2>&1
+check "restart: vp restart restarts both services" "proxy-new serve-new" "$(moved "$before" "$(pids)")"
+check "restart: no message suggests a multi-target kickstart" "" "$(grep -lE 'kickstart (-k )?system/vp\.[a-z]+ system/' /usr/local/bin/vp /usr/local/lib/vp/vp /usr/local/lib/vp/broker-macos.sh)"
+before=$(pids)
+check "restart: the owner page asks for a restart" "200" "$(code -X POST -H "Authorization: Bearer $(sudo cat /var/lib/vp/ui-token)" http://127.0.0.1:9095/api/restart)"
+for _ in $(seq 30); do sleep 1; [[ $(moved "$before" "$(pids)") == "proxy-new serve-new" ]] && up && break; done
+check "restart: from the owner page both services restart, without root, and it is in the audit log" "proxy-new serve-new 1" \
+  "$(moved "$before" "$(pids)") $(vp audit | grep -c 'restarted.*from the owner page by the owner token')"
 sudo sh -c 'set -a; . /etc/vp/broker.env; set +a; cd /var/lib/vp; sudo -E -u _vp env VP_STATE=/var/lib/vp /usr/local/lib/vp/vp connect github gh-mock --client-id Iv1.mock' >/dev/null 2>&1
 has "oauth: connected" "gh-mock" "$(vp connect list 2>&1)"
 pid=$(pgrep -u _vp -f '^/usr/local/lib/vp/vp serve')

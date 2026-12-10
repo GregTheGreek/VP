@@ -4,6 +4,13 @@ Each release names its version (`vp version` on the broker and on every machine)
 
 **What stays compatible:** the broker's state (`/var/lib/vp`, `/etc/vp/broker.env`), backups, machine tokens and the machine protocol keep working across upgrades; a broker upgrade never needs machines re-enrolled. A machine running an older client keeps working with a newer broker until you re-run its install line. Anything that breaks this gets a **Breaking** entry with the steps to take. Downgrading is not supported.
 
+## Unreleased
+
+- `vp restart [proxy|serve|all]` restarts the broker's services, so they read `/etc/vp/broker.env` again, then runs `vp check`. The Broker tab of the owner page has Restart broker too, which needs no shell, comes back by itself, and is recorded in `vp audit`. The tab also says when `broker.env` changed since the broker started.
+- On the broker, `vp op list`, `vp store list`, `vp store switch` and `vp check` see the password manager the installer set: the `vp` command now loads the store settings from `broker.env`. They used to say 1Password was not connected.
+- `vp check` checks each connected password manager and says what fails, such as its command-line tool missing. Installing the tool later needs no restart: the broker tries again within a minute.
+- The hint `sudo launchctl kickstart -k system/vp.proxy system/vp.serve` restarted only the proxy. VP now says `vp restart`.
+
 ## 0.1.0, 2026-12-09
 
 The first public release. Earlier versions went to a closed group of testers from a private site; their history is not carried over.

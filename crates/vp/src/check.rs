@@ -18,24 +18,34 @@ pub fn check(ctx: &Ctx, args: &[&str]) -> Res<()> {
         ["--json"] => true,
         _ => return Err("usage: vp check [--json]".into()),
     };
-    let restart = if cfg!(target_os = "macos") {
-        "sudo launchctl kickstart -k system/vp.proxy system/vp.serve"
-    } else {
-        "sudo systemctl restart vp-proxy vp"
-    };
     let mut checks: Vec<Check> = vec![];
     checks.push(if answers(&ctx.mgmt) {
         ok("proxy", "the proxy is running")
     } else {
-        fail("proxy", format!("nothing answers on {}", ctx.mgmt), restart)
+        fail(
+            "proxy",
+            format!("nothing answers on {}", ctx.mgmt),
+            "vp restart proxy",
+        )
     });
     let broker = vp_machine::run::broker_url();
     let endpoint = vp_machine::run::host_port(&broker).to_string();
     checks.push(if answers(&endpoint) {
         ok("endpoint", format!("machines reach the broker at {broker}"))
     } else {
-        warn("endpoint", format!("{broker} doesn't answer from here"), format!("expected behind a NAT that doesn't loop back; otherwise {restart}, and forward that port to this computer"))
+        warn("endpoint", format!("{broker} doesn't answer from here"), "expected behind a NAT that doesn't loop back; otherwise vp restart serve, and forward that port to this computer")
     });
+    for st in store::configured() {
+        let label = st.configured().unwrap_or_default();
+        checks.push(match st.check() {
+            Ok(()) => ok("store", format!("{} ({label}) answers", st.name())),
+            Err(e) => fail(
+                "store",
+                format!("{} ({label}): {e}", st.name()),
+                "fix what it says; the broker tries again within a minute, so it needs no restart",
+            ),
+        });
+    }
     let secrets = ctx.secrets()?;
     if secrets.is_empty() {
         checks.push(warn(

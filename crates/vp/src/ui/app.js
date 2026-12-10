@@ -241,6 +241,7 @@ function sentence(x) {
     case 'issued': return { tone: '', title: `${secret} granted to ${m}`, detail: g ? grantWords(g) + (g.expires ? ', ' + (g.expires > state.now ? 'expires in ' + dur(g.expires - state.now) : 'expired') : '') : x.detail };
     case 'revoked': return { tone: '', title: `${secret} revoked on ${m}`, detail: '' };
     case 'expired': return { tone: '', title: `${secret} expired on ${m}`, detail: '' };
+    case 'restarted': return { tone: '', title: 'Broker restarted', detail: x.detail };
     case 'widened': return { tone: 'warn', title: `${secret} on ${m} allowed one more request by an ask`, detail: x.detail };
     case 'not-swapped': return { tone: 'warn', title: `${m} sent ${secret} outside its rules`, detail: `${req}. The grant doesn't allow this request, so the placeholder went out unswapped and the API saw no real key.` };
     case 'rejected': {
@@ -825,10 +826,47 @@ function brokerView() {
   for (const o of (h && h.oauth) || []) row(o.error ? 'bad' : 'ok', `${o.name}: signed in${o.login ? ' as ' + o.login : ''}`, o.error || (o.expires ? `Renews by itself; current token valid for ${dur(o.expires - state.now)}` : ''));
   const waiting = (h && h.oauth_waiting) || [];
   if (waiting.length) rows.push(oauthPaste(waiting));
+  if (state.broker && state.broker.settings_changed) row('warn', 'Settings changed since the broker started', '/etc/vp/broker.env is newer than the running broker, which reads it only when it starts. Restart the broker to use them.');
   row(null, 'This page', state.owner && state.owner.via === 'tailnet' ? `Signed in as ${state.owner.login} through the tailnet. ` : 'Signed in with the owner token. ', 'Machines never reach it.');
   return [el('div', { class: 'list events' }, rows),
+    view.restarting ? el('div', { class: 'callout' }, el('p', {}, 'Restarting… this page comes back by itself once the broker answers again.'))
+      : view.confirm === 'restart' ? el('div', { class: 'callout' }, el('p', {}, 'Restart the broker? It reads /etc/vp/broker.env again. Machines\' requests fail for a few seconds while the proxy restarts.'),
+        el('div', { class: 'bar gap-top' },
+          el('button', { type: 'button', class: 'primary', 'data-key': 'confirm-restart', onclick: (e) => restartBroker(e.currentTarget) }, 'Restart'),
+          el('button', { type: 'button', 'data-key': 'cancel-restart', onclick: () => { view.confirm = ''; render(); } }, 'Cancel')))
+      : null,
     el('div', { class: 'bar' }, el('span', { class: 'grow' }),
+      el('button', { type: 'button', 'data-key': 'restart', disabled: !!view.restarting, onclick: () => { view.confirm = 'restart'; render(); } }, 'Restart broker…'),
       token ? el('button', { type: 'button', onclick: () => { localStorage.removeItem(KEY); token = ''; showLogin('Signed out.'); } }, 'Sign out') : null)];
+}
+
+async function restartBroker(button) {
+  button.disabled = true;
+  const before = state.broker && state.broker.started;
+  try {
+    await post('/api/restart', new URLSearchParams());
+  } catch (e) {
+    button.disabled = false;
+    return report(e);
+  }
+  view.confirm = '';
+  view.restarting = true;
+  render();
+  const until = Date.now() + 90000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const s = await api('/api/state').catch((e) => (e.message === 'unauthorized' ? 'stop' : null));
+    if (s === 'stop') return;
+    if (s && s.broker && s.broker.started !== before) {
+      view.restarting = false;
+      await loadOp().catch(() => {});
+      await load().catch(report);
+      return toast('The broker restarted and answers again.');
+    }
+  }
+  view.restarting = false;
+  render();
+  toast('The broker did not answer within 90 seconds. On the broker, run vp restart and read what vp check says.', { bad: true });
 }
 
 const RUN_VARS = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy', 'VP_CATALOG', 'VP_TOKEN',
@@ -1143,6 +1181,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('click', (e) => { if (view.menu && !e.target.closest('.menu-wrap')) { view.menu = ''; render(); } });
   window.addEventListener('hashchange', () => { if (takeToken()) { token = localStorage.getItem(KEY); start(); } route(); });
   route();
-  setInterval(() => { if (!document.hidden && !$('#app').hidden && view.menu === '' && view.tab !== 'ask') load().catch(report); }, 15000);
+  setInterval(() => { if (!document.hidden && !$('#app').hidden && view.menu === '' && view.tab !== 'ask' && !view.restarting) load().catch(report); }, 15000);
   start();
 });

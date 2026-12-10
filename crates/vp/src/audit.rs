@@ -90,6 +90,20 @@ pub fn append(ctx: &Ctx, rows: &[String]) -> Res<()> {
     vp_machine::append_private(&ctx.state.join(EVENTS), &rows.concat())
 }
 
+pub fn record_restart(ctx: &Ctx, by: &str) -> Res<()> {
+    let t = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    append(
+        ctx,
+        &[format!(
+            "{}.{:09}\trestarted\t\t\t{by}\t\t\t\t\t\t0\t\n",
+            t.as_secs(),
+            t.subsec_nanos()
+        )],
+    )
+}
+
 pub fn record_revoked(ctx: &Ctx, grants: &[Grant]) -> Res<()> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -921,7 +935,7 @@ fn timeline(ctx: &Ctx, grants: &[Grant]) -> Res<(Vec<Entry>, BTreeMap<String, In
             event,
             id,
             machine,
-            _agent,
+            agent,
             secret,
             var,
             host,
@@ -968,6 +982,7 @@ fn timeline(ctx: &Ctx, grants: &[Grant]) -> Res<(Vec<Entry>, BTreeMap<String, In
                 fmt_utc(g.expires)
             ),
             "released" => format!("{secret} as {var}"),
+            "restarted" => format!("from the owner page by {agent}"),
             _ => "-".into(),
         };
         if event == "revoked" {

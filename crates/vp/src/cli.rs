@@ -12,8 +12,10 @@ pub(crate) const USAGE: &str = "usage:
                               its own vault directory, the one place its proxy is sure to read
   vp secret list
   vp check [--json]           whether this broker is set up: the proxy, the machine endpoint, each
-                              secret's source, machines, grants and backups, each problem with the
-                              next step; exits 1 if one failed
+                              connected store, each secret's source, machines, grants and backups,
+                              each problem with the next step; exits 1 if one failed
+  vp restart [proxy|serve|all]   restart the broker's services (default all), so they read
+                              /etc/vp/broker.env again, then run vp check; asks for sudo
   vp secret rm <name>         remove it and revoke its active grants (they fail loudly)
   vp store list [SCHEME]      every field the connected stores can read, by reference
                               (`vp op list`: 1Password's); the active store is marked
@@ -195,6 +197,7 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
             println!("{}", update::Status::read(&ctx).summary());
             Ok(())
         }
+        ["restart", ..] => Err("vp restart runs as root: use the broker's /usr/local/bin/vp, which asks for sudo".into()),
         ["update", ..] => Err("vp update on|off|now|back|check|reminders run as root: use the broker's /usr/local/bin/vp, which asks for sudo".into()),
         ["help" | "--help" | "-h"] => {
             println!("{USAGE}");

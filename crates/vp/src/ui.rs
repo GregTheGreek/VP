@@ -22,6 +22,7 @@ pub fn start(addr: &str, listen: Option<String>) -> Res<()> {
             "--ui {addr}: serve the owner page on loopback or the broker's Tailscale address, never on an address the open network reaches"
         ));
     }
+    started();
     let ctx = Ctx::from_env();
     let path = ctx.state.join("ui-token");
     let token = match std::fs::read_to_string(&path) {
@@ -248,6 +249,7 @@ fn handle(
         ("POST", "/api/setup/paste") => answer(crate::setup::paste(ctx, &String::from_utf8_lossy(&body))),
         ("POST", "/api/setup/network") => answer(crate::setup::network_seen(ctx)),
         ("POST", "/api/setup/machine") => answer(crate::setup::machine(ctx, &String::from_utf8_lossy(&body), listen)),
+        ("POST", "/api/restart") => restart(ctx, if via == "tailnet" { owner } else { "the owner token" }).unwrap_or_else(|e| err(500, &e)),
         _ => Resp { status: 404, kind: "text/plain; charset=utf-8", body: "not found\n".into() },
     };
     let reason = match resp.status {
@@ -315,6 +317,40 @@ fn allowances(ctx: &Ctx) -> Res<String> {
         return Err("invalid allowance snapshot".into());
     }
     Ok(body.into())
+}
+
+static STARTED: std::sync::OnceLock<std::time::SystemTime> = std::sync::OnceLock::new();
+
+fn started() -> std::time::SystemTime {
+    *STARTED.get_or_init(std::time::SystemTime::now)
+}
+
+fn broker_json() -> String {
+    let started = started();
+    let changed = std::env::var_os("VP_BROKER_ENV")
+        .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+        .is_some_and(|m| m > started);
+    let secs = started
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    format!("{{\"started\":{secs},\"settings_changed\":{changed}}}")
+}
+
+fn restart(ctx: &Ctx, by: &str) -> Res<Resp> {
+    audit::record_restart(ctx, by)?;
+    write_private(
+        &crate::supervise::request_file("proxy"),
+        &format!("{}\n", now()),
+    )?;
+    eprintln!(
+        "vp serve: restart requested from the owner page by {by}; exiting so the service restarts it"
+    );
+    thread::spawn(|| {
+        thread::sleep(Duration::from_secs(1));
+        std::process::exit(0);
+    });
+    Ok(json(200, format!("{{\"broker\":{}}}", broker_json())))
 }
 
 fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
@@ -414,7 +450,8 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
     Ok(json(
         200,
         format!(
-            "{{\"now\":{now},\"owner\":{{\"login\":{},\"via\":\"{via}\"}},\"setup\":{},\"install\":{},\"backup\":{backup},\"update\":{},\"health\":{},\"machines\":[{}],\"grants\":[{}],\"secrets\":[{}],\"providers\":[{}],\"asks\":[{}],\"ask_ttl\":\"{}\",\"budgets\":{}}}",
+            "{{\"now\":{now},\"broker\":{},\"owner\":{{\"login\":{},\"via\":\"{via}\"}},\"setup\":{},\"install\":{},\"backup\":{backup},\"update\":{},\"health\":{},\"machines\":[{}],\"grants\":[{}],\"secrets\":[{}],\"providers\":[{}],\"asks\":[{}],\"ask_ttl\":\"{}\",\"budgets\":{}}}",
+            broker_json(),
             js(owner),
             crate::setup::summary(ctx)?,
             js(&install_command(listen, None)),

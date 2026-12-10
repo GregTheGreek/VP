@@ -472,6 +472,15 @@ Secrets entered on the page travel only in POST bodies and stay on the broker:
 
 The server log records only the method and path of each API call, as for every owner page call. `tests/smoke/44-setup.sh` runs the whole flow on a fresh broker with its own proxy and a stand-in tester site.
 
+## Restarts (src/supervise.rs, src/ui.rs)
+
+`vp serve` and the proxy read `/etc/vp/broker.env` (root only) once, when their service starts them, so a change there needs a restart. Store settings saved by the owner page (`$VP_STATE/setup/stores.env`) don't: they are read on every call, and the proxy's supervisor restarts iron-proxy when that file changes. Neither does installing a store's CLI (`op`, `bws`, `aws`) later: `vp serve` looks it up on its `PATH` each time and probes each store again every minute (`VP_HEALTH_INTERVAL`).
+
+- `vp restart [proxy|serve|all]` is handled by the broker's `/usr/local/bin/vp`, which asks for sudo: one `launchctl kickstart -k system/LABEL` per service on a Mac (`kickstart` takes one target), `systemctl restart` on Linux. It waits for both ports, then runs `vp check`. The binary itself refuses it.
+- The owner page's Restart needs no root. Both services restart when they exit (`KeepAlive`, `Restart=always`). `POST /api/restart` appends a `restarted` row with who asked (the owner's tailnet login, or "the owner token") to `events.tsv`, so `vp audit` and Activity show it; writes `$VP_STATE/restart-proxy`; and exits `vp serve` a second later. `vp supervise proxy` notices the file's new time within a second, stops iron-proxy and exits, so the service starts it again with `broker.env` read anew. On a Mac `vp serve` exits on its own: its root `_peer-helper` ends when its stdin closes, so the log pipe closes and launchd sees the job end. The page then polls `/api/state` until `broker.started` (when this `vp serve` started, in milliseconds) changes.
+- `/api/state`'s `broker.settings_changed` is true when the file in `VP_BROKER_ENV` (the services set it to `/etc/vp/broker.env`) is newer than the running `vp serve`; the Broker tab then says to restart.
+- The broker's `vp` command runs every other command as the service user with only the store settings from `broker.env` (the keys in `store::SETTINGS`, `VAULT_CACERT`, and `VP_OP`, `VP_BWS`, `VP_AWS`, listed in `--preserve-env` in both installers; on a Mac through `/usr/local/lib/vp/launch cli`, which also passes the services' `PATH`), so `vp op list`, `vp store list|switch` and `vp check` see the stores the installer set. A new store setting needs adding there too.
+
 ## Audit log (src/audit.rs)
 
 `vp audit [--json] [--grant ID|PLACEHOLDER] [--machine NAME]` prints one timeline per grant and machine, oldest first, as tab-separated columns `TIME GRANT MACHINE EVENT DETAIL STATUS`. `--json` instead emits JSONL, one object per line with no header or array wrapper: `time` is integer Unix seconds; `grant`, `machine`, `event`, `detail` and `status` are strings. Diagnostics stay on stderr. Filters work in either format. The owner API uses the same row serializer, returning the newest rows first; JSONL retains oldest-first timeline order.

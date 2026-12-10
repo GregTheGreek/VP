@@ -273,13 +273,19 @@ sudo tee /usr/local/bin/vp >/dev/null <<'EOF'
 #!/bin/sh
 case "$1 ${2:-}" in "update on" | "update off" | "update now" | "update back" | "update check" | "update reminders") shift; exec sudo /usr/local/lib/vp/update.sh "$@" ;; esac
 case "$1" in try) exec env VP_BROKER=@SCHEME@://@ADDR@ /usr/local/lib/vp/vp "$@" ;; esac
+case "$1" in restart)
+  case "$#:${2:-all}" in 1:all | 2:all) set -- vp-proxy vp ;; 2:proxy) set -- vp-proxy ;; 2:serve) set -- vp ;; *) echo "usage: vp restart [proxy|serve|all]" >&2; exit 2 ;; esac
+  sudo systemctl restart "$@" || exit
+  for _ in $(seq 30); do sleep 1; timeout 2 bash -c 'exec 3<>/dev/tcp/@BIND@/8080 && exec 4<>/dev/tcp/@BIND@/9094' 2>/dev/null && break; done
+  exec /usr/local/bin/vp check ;;
+esac
 case "$1" in run | up | enroll | list) [ "$(id -un)" = vp ] || exec env VP_STATE=/var/lib/vp VP_BROKER=http://127.0.0.1:9094 VP_PROXY=http://127.0.0.1:8080 VP_CA=/etc/vp/ca.crt /usr/local/lib/vp/vp "$@" ;; esac
-[ "$(id -un)" = vp ] || exec sudo -u vp /usr/local/bin/vp "$@"
+[ "$(id -un)" = vp ] || exec sudo sh -c 'set -a; . /etc/vp/broker.env; set +a; export HOME=/var/lib/vp; exec sudo --preserve-env=HOME,OP_SERVICE_ACCOUNT_TOKEN,VP_OP_VAULT,VP_OP,BWS_ACCESS_TOKEN,VP_BWS_PROJECT,BWS_SERVER_URL,VP_BWS,VAULT_ADDR,VAULT_TOKEN,VP_VAULT_MOUNT,VAULT_NAMESPACE,VAULT_CACERT,VP_AWS_SM_REGION,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,VP_AWS -u vp /usr/local/bin/vp "$@"' vp "$@"
 export VP_STATE=/var/lib/vp VP_BASE=/etc/vp/iron-proxy.base.yaml VP_BROKER=@SCHEME@://@ADDR@
 export VP_UI_URL=@UI_URL@
 exec /usr/local/lib/vp/vp "$@"
 EOF
-sudo sed -i -e "s#@UI_URL@#$ui_url#" -e "s#@ADDR@#$ip:$env_port#" -e "s#@SCHEME@#$scheme#" /usr/local/bin/vp
+sudo sed -i -e "s#@UI_URL@#$ui_url#" -e "s#@ADDR@#$ip:$env_port#" -e "s#@SCHEME@#$scheme#" -e "s#@BIND@#$bind#g" /usr/local/bin/vp
 [[ $net == local ]] || sudo sed -i '/^case "\$1" in run | up | enroll | list)/d' /usr/local/bin/vp
 sudo chmod 755 /usr/local/bin/vp
 sed -e 's#"\.state/#"/var/lib/vp/#g' -e "s#^\( *tunnel_listen:\).*#\1 \"$bind:8080\"#" \
@@ -297,7 +303,7 @@ trap 'code=$?; rm -rf "$tmp"; [[ -z $dist ]] || rm -rf "$clients"; exit "$code"'
       '#   VP_BWS_PROJECT=<its ID>        lists its secrets in the catalog and `vp store list bws`' \
       '# Vault or OpenBao: VAULT_ADDR=, VAULT_TOKEN=, VP_VAULT_MOUNT=<a KV version 2 mount> (VAULT_NAMESPACE=, VAULT_CACERT= if needed)' \
       '# AWS Secrets Manager: VP_AWS_SM_REGION=, and AWS_ACCESS_KEY_ID= with AWS_SECRET_ACCESS_KEY= unless an instance role is used' \
-      '# install/broker.sh --store op|bws|vault|aws asks for any of these; then: sudo systemctl restart vp-proxy vp' \
+      '# install/broker.sh --store op|bws|vault|aws asks for any of these. After editing this file by hand: vp restart' \
       '# Backups run hourly and keep VP_BACKUP_KEEP=48. Where copies go (install/README.md), one of:' \
       '#   VP_BACKUP_TO=backup@nas:vp-backups      another machine over ssh, as key /etc/vp/backup/.ssh/id_ed25519.pub' \
       '#   VP_BACKUP_TO=s3://BUCKET/vp             with AWS_ACCESS_KEY_ID=, AWS_SECRET_ACCESS_KEY=, AWS_REGION=' \
@@ -343,7 +349,7 @@ sudo chmod 644 /var/lib/vp/ca/ca.crt
 common='User=vp
 Group=vp
 EnvironmentFile=/etc/vp/broker.env
-Environment=VP_STATE=/var/lib/vp VP_BASE=/etc/vp/iron-proxy.base.yaml VP_BACKUP_KEY=/etc/vp/backup.key
+Environment=VP_STATE=/var/lib/vp VP_BASE=/etc/vp/iron-proxy.base.yaml VP_BACKUP_KEY=/etc/vp/backup.key VP_BROKER_ENV=/etc/vp/broker.env
 WorkingDirectory=/var/lib/vp
 Restart=always
 RestartSec=3
