@@ -2,7 +2,7 @@
 
 Start with [Getting started](getting-started.md) to install a broker, enroll a machine and make your first request through VP. These repository guides cover setup, integrations, operations and implementation details.
 
-The public [documentation site](https://docs.vp.gregthegreek.com) has the task-focused guides, for the newest release by default, and the [VP website](https://vp.gregthegreek.com) introduces the product. The site's [Vocs source](site/README.md) lives in `site/` and is built and checked in CI, separately from the installer.
+The public [documentation site](https://docs.vp.gregthegreek.com) has the task-focused guides, for the newest release by default, and the [VP website](https://vp.gregthegreek.com) introduces the product. The site's [Vocs source](site/README.md) lives in `site/` and is built and checked in CI, separately from the installer. The website's [source](landing/README.md) lives in `landing/`.
 
 ## Use VP
 
@@ -24,4 +24,4 @@ The public [documentation site](https://docs.vp.gregthegreek.com) has the task-f
 
 ## Work on VP
 
-Read [AGENTS.md](../AGENTS.md) first. The code and the README beside it are the documentation; the [repository map](../README.md#repository-map) lists every folder. Implementation notes stay with their owners: [broker and machine client](../crates/README.md) ([vp](../crates/vp/README.md), [vp-machine](../crates/vp-machine/README.md)), [proxy patches](../iron-proxy/README.md), [end-to-end validation](../tests/README.md), [fuzzing](../fuzz/README.md), [installers and the tester site](../install/README.md) and [releases](../release/README.md).
+Read [AGENTS.md](../AGENTS.md) first. The code and the README beside it are the documentation; the [repository map](../README.md#repository-map) lists every folder. Implementation notes stay with their owners: [broker and machine client](../crates/README.md) ([vp](../crates/vp/README.md), [vp-machine](../crates/vp-machine/README.md)), [proxy patches](../iron-proxy/README.md), [end-to-end validation](../tests/README.md), [fuzzing](../fuzz/README.md), [installers](../install/README.md) and [releases](../release/README.md).

@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>vp · self-hosted credential broker</title>
+<style>
+  @font-face { font-family: Archivo; src: url(/fonts/archivo.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: "DM Mono"; src: url(/fonts/dm-mono-400.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "DM Mono"; src: url(/fonts/dm-mono-500.woff2) format("woff2"); font-weight: 500 600; font-display: swap; }
+  :root { color-scheme: light dark; --bg: #f2f2f2; --surface: #fff; --chip: #e8e8e8; --fg: #0d0d0d; --muted: #424242; --dim: #5d5d5d; --line: #d7d7d7; --dashed: #bebebe; --accent: #f16a00; --on-accent: #0d0d0d; --fill: #0d0d0d; --on-fill: #fff; --fill-note: #cecece; --danger: #b42318; --ok: #1d6b3a; --panel-bg: #0d0d0d; --panel-line: #0d0d0d; --panel-fg: #fff; --panel-note: #cecece; --panel-accent: #ff8f31; --panel-input: #292929; --panel-input-line: #555; --panel: var(--surface); --ink: var(--fg); --sans: Archivo, ui-sans-serif, system-ui, sans-serif; --mono: "DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0d0d0d; --surface: #181818; --chip: #242424; --fg: #f2f2f2; --muted: #b7b7b7; --dim: #929292; --line: #333; --dashed: #4d4d4d; --accent: #ff8f31; --on-accent: #0d0d0d; --fill: #f2f2f2; --on-fill: #0d0d0d; --fill-note: #424242; --danger: #ff8a7a; --ok: #7fd39b; --panel-bg: #181818; --panel-line: #333; --panel-fg: #f2f2f2; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  main { max-width: 960px; margin: 0 auto; padding: 0 56px 96px; }
+  p, li { color: var(--muted); margin: 8px 0; }
+  b, strong { color: var(--fg); font-weight: 600; }
+  a { color: var(--fg); text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  a:hover { color: var(--accent); }
+  :is(a, input, button, select, textarea, summary):focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }
+  code { font: 0.86em var(--mono); background: var(--chip); color: var(--fg); border-radius: 6px; padding: 2px 6px; overflow-wrap: anywhere; }
+main:has(> .landing) { max-width: 1280px; padding: 0; }
+.landing {
+  --pad: 56px;
+  & h1, & h2, & h3, & p, & figure { margin: 0; }
+  & p { color: var(--muted); text-wrap: pretty; }
+  & a { color: inherit; }
+  & .eyebrow { font: 500 12px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
+  & h1 { font: 700 68px/0.98 var(--sans); letter-spacing: -0.035em; }
+  & h1 span { color: var(--accent); }
+  & h2 { font: 700 48px/1.02 var(--sans); letter-spacing: -0.03em; text-wrap: balance; }
+  & h3 { font: 700 26px/1.1 var(--sans); letter-spacing: -0.02em; }
+  & .lead, & .intro > p:not(.eyebrow) { font-size: 19px; line-height: 1.5; }
+  & .primary, & .nav-join { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; border-radius: 8px; background: var(--fill); color: var(--on-fill); font-weight: 600; }
+  & .primary { padding: 14px 22px; font-size: 16px; min-height: 48px; }
+  & .ctas { display: flex; flex-wrap: wrap; gap: 12px; }
+  & .secondary { display: inline-flex; align-items: center; gap: 8px; padding: 13px 21px; min-height: 48px; border: 1px solid var(--fg); border-radius: 8px; font-size: 16px; font-weight: 600; text-decoration: none; }
+  & .secondary:hover { border-color: var(--accent); color: var(--accent); }
+  & .primary:hover, & .nav-join:hover { background: var(--accent); color: var(--on-accent); }
+  & nav { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 24px var(--pad); }
+  & .logo { font: 700 26px/1 var(--sans); letter-spacing: -0.02em; text-decoration: none; }
+  & .links { display: flex; align-items: center; gap: 28px; font-size: 15px; }
+  & .links a { text-decoration: none; }
+  & .links a:not(.nav-join):hover { color: var(--accent); }
+  & .nav-join { padding: 9px 16px; min-height: 40px; }
+  & .hero { display: grid; grid-template-columns: 460px minmax(0, 680px); gap: 28px; align-items: center; padding: 56px var(--pad) 88px; }
+  & .hero-copy { display: flex; flex-direction: column; gap: 24px; }
+  & .hero-copy > div { margin-top: 4px; }
+  & .flow-frame { justify-self: center; width: min(500px, 100%); }
+  & .flow { --u: calc(100cqw / 500); container-type: inline-size; position: relative; width: 100%; aspect-ratio: 5 / 4; }
+  & .flow > * { position: absolute; }
+  & .connector { border: 0 dashed var(--dashed); }
+  & .connector.down { left: calc(149 * var(--u)); height: calc(98 * var(--u)); border-left-width: 2px; }
+  & .connector.one { top: calc(68 * var(--u)); }
+  & .connector.two { top: calc(234 * var(--u)); }
+  & .connector.across { left: calc(300 * var(--u)); top: calc(199 * var(--u)); width: calc(40 * var(--u)); border-top-width: 2px; }
+  & .card { left: 0; width: calc(300 * var(--u)); height: calc(68 * var(--u)); display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 calc(20 * var(--u)); border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  & .card b { font-size: calc(17 * var(--u)); font-weight: 700; }
+  & .card span { font: 400 calc(11.5 * var(--u)) var(--mono); color: var(--dim); white-space: nowrap; }
+  & .agent { top: 0; }
+  & .broker { top: calc(166 * var(--u)); background: var(--fill); border-color: var(--fill); color: var(--on-fill); z-index: 2; }
+  & .broker b { color: var(--on-fill); font-size: calc(24 * var(--u)); letter-spacing: -0.03em; }
+  & .broker span { color: var(--fill-note); }
+  & .api { top: calc(332 * var(--u)); }
+  & .pulse { left: 0; top: calc(166 * var(--u)); width: calc(300 * var(--u)); height: calc(68 * var(--u)); border: 2px solid var(--accent); border-radius: 10px; opacity: 0; animation: pulse 10s linear infinite; }
+  & .sources-label { left: calc(340 * var(--u)); top: calc(118 * var(--u)); font: 500 calc(11 * var(--u)) var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
+  & .sources { left: calc(340 * var(--u)); top: calc(144 * var(--u)); display: flex; flex-direction: column; align-items: flex-start; gap: calc(6 * var(--u)); }
+  & .source { position: relative; display: flex; align-items: center; gap: calc(7 * var(--u)); padding: calc(6 * var(--u)) calc(12 * var(--u)); border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: calc(14 * var(--u)); font-weight: 600; white-space: nowrap; }
+  & .source > i:first-child { width: calc(9 * var(--u)); height: calc(9 * var(--u)); flex: none; }
+  & .source .dot { border-radius: 50%; background: oklch(0.6 0.13 250); }
+  & .source .diamond { background: var(--fg); transform: rotate(45deg); }
+  & .source .square { border-radius: 2px; background: oklch(0.6 0.13 70); }
+  & .source .ring { position: absolute; inset: -3px; border: 2px solid var(--accent); border-radius: 8px; opacity: 0; pointer-events: none; animation: ring 30s linear infinite; }
+  & .source:nth-child(2) .ring { animation-delay: 10s; }
+  & .source:nth-child(3) .ring { animation-delay: 20s; }
+  & .chip, & .badge { font: 500 calc(12 * var(--u)) var(--mono); padding: calc(5 * var(--u)) calc(10 * var(--u)); border-radius: 8px; white-space: nowrap; opacity: 0; z-index: 3; }
+  & .chip { left: calc(150 * var(--u)); transform: translate(-50%, -50%); }
+  & .stub { background: var(--bg); border: 1.5px dashed var(--dim); color: var(--fg); animation: stub 10s linear infinite; }
+  & .real { background: var(--accent); border: 1.5px solid var(--accent); color: var(--on-accent); animation: real 10s linear infinite; }
+  & .badge { font-weight: 600; }
+  & .ok { left: calc(316 * var(--u)); top: calc(352 * var(--u)); background: var(--accent); color: var(--on-accent); animation: ok 10s linear infinite; }
+  & .blocked { left: calc(62 * var(--u)); top: calc(82 * var(--u)); background: var(--fill); color: var(--on-fill); animation: blocked 10s linear infinite; }
+  & .tools { display: flex; align-items: center; justify-content: space-between; gap: 32px; padding: 28px var(--pad); border-block: 1px solid var(--line); }
+  & .tools > p { color: var(--fg); font-size: 17px; line-height: 1.35; font-weight: 600; flex: none; }
+  & .pills { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+  & .pills span { padding: 9px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 15px; font-weight: 600; white-space: nowrap; }
+  & .section { padding: 96px var(--pad); }
+  & .intro { display: flex; flex-direction: column; gap: 16px; align-items: flex-start; }
+  & .how { display: flex; flex-direction: column; gap: 40px; }
+  & .how .intro { max-width: 720px; }
+  & .principles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+  & .principles article { display: flex; flex-direction: column; gap: 14px; padding: 28px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+  & .principles article > p:not(.eyebrow) { font-size: 16px; line-height: 1.5; }
+  & .principles code { margin-top: auto; align-self: flex-start; font: 500 12.5px var(--mono); padding: 8px 12px; border-radius: 8px; background: var(--chip); white-space: nowrap; }
+  & .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 64px; }
+  & .boundary { background: var(--surface); border-block: 1px solid var(--line); }
+  & .more { margin-top: 8px; font-size: 16px; font-weight: 600; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+  & .limits { list-style: none; padding: 0; margin: 0; }
+  & .limits li { display: flex; gap: 14px; margin: 0; padding: 20px 0; border-top: 1px solid var(--line); font-size: 17px; line-height: 1.5; color: var(--muted); }
+  & .limits li::before { content: ""; flex: none; width: 8px; height: 8px; margin-top: 9px; border-radius: 50%; background: var(--accent); }
+  & .limits strong { color: var(--fg); font-weight: 700; }
+  & .qa { display: flex; flex-direction: column; gap: 8px; padding: 24px 0; border-top: 1px solid var(--line); }
+  & .qa h3 { font-size: 20px; letter-spacing: -0.01em; }
+  & .qa p { font-size: 16px; line-height: 1.55; }
+  & .qa a { text-decoration-color: var(--accent); text-underline-offset: 3px; }
+  & .signup { margin: 0 var(--pad) var(--pad); display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 80px var(--pad); border: 1px solid var(--panel-line); border-radius: 14px; background: var(--panel-bg); color: var(--panel-fg); text-align: center; scroll-margin-top: 20px; }
+  & .signup .eyebrow { color: var(--panel-note); }
+  & .signup h2 { font-size: 56px; line-height: 1; color: var(--panel-fg); }
+  & .signup h2 span { color: var(--panel-accent); }
+  & .signup .lead { color: #d7d7d7; }
+  & .signup .requirements { font: 400 12.5px var(--mono); color: var(--panel-note); }
+  & .signup .row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin: 12px 0 0; }
+  & .signup .start { display: inline-flex; align-items: center; gap: 8px; height: 52px; padding: 0 22px; border: 1px solid #fff; border-radius: 8px; background: #fff; color: #0d0d0d; font: 600 16px var(--sans); text-decoration: none; white-space: nowrap; }
+  & .signup .start.ghost { background: transparent; color: #fff; }
+  & .signup .start:hover { background: var(--panel-accent); border-color: var(--panel-accent); color: #0d0d0d; }
+  & .signup :focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  & footer { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 28px var(--pad) 40px; font-size: 15px; }
+  & .footer-brand { display: flex; align-items: baseline; gap: 12px; }
+  & footer .logo { font-size: 22px; }
+  & .footer-brand > span { color: var(--dim); }
+  & .footer-links { display: flex; flex-wrap: wrap; gap: 8px 28px; }
+  & footer a { text-decoration: none; }
+  & footer a:hover { color: var(--accent); }
+}
+@keyframes stub { 0%, 4% { top: calc(84 * var(--u)); opacity: 0; } 7% { top: calc(84 * var(--u)); opacity: 1; } 20% { top: calc(148 * var(--u)); opacity: 1; } 23% { top: calc(158 * var(--u)); opacity: 0; } 50%, 54% { top: calc(84 * var(--u)); opacity: 0; } 57% { top: calc(84 * var(--u)); opacity: 1; } 70%, 91% { top: calc(134 * var(--u)); opacity: 1; } 95%, 100% { top: calc(134 * var(--u)); opacity: 0; } }
+@keyframes real { 0%, 23% { top: calc(244 * var(--u)); opacity: 0; } 26% { top: calc(252 * var(--u)); opacity: 1; } 38% { top: calc(316 * var(--u)); opacity: 1; } 41%, 100% { top: calc(326 * var(--u)); opacity: 0; } }
+@keyframes pulse { 0%, 19% { transform: scale(1); opacity: 0; } 22% { transform: scale(1); opacity: 0.9; } 34% { transform: scale(1.12, 1.5); opacity: 0; } 100% { opacity: 0; } }
+@keyframes ok { 0%, 39% { opacity: 0; } 42%, 49% { opacity: 1; } 52%, 100% { opacity: 0; } }
+@keyframes blocked { 0%, 69% { opacity: 0; } 72%, 92% { opacity: 1; } 95%, 100% { opacity: 0; } }
+@keyframes ring { 0%, 33% { opacity: 1; } 34%, 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .landing .flow * { animation: none !important; }
+  .landing .stub { top: calc(117 * var(--u)); opacity: 1; }
+  .landing .real { top: calc(283 * var(--u)); opacity: 1; }
+  .landing .source:first-child .ring { opacity: 1; }
+}
+@media (max-width: 1180px) {
+  .landing .hero { grid-template-columns: minmax(0, 1fr); gap: 56px; }
+  .landing .hero-copy { max-width: 640px; }
+  .landing .tools { flex-direction: column; align-items: flex-start; gap: 18px; }
+  .landing .pills { justify-content: flex-start; }
+}
+@media (max-width: 900px) {
+  .landing .principles, .landing .split { grid-template-columns: minmax(0, 1fr); }
+  .landing .split { gap: 32px; }
+}
+@media (max-width: 760px) {
+  .landing { --pad: 24px; }
+  .landing nav { padding-block: 20px; }
+  .landing .links { gap: 18px; font-size: 14px; }
+  .landing .links .desktop { display: none; }
+  .landing .hero { padding: 32px var(--pad) 56px; gap: 40px; }
+  .landing h1 { font-size: clamp(44px, 12.5vw, 60px); }
+  .landing h2 { font-size: 36px; }
+  .landing .lead, .landing .intro > p:not(.eyebrow) { font-size: 17px; }
+  .landing .section { padding-block: 56px; }
+  .landing .how { gap: 28px; }
+  .landing .principles article { padding: 22px; }
+  .landing .principles code { white-space: normal; overflow-wrap: anywhere; }
+  .landing .tools { padding-block: 24px; }
+  .landing .pills span { font-size: 14px; padding: 8px 12px; }
+  .landing .signup { margin-inline: 0; border-radius: 0; border-inline: 0; padding: 56px max(10px, min(24px, calc((100vw - 300px) / 2))); }
+  .landing .signup h2 { font-size: 40px; }
+  .landing footer { flex-direction: column; align-items: flex-start; }
+}
+</style>
+</head>
+<body>
+<main>
+<div class="landing" id="top">
+<nav aria-label="Main"><a class="logo" href="/" aria-label="vp home">vp.</a><div class="links"><a class="desktop" href="#how">How it works</a><a href="https://docs.vp.gregthegreek.com">Docs ↗</a><a class="nav-join" href="https://github.com/GregTheGreek/VP">GitHub ↗</a></div></nav>
+<section class="hero" aria-labelledby="landing-title">
+<div class="hero-copy"><p class="eyebrow">Self-hosted credential broker</p>
+<h1 id="landing-title">Give agents access. <span>Not your keys.</span></h1>
+<p class="lead">Real APIs for coding agents, scripts and CI. Proxy grants give programs placeholders. Your broker adds the real key only to approved requests.</p>
+<div class="ctas"><a class="primary" href="https://docs.vp.gregthegreek.com">Read the docs <span aria-hidden="true">↗</span></a><a class="secondary" href="https://github.com/GregTheGreek/VP">View on GitHub <span aria-hidden="true">↗</span></a></div></div>
+<figure class="flow-frame"><div class="flow" role="img" aria-label="Your agent sends a stub key to the vp broker. The broker swaps in the real key from your key source, 1Password, HashiCorp Vault or a file, and forwards the request to the API, which answers 200 OK. A second request outside the grant is blocked before it reaches the real key.">
+<div class="connector down one" aria-hidden="true"></div><div class="connector down two" aria-hidden="true"></div><div class="connector across" aria-hidden="true"></div>
+<div class="card agent"><b>Your agent</b><span>placeholder only</span></div>
+<div class="pulse"></div>
+<div class="card broker"><b>vp.</b><span>your broker · real key</span></div>
+<div class="card api"><b>The API</b><span>api.anthropic.com</span></div>
+<p class="sources-label">Key source</p>
+<div class="sources"><div class="source"><i class="dot"></i>1Password<i class="ring"></i></div><div class="source"><i class="diamond"></i>HashiCorp Vault<i class="ring"></i></div><div class="source"><i class="square"></i>File or env<i class="ring"></i></div></div>
+<div class="chip stub">stub key</div><div class="chip real">real key</div><div class="badge ok">200 OK</div><div class="badge blocked">outside grant · blocked</div>
+</div></figure>
+</section>
+<section class="tools" aria-label="Integrations"><p>Works with your tools.<br>Connect your key sources.</p><div class="pills"><span>Claude Code</span><span>Codex</span><span>1Password</span><span>Bitwarden</span><span>HashiCorp Vault</span><span>AWS</span></div></section>
+<section class="section how" id="how" aria-labelledby="how-title"><div class="intro"><p class="eyebrow">A smaller place to keep secrets</p><h2 id="how-title">One broker to protect. Access on your terms.</h2><p>Keep credentials in your infrastructure. Give each machine the access it needs.</p></div>
+<div class="principles"><article><p class="eyebrow">01 / Isolate</p><h3>Your keys stay home.</h3><p>Run vp on a separate, always-on Mac or Linux machine. Connect your key source. Keep agents off the broker.</p><code>broker ≠ agent machine</code></article><article><p class="eyebrow">02 / Scope</p><h3>Decide what gets through.</h3><p>Grant a machine access to specific hosts, methods and paths. Add an expiry for temporary work.</p><code>POST api.anthropic.com/v1/messages</code></article><article><p class="eyebrow">03 / Withdraw</p><h3>See use. End access.</h3><p>Audit credential use from your broker. Revoke a machine’s access so its placeholders stop working.</p><code>vp revoke --machine laptop</code></article></div></section>
+<section class="section split boundary" aria-labelledby="security-title"><div class="intro"><p class="eyebrow">Know the boundary</p><h2 id="security-title">Protect the key. Understand the access.</h2><p>vp controls credential use. It does not make every action an agent takes safe.</p><a class="more" href="https://docs.vp.gregthegreek.com/security">Read the trust and limits ↗</a></div>
+<ul class="limits"><li><span><strong>Proxy grants keep real keys off agent machines.</strong> Passthrough grants deliberately expose real values.</span></li><li><span><strong>Your broker is trusted.</strong> It reads credentials and decrypts proxied traffic, including request and response content.</span></li><li><span><strong>Allowed access can still be misused.</strong> vp does not prevent other data from leaving your agent machine.</span></li></ul></section>
+<section class="section split faq" aria-labelledby="faq-title"><div class="intro"><h2 id="faq-title">Before you connect.</h2><p>A few things worth knowing first.</p></div><div>
+<div class="qa"><h3>Do I need a separate machine?</h3><p>Yes. Use an always-on Mac or Linux broker, separate from the machines running agents. Tailscale is recommended for connecting them, but is not required.</p></div>
+<div class="qa"><h3>Which tools can use vp?</h3><p>HTTP(S) tools that honor proxy settings, including Claude Code, Codex and curl. They need proxy configuration through vp. Claude.ai and ChatGPT subscription sign-ins do not go through vp.</p></div>
+<div class="qa"><h3>Is vp a hosted service?</h3><p>No. You run the credential broker on your own infrastructure. You need a key source and your own broker. vp is open source, so you can read every line it runs.</p></div>
+<div class="qa"><h3>What is vp built on?</h3><p>vp runs on <a href="https://github.com/ironsh/iron-proxy" target="_blank" rel="noopener">iron-proxy ↗</a>, an open-source proxy. Agent traffic goes through it on your broker, where the real key is added.</p></div>
+</div></section>
+<section class="signup" id="start" aria-labelledby="join-title"><p class="eyebrow">Open source</p><h2 id="join-title">Let your agents work. <span>Keep your keys.</span></h2><p class="lead">Install vp on your own infrastructure in a few minutes.</p><p class="requirements">Your broker. Your API key. A separate agent machine.</p>
+<div class="row"><a class="start" href="https://docs.vp.gregthegreek.com">Read the docs <span aria-hidden="true">↗</span></a><a class="start ghost" href="https://github.com/GregTheGreek/VP">View on GitHub <span aria-hidden="true">↗</span></a></div>
+</section>
+<footer><div class="footer-brand"><a class="logo" href="#top" aria-label="vp home">vp.</a><span>Self-hosted credential broker</span></div><div class="footer-links"><a href="https://docs.vp.gregthegreek.com">Docs ↗</a><a href="https://github.com/GregTheGreek/VP">GitHub ↗</a></div></footer>
+</div>
+
+</main>
+</body>
+</html>
