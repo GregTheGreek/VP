@@ -116,6 +116,10 @@ pub(crate) const USAGE: &str = "usage:
                               group are revoked; grants made directly stay
   vp group follow GROUP [off] | vp group list
                               follow: a secret added later is granted at once, audited and notified
+  vp group leader GROUP --machine NAME --max N | vp group leader GROUP off
+                              let that machine (a CI runner) enroll up to N machines at once that hold
+                              the group, with vp group enroll GROUP, and remove the ones it enrolled;
+                              it can't change the group
   vp grant @GROUP --machine NAME [--ttl D] [--read-only]
                               one grant per secret in the group, each to its provider preset's host
                               or its item's website; all or nothing. --grant @GROUP on vp machine add

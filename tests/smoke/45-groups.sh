@@ -15,7 +15,7 @@ out=$($vp grant @dev --machine smoke-grp 2>&1)
 check "group grant: one grant per member, each on its item's website" "SMOKE_GRP_ONE SMOKE_GRP_TWO 2" \
   "$(grep -o '^SMOKE_GRP_[A-Z]*=' <<<"$out" | tr -d = | paste -sd' ') $(grep -c 'for httpbin.org$' <<<"$out")"
 check "group grant: a member's placeholder is swapped for its real value" "200 Bearer MOCK-fakea-grp-one" "$(from_other "$(grp_ph SMOKE_GRP_ONE)")"
-check "group list: members and the machines that hold it" "dev|asks before granting new secrets|smoke-grp-one,smoke-grp-two|smoke-grp" \
+check "group list: members and the machines that hold it" "dev|asks before granting new secrets|smoke-grp-one,smoke-grp-two|smoke-grp|-" \
   "$($vp group list | grep '^dev' | tr '\t' '|')"
 
 out=$($vp group add dev smoke-grp-three)
@@ -52,6 +52,34 @@ check "machine add --grant @group: grants the group to the new machine" "2" \
   "$($vp machine add smoke-grp-b any --grant @dev 2>&1 | grep -c '(group dev)$')"
 $vp secret rm smoke-grp-four >/dev/null
 check "secret rm: the secret leaves every group" "smoke-grp-three" "$($vp group list | awk -F'\t' '$1 == "dev" {print $3}')"
+
+lead_tok=$($vp machine add smoke-lead any | grep -m1 -oE 'vpe_[0-9a-f]+' |
+  { read -r c; curl -s -X POST -H "Authorization: Bearer $c" http://127.0.0.1:9094/v1/enroll | awk -F'\t' '$1 == "token" {print $2}'; })
+lead() { VP_TOKEN=$lead_tok VP_TOKEN_FILE=/nonexistent ../target/release/vp-machine group "$@" 2>&1; }
+led_grants() { $vp list | awk -F'\t' -v m="$1" '$2 == m && $8 !~ /^(revoked|expired)$/' | wc -l; }
+$vp group add ci smoke-grp-three >/dev/null
+check "group leader: a machine that isn't the group's leader enrolls nothing" "1 0" \
+  "$(lead enroll ci | grep -c 'is not the leader of group ci') $($vp machine list | grep -c '^smoke-lead-ci-')"
+$vp group leader ci --machine smoke-lead --max 2 >/dev/null
+one=$(lead enroll ci)
+code=$(awk -F'\t' '$1 == "code" {print $2}' <<<"$one")
+led_tok=$(curl -s -X POST -H "Authorization: Bearer $code" http://127.0.0.1:9094/v1/enroll | awk -F'\t' '$1 == "token" {print $2}')
+check "group leader: enrolls a machine that holds the group, with its own one-time code and token" "smoke-lead-ci-1 vpe vpm 1" \
+  "$(awk -F'\t' '$1 == "machine" {print $2}' <<<"$one") ${code:0:3} ${led_tok:0:3} $(led_grants smoke-lead-ci-1)"
+check "group leader: the enrolled machine's placeholder is swapped" "1" \
+  "$(VP_TOKEN=$led_tok VP_TOKEN_FILE=/nonexistent ../target/release/vp-machine list --json 2>/dev/null | jq '[.granted[]? | select(.status == "active" and .var == "SMOKE_GRP_THREE")] | length')"
+lead enroll ci >/dev/null
+check "group leader: --max caps its machines at once" "1 2" \
+  "$(lead enroll ci | grep -c 'its limit') $($vp machine list | grep -c '^smoke-lead-ci-')"
+check "group leader: removes only machines it enrolled" "1 1 1" \
+  "$(lead remove smoke-grp-b | grep -c 'removes only its own') $($vp machine list | grep -c '^smoke-grp-b') $(lead remove smoke-lead | grep -c 'removes only its own')"
+lead remove smoke-lead-ci-1 >/dev/null
+check "group leader: a removed machine is gone, its grants revoked, and its slot free again" "0 0 smoke-lead-ci-1" \
+  "$($vp machine list | grep -c '^smoke-lead-ci-1') $(led_grants smoke-lead-ci-1) $(lead enroll ci | awk -F'\t' '$1 == "machine" {print $2}')"
+$vp group leader ci off >/dev/null
+check "group leader off: the leader enrolls nothing more" "1" "$(lead enroll ci | grep -c 'is not the leader of group ci')"
+for m in $($vp machine list | cut -f1 | grep '^smoke-lead'); do $vp revoke --machine "$m" >/dev/null 2>&1; $vp machine rm "$m" >/dev/null 2>&1; done
+$vp group delete ci >/dev/null 2>&1
 
 for m in smoke-grp smoke-grp-b smoke-grp-ui; do $vp revoke --machine $m >/dev/null 2>&1; $vp machine rm $m >/dev/null 2>&1; done
 for g in dev ops; do $vp group delete $g >/dev/null 2>&1; done

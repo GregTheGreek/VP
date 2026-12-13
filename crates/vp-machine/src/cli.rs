@@ -18,6 +18,10 @@ const USAGE: &str = "usage (this machine's client for the broker):
                      revoke this machine's own token and grants on the broker and delete the
                      token; with --after (such as 6h), have the broker do it then, even if this
                      machine is gone (a machine that lives for one job, such as a CI runner)
+  vp group enroll GROUP | vp group remove MACHINE
+                     on a machine the owner made a group leader: enroll a new machine that holds
+                     GROUP (prints its name and a one-time code for vp enroll), or remove one it
+                     enrolled
   vp list [--json]   what the broker has granted this machine, its rules in plain words and expiry,
                      and what else it could ask the owner for (names only)
   vp enroll <code> [--after DURATION]
@@ -45,6 +49,7 @@ pub fn main() -> ExitCode {
         ["up", rest @ ..] => crate::up::up(rest),
         ["setup", rest @ ..] => crate::kits::setup(rest),
         ["leave", rest @ ..] => crate::kits::leave(rest),
+        ["group", rest @ ..] => crate::kits::group(rest),
         ["list", flags @ ..] => match flags {
             [] | ["--mine"] => run::list_mine(false),
             ["--json"] | ["--json", "--mine"] | ["--mine", "--json"] => run::list_mine(true),
@@ -59,7 +64,7 @@ pub fn main() -> ExitCode {
             Ok(())
         }
         [cmd, ..] if !cmd.starts_with('-') => Err(format!(
-            "{cmd}: not a command on this machine. This is the machine client: run, up, setup, list, check, enroll, pair and leave. What this machine may use is the owner's to change, on the broker.\n{USAGE}"
+            "{cmd}: not a command on this machine. This is the machine client: run, up, setup, list, check, enroll, pair, leave and group. What this machine may use is the owner's to change, on the broker.\n{USAGE}"
         )),
         _ => Err(USAGE.into()),
     };

@@ -46,6 +46,16 @@ Each secret gets its own grant, on its provider preset's host or the website sav
 
 A secret you add to a group later does not reach machines on its own. Each machine that holds the group shows up as an ask on the owner page, and you approve or decline it. To grant new members at once instead, run `vp group follow dev`; you are still notified. Taking a secret out of a group (`vp group rm dev sentry`) revokes the grants it gave through the group.
 
+### Let a CI runner manage a group's machines
+
+A runner that creates sandboxes all day can enroll them itself. Make it the group's leader, with a cap on how many machines it may have at once:
+
+```sh
+vp group leader dev --machine ci-runner --max 20
+```
+
+On the runner, `vp group enroll dev` registers a new machine that holds `dev` and prints a one-time code for the sandbox's `vp enroll`. `vp group remove NAME` removes one it enrolled, freeing its slot. The leader can't change the group or touch other machines. `vp group leader dev off` stops it.
+
 ## Sign-ins to websites without an API
 
 VP swaps a placeholder into a request header, so it can't type a password into a website's sign-in form. To let an agent use a site while signed in, sign in yourself and save the session cookie in the item as a password field. Then grant that field with the cookie header; the owner page picks it for a field named like a cookie or session:

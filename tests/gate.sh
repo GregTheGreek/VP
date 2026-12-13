@@ -71,8 +71,8 @@ while IFS= read -r f; do
     tests/smoke/nanocode.sh | tests/fakes/relay.py | tests/fakes/fake-model.py | crates/vp-machine/src/up.rs | crates/vp/src/peer.rs | crates/vp-machine/src/peer.rs) add nanocode notailnet ;;
     tests/vm/notailnet.sh | crates/vp-machine/src/tls.rs) add notailnet ;;
     kits/mcp/* | tests/fakes/mcp-upstream.py) add mcp ;;
-    tests/smoke/kits.sh | kits/* | crates/vp-machine/src/kits.rs) add harnesses devcontainer actions sandboxes ;;
-    crates/vp/src/endpoint.rs | crates/vp-machine/src/run.rs) add runtime install nanocode notailnet harnesses actions sandboxes mcp run-identity ;;
+    tests/smoke/kits.sh | kits/* | crates/vp-machine/src/kits.rs) add harnesses devcontainer actions sandboxes groups ;;
+    crates/vp/src/endpoint.rs | crates/vp-machine/src/run.rs) add runtime install nanocode notailnet harnesses actions sandboxes mcp run-identity groups ;;
     crates/vp/src/session.rs | tests/probes/run-identity.py) add run-identity runtime machine-client log ui nanocode notailnet ;;
     crates/vp-machine/src/lib.rs) add names machine-client nanocode grant-faults ;;
     crates/vp-machine/src/pair.rs) add pair machine-client ;;

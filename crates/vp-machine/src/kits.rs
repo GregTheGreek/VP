@@ -206,6 +206,47 @@ pub(crate) fn seconds(v: &str) -> Option<u64> {
     Some(n * mult).filter(|s| *s > 0)
 }
 
+pub fn group(args: &[&str]) -> Res<()> {
+    let usage = "usage: vp group enroll GROUP | vp group remove MACHINE   (on a group leader: enroll a new machine that holds GROUP, or remove one this machine enrolled)";
+    let (path, name, enroll) = match args {
+        ["enroll", g] => ("/v1/group/enroll?group=", *g, true),
+        ["remove", m] => ("/v1/group/remove?machine=", *m, false),
+        _ => return Err(usage.into()),
+    };
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(format!("{name:?}: not a group or machine name\n{usage}"));
+    }
+    let broker = broker_url();
+    let token = machine_token()?
+        .ok_or_else(|| Refusal::new(0, "no_token", "this machine has no token").err())?;
+    let body =
+        request(&broker, "POST", &format!("{path}{name}"), Some(&token)).map_err(Refusal::err)?;
+    let field = |k: &str| {
+        body.lines()
+            .find_map(|l| l.strip_prefix(k)?.strip_prefix('\t'))
+            .unwrap_or("?")
+            .to_string()
+    };
+    if enroll {
+        println!("machine\t{}", field("machine"));
+        println!("code\t{}", field("code"));
+        eprintln!(
+            "On the new machine, within an hour: VP_BROKER={broker} vp enroll CODE, or the install line: {}",
+            field("install")
+        );
+    } else {
+        println!(
+            "machine {} removed: its token and grants are revoked",
+            field("machine")
+        );
+    }
+    Ok(())
+}
+
 pub fn leave(args: &[&str]) -> Res<()> {
     let usage = "usage: vp leave [--after DURATION]   (revoke this machine's own token and grants on the broker now and delete the token, or with --after, such as 6h, at that time even if this machine is gone by then)";
     let after = match args {

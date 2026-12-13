@@ -1,9 +1,11 @@
-use crate::{Ctx, Grant, MachineToken, Res, Secret, ask, audit, now, store};
+use crate::{Ctx, Grant, Machine, MachineToken, Res, Secret, ask, audit, now, store};
 use vp_machine::write_private;
 
 const GROUPS: &str = "groups.tsv";
 const HOLDS: &str = "group-holds.tsv";
-const USAGE: &str = "usage: vp group list | vp group add GROUP SECRET... | vp group add GROUP --from SCHEME[:PLACE] | vp group rm GROUP SECRET... | vp group delete GROUP | vp group follow GROUP [off]";
+const LEADERS: &str = "group-leaders.tsv";
+const LED: &str = "group-led.tsv";
+const USAGE: &str = "usage: vp group list | vp group add GROUP SECRET... | vp group add GROUP --from SCHEME[:PLACE] | vp group rm GROUP SECRET... | vp group delete GROUP | vp group follow GROUP [off] | vp group leader GROUP --machine NAME --max N | vp group leader GROUP off";
 
 pub struct Group {
     pub name: String,
@@ -379,7 +381,117 @@ pub fn revoke(ctx: &Ctx, group: &str, machine: &str) -> Res<usize> {
     revoke_through(ctx, &name, Some(machine), None)
 }
 
+pub struct Leader {
+    pub group: String,
+    pub machine: String,
+    pub max: u64,
+}
+
+fn leaders(ctx: &Ctx) -> Res<Vec<Leader>> {
+    ctx.read_rows(LEADERS)?
+        .into_iter()
+        .map(|r| match r.as_slice() {
+            [group, machine, max] => Ok(Leader {
+                group: group.clone(),
+                machine: machine.clone(),
+                max: max.parse().map_err(|_| format!("{LEADERS}: bad max"))?,
+            }),
+            _ => Err(format!("{LEADERS}: malformed row")),
+        })
+        .collect()
+}
+
+fn save_leaders(ctx: &Ctx, all: &[Leader]) -> Res<()> {
+    let body: String = all
+        .iter()
+        .map(|l| format!("{}\t{}\t{}\n", l.group, l.machine, l.max))
+        .collect();
+    write_private(&ctx.state.join(LEADERS), &body)
+}
+
+fn led(ctx: &Ctx) -> Res<Vec<[String; 3]>> {
+    ctx.read_rows(LED)?
+        .into_iter()
+        .map(|r| match r.as_slice() {
+            [group, leader, machine] => Ok([group.clone(), leader.clone(), machine.clone()]),
+            _ => Err(format!("{LED}: malformed row")),
+        })
+        .collect()
+}
+
+fn save_led(ctx: &Ctx, rows: &[[String; 3]]) -> Res<()> {
+    let body: String = rows.iter().map(|r| r.join("\t") + "\n").collect();
+    write_private(&ctx.state.join(LED), &body)
+}
+
+pub fn leader_enroll(ctx: &Ctx, leader: &str, group: &str) -> Res<(String, String)> {
+    let g = find(ctx, group)?;
+    let l = leaders(ctx)?
+        .into_iter()
+        .find(|l| l.group == g.name && l.machine == leader)
+        .ok_or(format!(
+            "{leader} is not the leader of group {}; the owner makes it one with vp group leader {} --machine {leader} --max N",
+            g.name, g.name
+        ))?;
+    let mut machines = ctx.machines()?;
+    let mut rows = led(ctx)?;
+    rows.retain(|r| machines.iter().any(|m| m.name == r[2]));
+    let mine = rows
+        .iter()
+        .filter(|r| r[0] == g.name && r[1] == leader)
+        .count() as u64;
+    if mine >= l.max {
+        return Err(format!(
+            "{leader} already has {mine} machine(s) in group {}, its limit; remove one with vp group remove NAME first",
+            g.name
+        ));
+    }
+    let prefix = format!("{leader}-{}-", g.name);
+    let n = (1..)
+        .find(|n| !machines.iter().any(|m| m.name == format!("{prefix}{n}")))
+        .expect("a free name");
+    let name = crate::clean("name", &format!("{prefix}{n}"))?;
+    let mut m = Machine {
+        name: name.clone(),
+        ips: vec!["0.0.0.0/0".into(), "::/0".into()],
+        token: MachineToken::Address,
+    };
+    let code = m.issue_enroll_code()?;
+    machines.push(m);
+    ctx.save_machines(&machines)?;
+    if let Err(e) = grant(ctx, &g.name, &name, None, false) {
+        machines.retain(|m| m.name != name);
+        ctx.save_machines(&machines)?;
+        return Err(e);
+    }
+    rows.push([g.name.clone(), leader.to_string(), name.clone()]);
+    save_led(ctx, &rows)?;
+    Ok((name, code))
+}
+
+pub fn leader_remove(ctx: &Ctx, leader: &str, machine: &str) -> Res<()> {
+    if !led(ctx)?.iter().any(|r| r[1] == leader && r[2] == machine) {
+        return Err(format!(
+            "{machine} is not a machine {leader} enrolled; a group leader removes only its own"
+        ));
+    }
+    let mut machines = ctx.machines()?;
+    machines.retain(|m| m.name != machine);
+    crate::forget_removed_machine(ctx, machine)?;
+    ctx.save_machines(&machines)
+}
+
 pub fn forget_machine(ctx: &Ctx, machine: &str) -> Res<()> {
+    let mut ls = leaders(ctx)?;
+    if ls.iter().any(|l| l.machine == machine) {
+        ls.retain(|l| l.machine != machine);
+        save_leaders(ctx, &ls)?;
+    }
+    let mut rows = led(ctx)?;
+    if rows.iter().any(|r| r[1] == machine || r[2] == machine) {
+        rows.retain(|r| r[1] != machine && r[2] != machine);
+        save_led(ctx, &rows)?;
+    }
     let mut all = holds(ctx)?;
     let before = all.len();
     all.retain(|h| h.machine != machine);
@@ -432,15 +544,21 @@ fn from_place(spec: &str, known: &[Secret]) -> Res<(Vec<String>, usize)> {
 pub fn cli(ctx: &Ctx, args: &[&str]) -> Res<()> {
     match args {
         [] | ["list"] => {
-            let (all, now) = (holds(ctx)?, now());
+            let (all, now, ls) = (holds(ctx)?, now(), leaders(ctx)?);
             for g in groups(ctx)? {
+                let leader = ls
+                    .iter()
+                    .find(|l| l.group == g.name)
+                    .map_or("-".to_string(), |l| {
+                        format!("led by {} (up to {} at once)", l.machine, l.max)
+                    });
                 let holders: Vec<&str> = all
                     .iter()
                     .filter(|h| h.group == g.name && h.live(now))
                     .map(|h| h.machine.as_str())
                     .collect();
                 println!(
-                    "{}\t{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}\t{leader}",
                     g.name,
                     if g.follow {
                         "follows new secrets"
@@ -540,6 +658,63 @@ pub fn cli(ctx: &Ctx, args: &[&str]) -> Res<()> {
                     "group {name}: a secret added to it waits for your approval on each machine that holds it"
                 );
             }
+            Ok(())
+        }
+        ["leader", group, "--machine", machine, "--max", max] => {
+            let g = find(ctx, group)?;
+            let max: u64 = max
+                .parse()
+                .ok()
+                .filter(|n| (1..=1000).contains(n))
+                .ok_or(format!("--max {max}: a number from 1 to 1000"))?;
+            if !ctx
+                .machines()?
+                .iter()
+                .any(|m| m.name == *machine && m.token != MachineToken::Revoked)
+            {
+                return Err(format!(
+                    "unknown machine {machine}; add it with vp machine add"
+                ));
+            }
+            let mut ls = leaders(ctx)?;
+            ls.retain(|l| l.group != g.name);
+            ls.push(Leader {
+                group: g.name.clone(),
+                machine: machine.to_string(),
+                max,
+            });
+            save_leaders(ctx, &ls)?;
+            println!(
+                "{machine} leads group {}: with its own token it can enroll up to {max} machine(s) at once that hold the group (vp group enroll {} on {machine}) and remove the ones it enrolled. It can't change the group. vp group leader {} off stops it.",
+                g.name, g.name, g.name
+            );
+            Ok(())
+        }
+        ["leader", group, "off"] => {
+            let name = group_name(group)?;
+            let mut ls = leaders(ctx)?;
+            let before = ls.len();
+            ls.retain(|l| l.group != name);
+            if ls.len() == before {
+                return Err(format!("group {name} has no leader"));
+            }
+            save_leaders(ctx, &ls)?;
+            let left: Vec<String> = led(ctx)?
+                .into_iter()
+                .filter(|r| r[0] == name)
+                .map(|r| r[2].clone())
+                .collect();
+            println!(
+                "group {name} has no leader now: it enrolls and removes nothing more. {}",
+                if left.is_empty() {
+                    "It left no machines behind.".to_string()
+                } else {
+                    format!(
+                        "The machines it enrolled keep working until you remove them (vp machine rm NAME): {}",
+                        left.join(", ")
+                    )
+                }
+            );
             Ok(())
         }
         _ => Err(USAGE.into()),

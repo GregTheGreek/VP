@@ -346,6 +346,12 @@ fn handle(
                 (s, b.into_bytes())
             }
         },
+        ("POST", (path @ ("/v1/group/enroll" | "/v1/group/remove"), query)) => {
+            match lead(&ctx, peer, &req, query, path == "/v1/group/enroll") {
+                Ok(body) => (200, body.into_bytes()),
+                Err(e) => refused(e),
+            }
+        }
         ("POST", ("/v1/leave", query)) => match leave(&ctx, peer, &req, query) {
             Ok(body) => (200, body.into_bytes()),
             Err(e) => refused(e),
@@ -663,6 +669,53 @@ fn leave(ctx: &Ctx, peer: IpAddr, head: &str, query: &str) -> Result<String, cra
     Ok(format!(
         "machine\t{name}\nleaves_at\t{at}\ncapped\t{capped}\n"
     ))
+}
+
+fn lead(
+    ctx: &Ctx,
+    peer: IpAddr,
+    head: &str,
+    query: &str,
+    enroll: bool,
+) -> Result<String, crate::Refusal> {
+    let presented = crate::presented_token(head).map(|t| crate::sha256_hex(t.as_bytes()));
+    let leader = ctx
+        .caller(peer, head, false)?
+        .into_iter()
+        .find(|m| m.token_hash().is_some() && m.token_hash() == presented.as_deref())
+        .map(|m| m.name)
+        .ok_or(crate::Refusal::new(
+            401,
+            "no_token",
+            "a group leader sends its own machine token",
+        ))?;
+    let param = |k: &str| {
+        query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix(k)?.strip_prefix('='))
+            .map(crate::ui::decode)
+            .unwrap_or_default()
+    };
+    let fail = |e: String| {
+        crate::Refusal::new(500, "broker_error", format!("broker: {e}; tell the owner"))
+    };
+    let refuse = |e: String| crate::Refusal::new(403, "not_allowed", e);
+    let _lock = ctx.lock().map_err(fail)?;
+    if enroll {
+        let group = param("group");
+        let (name, code) = crate::groups::leader_enroll(ctx, &leader, &group).map_err(refuse)?;
+        ctx.apply(true).map_err(fail)?;
+        eprintln!("vp serve: group leader {leader} enrolled {name} in group {group} from {peer}");
+        let install = install_line(&vp_machine::run::broker_url(), &code);
+        return Ok(format!(
+            "machine\t{name}\ncode\t{code}\ninstall\t{install}\n"
+        ));
+    }
+    let machine = param("machine");
+    crate::groups::leader_remove(ctx, &leader, &machine).map_err(refuse)?;
+    ctx.apply(true).map_err(fail)?;
+    eprintln!("vp serve: group leader {leader} removed {machine} from {peer}");
+    Ok(format!("machine\t{machine}\n"))
 }
 
 fn after_param(query: &str) -> Result<Option<u64>, ()> {
