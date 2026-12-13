@@ -10,6 +10,7 @@ mod endpoint;
 #[cfg(fuzzing)]
 pub mod fuzz;
 mod grants;
+mod groups;
 mod health;
 mod list;
 mod machine_key;

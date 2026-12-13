@@ -1,0 +1,59 @@
+other_tok=$($vp machine add smoke-grp 127.0.0.2 | enroll_other)
+export VP_FAKE_STORE_A=$PWD/.fake-stores/a
+for i in one two three four nohost; do
+  mkdir -p "$VP_FAKE_STORE_A/Grp-$i"
+  printf "MOCK-fakea-grp-$i" >"$VP_FAKE_STORE_A/Grp-$i/token"
+  [[ $i == nohost ]] || printf https://httpbin.org/anything/grp >"$VP_FAKE_STORE_A/Grp-$i/.website"
+  $vp secret add "smoke-grp-$i" "fakea:Grp-$i/token" >/dev/null
+done
+active() { $vp list | awk -F'\t' -v m=smoke-grp -v v="$1" '$2 == m && $4 == v && $8 !~ /^(revoked|expired)$/' | wc -l; }
+grp_ph() { $vp env smoke-grp | grep "^$1=" | cut -d= -f2; }
+
+check "group add: made on first use, unknown secrets refused" "1 1 0" \
+  "$($vp group add dev smoke-grp-one smoke-grp-two | grep -c 'group dev created: 2 secret(s) added') $($vp group add dev nope 2>&1 | grep -c 'unknown secret nope') $($vp group list | grep -c nope)"
+out=$($vp grant @dev --machine smoke-grp 2>&1)
+check "group grant: one grant per member, each on its item's website" "SMOKE_GRP_ONE SMOKE_GRP_TWO 2" \
+  "$(grep -o '^SMOKE_GRP_[A-Z]*=' <<<"$out" | tr -d = | paste -sd' ') $(grep -c 'for httpbin.org$' <<<"$out")"
+check "group grant: a member's placeholder is swapped for its real value" "200 Bearer MOCK-fakea-grp-one" "$(from_other "$(grp_ph SMOKE_GRP_ONE)")"
+check "group list: members and the machines that hold it" "dev|asks before granting new secrets|smoke-grp-one,smoke-grp-two|smoke-grp" \
+  "$($vp group list | grep '^dev' | tr '\t' '|')"
+
+out=$($vp group add dev smoke-grp-three)
+ask_id=$(uapi $ui/api/state | jq -r '.asks[] | select(.kind == "group" and .secret == "smoke-grp-three" and .status == "pending") | .id')
+check "group add: a new member doesn't reach a holder, which gets an ask instead" "1 0 8" \
+  "$(grep -c 'smoke-grp holds group dev: it gets smoke-grp-three once you approve' <<<"$out") $(active SMOKE_GRP_THREE) ${#ask_id}"
+check "group ask: approving grants it on its item's website" "approved 1 200 Bearer MOCK-fakea-grp-three" \
+  "$(uapi -d "id=$ask_id&action=approve" $ui/api/ask | jq -r .status) $(active SMOKE_GRP_THREE) $(from_other "$(grp_ph SMOKE_GRP_THREE)")"
+
+$vp group follow dev >/dev/null
+out=$($vp group add dev smoke-grp-four smoke-grp-nohost)
+check "group follow: a new member is granted at once; one with no host is reported, not granted" "1 1 1 0" \
+  "$(grep -c 'secret smoke-grp-four as SMOKE_GRP_FOUR for httpbin.org on smoke-grp' <<<"$out") $(active SMOKE_GRP_FOUR) $(grep -c "can't get smoke-grp-nohost" <<<"$out") $(active SMOKE_GRP_NOHOST)"
+check "group follow: the grant is recorded as an approved ask" "approved" \
+  "$(uapi $ui/api/state | jq -r '.asks[] | select(.kind == "group" and .secret == "smoke-grp-four") | .status')"
+
+before=$($vp list | awk -F'\t' '$8 !~ /^(revoked|expired)$/' | wc -l)
+$vp group add ops smoke-grp-one smoke-grp-nohost >/dev/null
+out=$($vp grant @ops --machine smoke-grp 2>&1)
+check "group grant: all or nothing, naming the member with no host" "1 1 $before" \
+  "$(grep -c 'nothing granted to smoke-grp' <<<"$out") $(grep -c 'smoke-grp-nohost: no host' <<<"$out") $($vp list | awk -F'\t' '$8 !~ /^(revoked|expired)$/' | wc -l)"
+
+$vp grant smoke-grp-two --machine smoke-grp >/dev/null 2>&1
+$vp group rm dev smoke-grp-one smoke-grp-two >/dev/null
+check "group rm: revokes grants made through the group; a direct grant stays" "0 1" "$(active SMOKE_GRP_ONE) $(active SMOKE_GRP_TWO)"
+check "revoke @group: the machine's group grants go, the direct one stays" "0 0 1" \
+  "$($vp revoke @dev --machine smoke-grp >/dev/null; active SMOKE_GRP_THREE) $(active SMOKE_GRP_FOUR) $(active SMOKE_GRP_TWO)"
+
+$vp group rm dev smoke-grp-nohost >/dev/null
+$vp machine add smoke-grp-ui any >/dev/null
+check "ui group grant: the owner page grants a whole group" "SMOKE_GRP_THREE SMOKE_GRP_FOUR" \
+  "$(uapi -d 'group=dev&machine=smoke-grp-ui' $ui/api/grant | jq -r '[.grants[].var] | join(" ")')"
+check "machine add --grant @group: grants the group to the new machine" "2" \
+  "$($vp machine add smoke-grp-b any --grant @dev 2>&1 | grep -c '(group dev)$')"
+$vp secret rm smoke-grp-four >/dev/null
+check "secret rm: the secret leaves every group" "smoke-grp-three" "$($vp group list | awk -F'\t' '$1 == "dev" {print $3}')"
+
+for m in smoke-grp smoke-grp-b smoke-grp-ui; do $vp revoke --machine $m >/dev/null 2>&1; $vp machine rm $m >/dev/null 2>&1; done
+for g in dev ops; do $vp group delete $g >/dev/null 2>&1; done
+for i in one two three nohost; do $vp secret rm "smoke-grp-$i" >/dev/null 2>&1; done
+rm -rf "$VP_FAKE_STORE_A"/Grp-*

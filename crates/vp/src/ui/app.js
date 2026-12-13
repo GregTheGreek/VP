@@ -187,6 +187,10 @@ function problemOf(x) {
 }
 const pendingAsks = () => (state.asks || []).filter((a) => a.status === 'pending');
 function askWords(a) {
+  if (a.kind === 'group') {
+    const g = (a.from_grant || '').slice(1);
+    return a.status === 'pending' ? `Group ${g} gained ${a.secret}: give it to ${a.machine} as ${a.var}?` : `${a.machine} got ${a.secret} through group ${g}`;
+  }
   const what = a.secret ? `${a.secret} (${a.var})` : a.var;
   return a.method ? `${a.machine} asks to use ${what} for ${a.method} ${a.host}${a.path}` : `${a.machine} asks for ${what}${a.host ? ' on ' + a.host : ''}`;
 }
@@ -708,9 +712,20 @@ function askView() {
   }
   if (!a) return [back, el('p', { class: 'empty' }, `There is no ask ${view.ask} any more: it was answered or expired more than a day ago.`)];
   const head = [back, el('div', { class: 'title' }, el('h1', {}, askWords(a)),
-    el('span', { class: 'muted' }, `${a.kind === 'not_granted' ? 'Refused: no grant' : 'Refused: outside its grant\'s rules'} · ${ago(a.created)}${a.count > 1 ? ` · ${a.count} tries` : ''}`))];
+    el('span', { class: 'muted' }, `${a.kind === 'group' ? `${a.machine} holds group ${a.from_grant.slice(1)}` : a.kind === 'not_granted' ? 'Refused: no grant' : 'Refused: outside its grant\'s rules'} · ${ago(a.created)}${a.count > 1 ? ` · ${a.count} tries` : ''}`))];
   if (a.status !== 'pending') {
     return [...head, el('p', { class: 'callout' }, a.status === 'approved' ? `Approved ${ago(a.decided)} as grant ${a.grant}.` : a.status === 'declined' ? `Declined ${ago(a.decided)}.` : 'Expired unanswered. The machine asks again if it still needs it.')];
+  }
+  if (a.kind === 'group') {
+    const g = a.from_grant.slice(1);
+    const f = el('form', { class: 'card ask', id: 'ask-form' },
+      el('p', {}, `${a.secret} was added to group ${g}. ${a.machine} holds the group, so approving gives it a placeholder in ${a.var}, sent only to ${a.secret}'s provider or website, with the group's expiry and limits.`),
+      el('p', { class: 'muted small' }, `Declining leaves ${a.machine}'s other grants from ${g} as they are. To have new secrets reach every machine that holds ${g} without asking, run vp group follow ${g} on the broker.`),
+      el('button', { type: 'submit', class: 'primary wide', 'data-key': 'ask-approve' }, `Give ${a.secret} to ${a.machine}`),
+      el('button', { type: 'button', class: 'wide', 'data-key': 'ask-decline', onclick: (e) => answerAsk(a, 'decline', e.currentTarget) }, 'Decline'),
+      el('p', { id: 'ask-error', class: 'error', role: 'alert' }));
+    f.addEventListener('submit', (e) => { e.preventDefault(); answerAsk(a, 'approve', f.querySelector('button[type=submit]')); });
+    return [...head, f];
   }
   const p = a.proposal;
   const ttls = [['15m', '15 min'], ['1h', '1 hour'], ['4h', '4 hours'], ['1d', '1 day']];
@@ -741,7 +756,7 @@ function askView() {
 async function answerAsk(a, action, button) {
   const f = $('#ask-form');
   const q = new URLSearchParams({ id: a.id, action });
-  if (action === 'approve') {
+  if (action === 'approve' && a.kind !== 'group') {
     for (const k of ['secret', 'host', 'method', 'path']) if (f.elements[k] && f.elements[k].value.trim()) q.set(k, f.elements[k].value.trim());
     q.set('ttl', (f.querySelector('input[name=ttl]:checked') || {}).value || state.ask_ttl);
   }
@@ -984,8 +999,10 @@ function items() {
   }
   return [...by.values()].filter((i) => i.secrets.length > 1);
 }
+const teamPicked = () => (state.groups || []).find((g) => 'g:' + g.name === form().secret.value) || null;
 function picked() {
   const v = form().secret.value;
+  if (v.startsWith('g:')) return (teamPicked() || { members: [] }).members;
   if (v.startsWith('i:')) return (items().find((i) => i.key === v.slice(2)) || { secrets: [] }).secrets;
   if (v.startsWith('s:')) return [v.slice(2)];
   return [];
@@ -1020,6 +1037,7 @@ function fillSheet() {
   const grouped = items();
   fillSelect(f.secret, [
     [null, [['', 'a secret…']]],
+    ['Groups', (state.groups || []).filter((g) => g.members.length).map((g) => ['g:' + g.name, `Group ${g.name} (${g.members.length} ${g.members.length === 1 ? 'secret' : 'secrets'})`])],
     ...grouped.map((i) => [i.title, [['i:' + i.key, `All of ${i.title} (${i.secrets.length} fields)`], ...i.secrets.map((n) => ['s:' + n, n])]]),
     [grouped.length ? 'Other secrets' : 'Secrets', state.secrets.filter((s) => !grouped.some((i) => i.secrets.includes(s.name))).map((s) => ['s:' + s.name, s.name])],
     ...notAddedByStore(notAdded()).map(([heading, fields]) => [heading.replace(/^In /, ''), fields.map((x) => ['r:' + x.ref, x.name])]),
@@ -1053,6 +1071,26 @@ function closeSheet() {
 }
 function syncSheet() {
   const f = form();
+  const team = teamPicked();
+  $('#rules').hidden = !!team;
+  $('#mode-switch').hidden = !!team;
+  if (team) {
+    const machine = f.machine.value || 'the machine';
+    f.mode.value = 'proxy';
+    f.host.required = false;
+    f.var.setCustomValidity('');
+    $('#as-name').hidden = true;
+    $('#real-warning').hidden = true;
+    $('#read-only-field').hidden = false;
+    $('#summary').replaceChildren(
+      el('span', {}, `Programs on ${machine} get a placeholder for each secret in group ${team.name}: `, el('span', { class: 'mono' }, team.members.join(', ')), '.'),
+      el('span', { class: 'muted small' }, 'Each one goes only to its own provider or the website saved in its item. If one has neither, nothing is granted and the error names it.'),
+      el('span', { class: 'muted small' }, team.follow ? `A secret added to ${team.name} later reaches ${machine} at once, and you get a notification.` : `A secret added to ${team.name} later reaches ${machine} only once you approve it.`));
+    const submit = $('#grant-form button[type=submit]');
+    submit.className = 'primary wide';
+    submit.textContent = `Grant group ${team.name} to ${machine}`;
+    return;
+  }
   const fromOp = f.secret.value.startsWith('r:');
   $('#as-name').hidden = !fromOp;
   if (fromOp && !f.secret_name.dataset.touched) f.secret_name.value = slug(secretName());
@@ -1129,10 +1167,12 @@ async function createGrant(ev) {
       fillSheet();
       f.secret.value = 's:' + secret;
     }
+    const team = teamPicked();
     const group = f.secret.value.startsWith('i:') ? picked() : null;
-    const q = new URLSearchParams({ machine: f.machine.value, mode: f.mode.value, ttl: f.ttl.value, var: group ? '' : f.var.value.trim() });
-    for (const s of group || [secret]) q.append('secret', s);
-    if (f.mode.value === 'proxy') {
+    const q = team ? new URLSearchParams({ machine: f.machine.value, ttl: f.ttl.value, group: team.name }) : new URLSearchParams({ machine: f.machine.value, mode: f.mode.value, ttl: f.ttl.value, var: group ? '' : f.var.value.trim() });
+    if (team && f.read_only.checked) q.set('read_only', '1');
+    for (const s of team ? [] : group || [secret]) q.append('secret', s);
+    if (!team && f.mode.value === 'proxy') {
       q.set('host', f.host.value.trim());
       q.set('header', f.header.value.trim() || (cookieLike(group || [secret]) && !preset() ? 'Cookie' : ''));
       if (preset()) {
@@ -1151,7 +1191,7 @@ async function createGrant(ev) {
       el('div', { class: 'bar' }, dot('ok'), el('h2', {}, `${g.machine} has ${g.grants.map((x) => x.secret).join(', ')}`)),
       el('p', {}, g.mode === 'passthrough'
         ? `The next vp run on ${g.machine} gets the real ${g.grants.length > 1 ? 'values' : 'value'} in ${g.grants.map((x) => x.var).join(', ')}.`
-        : `Programs started with vp run on ${g.machine} now get ${g.grants.length > 1 ? 'placeholders' : 'a placeholder'} in ${g.grants.map((x) => x.var).join(', ')}, swapped on ${g.host}. Already running? Restart them.`),
+        : `Programs started with vp run on ${g.machine} now get ${g.grants.length > 1 ? 'placeholders' : 'a placeholder'} in ${g.grants.map((x) => x.var).join(', ')}, swapped on ${[...new Set(g.grants.map((x) => x.host))].join(', ')}. Already running? Restart them.`),
       ...g.grants.filter((x) => x.replaces).map((x) => el('p', { class: 'muted' }, `It replaces grant ${x.replaces} for ${x.var}, which is revoked: its placeholder stopped working.`)),
       el('div', { class: 'bar' },
         el('button', { type: 'button', onclick: () => openSheet({ machine: g.machine }) }, 'Grant another'),

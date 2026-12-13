@@ -65,6 +65,20 @@ impl Ask {
     }
 
     fn wants(&self) -> String {
+        if self.kind == "group" {
+            let g = self.grant.trim_start_matches('@');
+            return if self.state == "approved" {
+                format!(
+                    "group {g} gained {}, so {} got it as {}",
+                    self.secret, self.machine, self.var
+                )
+            } else {
+                format!(
+                    "group {g} gained {}: give it to {} as {}?",
+                    self.secret, self.machine, self.var
+                )
+            };
+        }
         let what = if self.secret.is_empty() {
             format!("a secret for {}", self.var)
         } else {
@@ -229,8 +243,47 @@ fn record(ctx: &Ctx, mut a: Ask) -> Res<Outcome> {
     asks.push(a.clone());
     save(ctx, &asks)?;
     eprintln!("vp serve: ask {}: {}", a.id, a.wants());
-    notify(ctx, &a);
+    notify(ctx, &a, false);
     Ok(Outcome::Open(a))
+}
+
+pub fn group(
+    ctx: &Ctx,
+    group: &str,
+    machine: &str,
+    secret: &str,
+    var: &str,
+    granted: Option<&Grant>,
+) -> Res<()> {
+    let now = now();
+    let mut asks = read(ctx)?;
+    asks.retain(|x| x.status(now) == "pending" || x.decided.max(x.created) + KEPT > now);
+    let mut a = Ask {
+        kind: "group".into(),
+        machine: field(machine),
+        grant: format!("@{group}"),
+        secret: field(secret),
+        var: field(var),
+        state: "pending".into(),
+        created: now,
+        count: 1,
+        ..Default::default()
+    };
+    if granted.is_none()
+        && asks
+            .iter()
+            .any(|x| x.same(&a) && x.grant == a.grant && x.status(now) == "pending")
+    {
+        return Ok(());
+    }
+    a.id = random_hex(4)?;
+    if let Some(g) = granted {
+        (a.state, a.decided, a.result) = ("approved".into(), now, g.id.clone());
+    }
+    asks.push(a.clone());
+    save(ctx, &asks)?;
+    notify(ctx, &a, true);
+    Ok(())
 }
 
 pub fn not_granted(ctx: &Ctx, machine: &str, var: &str, last: Option<&Grant>) -> Res<Outcome> {
@@ -321,7 +374,7 @@ pub fn notify_health(saved: &str, condition: &str, recovered: bool) -> bool {
     deliver(&cfg, "health alert")
 }
 
-fn notify(ctx: &Ctx, a: &Ask) {
+fn notify(ctx: &Ctx, a: &Ask, wait: bool) {
     let saved = std::fs::read_to_string(ctx.state.join(HOOK))
         .map(|u| u.trim().to_string())
         .unwrap_or_default();
@@ -365,44 +418,80 @@ fn notify(ctx: &Ctx, a: &Ask) {
             .map_or("Approve or decline it on the owner page.".into(), |l| {
                 format!("<{}|Approve or decline>", slack_escape(l))
             });
-        let text = format!(
-            "vp: {} asks for {what}{on}{req}{to}. {answer}",
-            code(&a.machine)
-        );
+        let text = match (a.kind.as_str(), a.state.as_str()) {
+            ("group", "approved") => format!(
+                "vp: group {} gained {}, so {} got it as {}.",
+                code(a.grant.trim_start_matches('@')),
+                code(&a.secret),
+                code(&a.machine),
+                code(&a.var)
+            ),
+            ("group", _) => format!(
+                "vp: group {} gained {}: give it to {} as {}? {answer}",
+                code(a.grant.trim_start_matches('@')),
+                code(&a.secret),
+                code(&a.machine),
+                code(&a.var)
+            ),
+            _ => format!(
+                "vp: {} asks for {what}{on}{req}{to}. {answer}",
+                code(&a.machine)
+            ),
+        };
         format!(
             "url = {}\ndata-raw = {}\nheader = \"Content-Type: application/json\"\n",
             q(url),
             q(&format!("{{\"text\":{}}}", json_str(&text)))
         )
     } else {
-        let text = format!(
-            "{}. {}",
-            a.wants(),
-            link.as_ref().map_or(
-                "Approve or decline it on the owner page.".into(),
-                |l| format!("Approve or decline: {l}")
+        let text = if a.state == "approved" {
+            format!(
+                "{}. Revoke it on the owner page if it shouldn't have it.",
+                a.wants()
             )
-        );
+        } else {
+            format!(
+                "{}{} {}",
+                a.wants(),
+                if a.kind == "group" { "" } else { "." },
+                link.as_ref().map_or(
+                    "Approve or decline it on the owner page.".into(),
+                    |l| format!("Approve or decline: {l}")
+                )
+            )
+        };
         let mut cfg = format!(
             "url = {}\ndata-raw = {}\nheader = \"Content-Type: text/plain; charset=utf-8\"\nheader = {}\nheader = \"Tags: key\"\n",
             q(&saved),
             q(&text),
-            q(&format!(
-                "Title: vp: {} asks for {}",
-                a.machine,
-                if a.secret.is_empty() {
-                    &a.var
-                } else {
-                    &a.secret
-                }
-            ))
+            q(&if a.kind == "group" {
+                format!(
+                    "Title: vp: group {} gained {}",
+                    a.grant.trim_start_matches('@'),
+                    a.secret
+                )
+            } else {
+                format!(
+                    "Title: vp: {} asks for {}",
+                    a.machine,
+                    if a.secret.is_empty() {
+                        &a.var
+                    } else {
+                        &a.secret
+                    }
+                )
+            })
         );
         if let Some(l) = &link {
             cfg += &format!("header = {}\n", q(&format!("Click: {l}")));
         }
         cfg
     };
-    send(cfg, format!("ask {}", a.id));
+    if wait {
+        deliver(&cfg, &format!("ask {}", a.id));
+    } else {
+        send(cfg, format!("ask {}", a.id));
+    }
 }
 
 fn send(cfg: String, label: String) {
@@ -781,6 +870,26 @@ pub fn answer(ctx: &Ctx, form: &[(String, String)]) -> Result<Answer, (u16, Stri
     }
     if action != "approve" {
         return Err((400, "action is approve or decline".into()));
+    }
+    if a.kind == "group" {
+        let made = crate::groups::grant_member(
+            ctx,
+            a.grant.trim_start_matches('@'),
+            &a.machine,
+            &a.secret,
+        )
+        .map_err(|e| (409, e.lines().next().unwrap_or("").to_string()))?;
+        finish(ctx, &mut asks, &a, &made.0, now)?;
+        eprintln!(
+            "vp serve: ask {id}: approved by the owner as grant {}",
+            made.0.id
+        );
+        return Ok(Answer {
+            id,
+            state: "approved".into(),
+            grant: Some(made),
+            widened: false,
+        });
     }
     let mut grants = ctx.grants().map_err(e500)?;
     if let Some((done, widened)) = resume(&a, &grants, now) {

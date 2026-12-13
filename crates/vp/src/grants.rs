@@ -955,7 +955,7 @@ pub(crate) fn grant_secrets(
     Ok(made)
 }
 
-fn item_website(
+pub(crate) fn item_website(
     known: &[Secret],
     secret: &str,
     seen: &mut Vec<(String, Option<String>)>,
@@ -999,7 +999,7 @@ pub(crate) fn website_of(ctx: &Ctx, secret: &str) -> Res<Option<String>> {
     Ok(item_website(&ctx.secrets()?, secret, &mut vec![]))
 }
 
-fn add_grant(
+pub(crate) fn add_grant(
     ctx: &Ctx,
     grants: &mut Vec<Grant>,
     secret: &str,
@@ -1426,6 +1426,7 @@ pub(crate) fn revoke_machine(ctx: &Ctx, name: &str) -> Res<(usize, bool)> {
     }
     let n = revoke_matching(ctx, |g| g.machine == name)?;
     endpoint::forget_leave_deadline(ctx, name)?;
+    groups::forget_machine(ctx, name)?;
     if n == 0 && !cut {
         return Err("no matching active grant or machine token".into());
     }
@@ -1440,6 +1441,7 @@ pub(crate) fn forget_removed_machine(ctx: &Ctx, name: &str) -> Res<()> {
     installs.retain(|(n, _)| n != name);
     endpoint::save_installs(ctx, &installs)?;
     endpoint::forget_leave_deadline(ctx, name)?;
+    groups::forget_machine(ctx, name)?;
     ask::forget(ctx, name)
 }
 

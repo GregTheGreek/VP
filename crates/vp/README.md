@@ -67,6 +67,16 @@ Without `--host` or `--provider`, a proxied grant takes its host from the item's
 
 A proxied grant swaps a placeholder inside a header value, so a website login with no API is granted as its session cookie, not its password: sign in, save the session cookie in the item as a password field, and grant it with `--header Cookie` (the owner page picks `Cookie` for a field named like a cookie or session). A password typed into a login form is in the request body, which the proxy does not read, so a password grant only helps a program that sends it in a header; otherwise it needs passthrough.
 
+### Secret groups (src/groups.rs)
+
+A group is a named list of secrets, such as `dev` or `marketing`, kept on the broker in `groups.tsv` (name, follow flag, members). `vp group add GROUP SECRET...` makes it on first use. `--from SCHEME[:PLACE]` adds, once, every secret this broker already has from that vault, project, mount or region; keys it hasn't imported are counted and left out. Membership never follows the password manager's own tags or folders live: whoever can edit those would then decide what reaches machines, without the broker.
+
+`vp grant @GROUP --machine M [--ttl D] [--read-only]` (and `--grant @GROUP` on `vp machine add` and `vp machine key`, and the Groups choice in the owner page's grant sheet, `POST /api/grant` with `group=`) makes one ordinary grant per member through `add_grant`, in one write. Each member goes to the host of the provider preset named like it, else its item's website; a member with neither, or two members that would set the same variable, stops the whole grant with a list of the problems, and nothing is granted. The machine's hold on the group is kept in `group-holds.tsv`: group, machine, the hold's expiry and read-only flag, and the grant each member got. `vp revoke @GROUP --machine M` revokes exactly those grants.
+
+A secret added to a group reaches no machine silently. For each live holder (its hold not expired, its token not revoked) the broker records an ask of kind `group` (`grant` is `@GROUP`), shown on the owner page and sent through `vp ask notify`; approving it makes the member's grant with the hold's expiry and read-only flag (`groups::grant_member`), re-checking that the secret is still a member and the hold still live. `vp group follow GROUP` grants new members at once instead, and records each as an approved ask, so it is still audited and notified. A member with no host is reported and not granted.
+
+`vp group rm GROUP SECRET...` and `vp group delete GROUP` revoke the grants made through the group; a grant the owner made directly for the same secret stays. `vp secret rm` takes the secret out of every group; removing or cutting off a machine drops its holds.
+
 ### Variable names
 
 One rule, `vp_machine::var_problem` (crates/vp-machine/src/lib.rs), decides which variable names a grant or a schema line may use, in `vp grant`, the owner page's API, `/v1/env`, `vp env` and `vp run`'s schema; the owner page's preview (`RUN_VARS` through `varProblem` in src/ui/app.js, which `tests/smoke.sh` runs under Node, so they stay together and in that order) mirrors it, and `tests/smoke.sh` checks that all three give the same answer and words. A name is allowed when it is a POSIX shell name (letters, digits and `_`, not starting with a digit) of at most 128 characters, and is not:
@@ -430,7 +440,7 @@ Each `/api/` request and every 403 is logged as one JSON line on stderr: `time`,
 | `GET /api/op` (also `/api/stores`) | Configured stores' fields by readable name (below). |
 | `GET /api/website?secret=` | `host`: the host a grant of that secret gets without one, from its store item's website; empty when there is none. |
 | `GET /api/tailnet` | Tagged peers not registered yet (`vp machine import`'s rule, never the broker), or no peers and the error without Tailscale. |
-| `POST /api/grant` | Create a grant. |
+| `POST /api/grant` | Create a grant: one or more `secret=`, or `group=` for a secret group (`machine`, `ttl` and `read_only` only). |
 | `POST /api/secret` | Add a store secret. |
 | `POST /api/revoke` | Revoke grants. |
 | `POST /api/machine` | `name`: register that tagged peer as `vp machine import --yes` would. 409 if already registered. Answers `machine` and `install`. |

@@ -32,7 +32,8 @@ pub(crate) const USAGE: &str = "usage:
                               (with --no-tailnet: its token alone identifies it); prints a one-time
                               enrollment code (1h) that the machine trades for its own token
                               --grant SECRET[=PROVIDER] (repeatable) also grants it, with the provider
-                              preset named like the secret unless PROVIDER says otherwise
+                              preset named like the secret unless PROVIDER says otherwise;
+                              --grant @GROUP grants the group
   vp machine key --count N [--ttl 1h] [--name-prefix swarm-] [--grant SECRET[=PROVIDER]]... [--grant-ttl D]
                               a reusable enrollment key for machines that start themselves (a swarm,
                               CI jobs): each use enrolls one new machine, PREFIX1, PREFIX2..., with its
@@ -105,6 +106,21 @@ pub(crate) const USAGE: &str = "usage:
            the real value, released only to `vp run` on that machine. The variable must end in
            _KEY, _TOKEN, _SECRET or _PASSWORD, or be a package index URL; any other name needs
            --unsafe-passthrough-name (CLI only), because programs may run what it holds
+  vp group add GROUP SECRET... | vp group add GROUP --from SCHEME[:PLACE]
+                              put secrets in a named group, such as dev or marketing (made on first
+                              use); --from adds, once, the secrets this broker has from that vault,
+                              project, mount or region. A machine that holds the group gets a new
+                              secret only once you approve its ask, unless the group follows
+  vp group rm GROUP SECRET... | vp group delete GROUP
+                              take secrets out (or delete the group): the grants made through the
+                              group are revoked; grants made directly stay
+  vp group follow GROUP [off] | vp group list
+                              follow: a secret added later is granted at once, audited and notified
+  vp grant @GROUP --machine NAME [--ttl D] [--read-only]
+                              one grant per secret in the group, each to its provider preset's host
+                              or its item's website; all or nothing. --grant @GROUP on vp machine add
+                              and vp machine key does the same
+  vp revoke @GROUP --machine NAME   the grants the machine got through the group
   vp revoke <grant-id | placeholder> | vp revoke --machine NAME   (the machine's grants and token)
   vp allow <host>...          make exact hosts reachable with no credential (a registry's CDN,
                               a git host); the public package registries are built in
@@ -186,6 +202,7 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
         ["secret", "add" | "paste" | "rm", ..]
         | ["machine", "add" | "rm" | "import" | "token" | "key", ..]
         | ["grant", ..]
+        | ["group", ..]
         | ["revoke", ..]
         | ["prune", ..] => Some(ctx.lock()?),
         ["connect", "refresh" | "rm", ..] | ["allow", ..] | ["store", "use" | "switch", ..] => {
@@ -249,6 +266,7 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
             secrets.retain(|s| s.name != *name);
             let n = revoke_matching(&ctx, |g| g.secret == *name)?;
             ctx.save_secrets(&secrets)?;
+            groups::forget_secret(&ctx, name)?;
             let applied = ctx.apply(true);
             secret::forget(&ctx, name, signing::credential_source(&gone))?;
             applied?;
@@ -330,6 +348,27 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
             ctx.save_machines(&machines)?;
             ctx.apply(true)?;
             println!("machine {name} removed; its token and its grants' placeholders are now rejected everywhere");
+            Ok(())
+        }
+        ["group", rest @ ..] => groups::cli(&ctx, rest),
+        ["grant", first, rest @ ..] if first.starts_with('@') => {
+            let made = groups::grant_cli(&ctx, first, rest)?;
+            for (g, replaces) in &made {
+                if let Some(old) = replaces {
+                    eprintln!("revoked grant {old}: this grant replaces it for {} on machine {}, so its placeholder stops working now", g.var, g.machine);
+                }
+                eprintln!("grant {} created: secret {} as {} for {}", g.id, g.secret, g.var, g.host);
+            }
+            ctx.apply(true)?;
+            for (g, _) in &made {
+                println!("{}={}", g.var, g.placeholder);
+            }
+            Ok(())
+        }
+        ["revoke", group, "--machine", machine] if group.starts_with('@') => {
+            let n = groups::revoke(&ctx, group, machine)?;
+            ctx.apply(true)?;
+            println!("{machine} no longer holds group {}; revoked {n} grant(s) made through it (grants made directly stay)", &group[1..]);
             Ok(())
         }
         ["grant", first, rest @ ..] if !first.starts_with("--") => {

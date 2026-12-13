@@ -79,7 +79,8 @@ while IFS= read -r f; do
     crates/vp-machine/src/check.rs) add check machine-client ;;
     crates/vp-machine/src/*) add machine-client ;;
     crates/vp/src/secret.rs) add secret-source ;;
-    crates/vp/src/machine_key.rs) add machine-key ;;
+    crates/vp/src/machine_key.rs) add machine-key groups ;;
+    crates/vp/src/groups.rs) add groups ask ui-grant machine-key ;;
     crates/vp/src/check.rs) add check ;;
     crates/vp/src/supervise.rs) add ui setup ;;
     crates/vp/src/audit.rs) add log ask run-identity ui ui-machines grant-faults ;;
@@ -87,13 +88,13 @@ while IFS= read -r f; do
     crates/vp/src/backup.rs) add backup placeholder ;;
     crates/vp/src/catalog.rs) add catalog ;;
     crates/vp/src/list.rs) add list ask ;;
-    crates/vp/src/ask.rs) add ask list ui ;;
+    crates/vp/src/ask.rs) add ask list ui groups ;;
     crates/vp/src/trial.rs | tests/vm/try-vm.sh) add try ;;
     crates/vp/src/presets.rs) add presets aws-preset rules preset-refusals ui signing ;;
     crates/vp/src/openapi.rs) add presets aws-preset rules preset-refusals ui ;;
     crates/vp/src/signing.rs | tests/signing/*) add signing ;;
     crates/vp/src/tailscale.rs | tests/fakes/fake-tailscale) add import ui-tailnet ui-machines ;;
-    crates/vp/src/ui.rs | crates/vp/src/ui/*) add ui ui-tailnet ui-grant ui-machines names ask oauth2 ;;
+    crates/vp/src/ui.rs | crates/vp/src/ui/*) add ui ui-tailnet ui-grant ui-machines names ask oauth2 groups ;;
     crates/vp/src/oauth.rs | crates/vp/src/oauth/* | tests/fakes/mock-github.py | tests/fakes/mock-oauth.py) add "${stores[@]}" oauth2 backup; hashicorp=1 ;;
     crates/vp/src/store.rs) add "${stores[@]}" catalog ui-grant signing; hashicorp=1 ;;
     crates/vp/src/store/fake.rs) add "${stores[@]}" catalog ui-grant; hashicorp=1 ;;
@@ -103,7 +104,7 @@ while IFS= read -r f; do
     crates/vp/src/store/aws.rs | tests/fakes/mock-aws-sm.* | tests/probes/sigv4-verify.py) add aws-store aws-preset store-switch; hashicorp=1 ;;
     Cargo.toml | crates/*/Cargo.toml) add catalog ;;
     crates/vp/src/fuzz.rs) ;;
-    crates/vp/src/main.rs | crates/vp/src/lib.rs | crates/vp/src/cli.rs | crates/vp/src/grants.rs | crates/vp/src/proxy_config.rs) add allowlist list rules names placeholder upgrade grant-faults signing run-identity ;;
+    crates/vp/src/main.rs | crates/vp/src/lib.rs | crates/vp/src/cli.rs | crates/vp/src/grants.rs | crates/vp/src/proxy_config.rs) add allowlist list rules names placeholder upgrade grant-faults signing run-identity groups ;;
     iron-proxy/*) add rules presets aws-preset allowlist bws notailnet mcp signing run-identity ;;
     install/iron-proxy.base.yaml) add rules presets aws-preset allowlist bws notailnet mcp ;;
     install/machine.sh) add list nanocode ;;

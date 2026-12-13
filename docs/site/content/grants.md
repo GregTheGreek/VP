@@ -32,6 +32,20 @@ vp grant shop-client-id shop-client-secret --machine laptop
 
 Each field gets its own grant and variable (`SHOP_CLIENT_ID`, `SHOP_CLIENT_SECRET`), so you can still grant or revoke one field alone. On the owner page, pick "All of ITEM" in the grant sheet. Without `--host` or a preset, the grant is for the website saved on the item. A field added to the item later is imported but not granted until you grant it.
 
+## Grant a group of secrets
+
+Put secrets that go together in a named group, such as `dev` or `marketing`, and grant the whole group in one step:
+
+```sh
+vp group add dev github sentry linear
+vp group add marketing --from op:Marketing   # every secret already added from that 1Password vault
+vp grant @dev --machine laptop
+```
+
+Each secret gets its own grant, on its provider preset's host or the website saved on its item. If one secret has neither, nothing is granted and the error names it. On the owner page, pick the group in the grant sheet. `vp revoke @dev --machine laptop` takes back what the machine got through the group; grants you made directly stay.
+
+A secret you add to a group later does not reach machines on its own. Each machine that holds the group shows up as an ask on the owner page, and you approve or decline it. To grant new members at once instead, run `vp group follow dev`; you are still notified. Taking a secret out of a group (`vp group rm dev sentry`) revokes the grants it gave through the group.
+
 ## Sign-ins to websites without an API
 
 VP swaps a placeholder into a request header, so it can't type a password into a website's sign-in form. To let an agent use a site while signed in, sign in yourself and save the session cookie in the item as a password field. Then grant that field with the cookie header; the owner page picks it for a field named like a cookie or session:

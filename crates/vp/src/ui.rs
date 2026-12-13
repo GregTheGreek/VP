@@ -421,6 +421,26 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
         .iter()
         .map(|a| crate::ask::json(a, &grants_all, now, true))
         .collect();
+    let holds = crate::groups::holds(ctx)?;
+    let groups: Vec<String> = crate::groups::groups(ctx)?
+        .iter()
+        .map(|g| {
+            let list = |v: Vec<&str>| v.iter().map(|s| js(s)).collect::<Vec<_>>().join(",");
+            format!(
+                "{{\"name\":{},\"follow\":{},\"members\":[{}],\"holders\":[{}]}}",
+                js(&g.name),
+                g.follow,
+                list(g.members.iter().map(String::as_str).collect()),
+                list(
+                    holds
+                        .iter()
+                        .filter(|h| h.group == g.name && h.live(now))
+                        .map(|h| h.machine.as_str())
+                        .collect()
+                )
+            )
+        })
+        .collect();
     let b = crate::backup::status(ctx);
     let backup = format!(
         "{{\"state\":\"{}\",\"ok\":{},\"finished\":{},\"file\":{},\"to\":{},\"error\":{},\"key\":{},\"legacy\":{}}}",
@@ -452,7 +472,7 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
     Ok(json(
         200,
         format!(
-            "{{\"now\":{now},\"broker\":{},\"owner\":{{\"login\":{},\"via\":\"{via}\"}},\"setup\":{},\"install\":{},\"backup\":{backup},\"update\":{},\"health\":{},\"machines\":[{}],\"grants\":[{}],\"secrets\":[{}],\"providers\":[{}],\"asks\":[{}],\"ask_ttl\":\"{}\",\"budgets\":{}}}",
+            "{{\"now\":{now},\"broker\":{},\"owner\":{{\"login\":{},\"via\":\"{via}\"}},\"setup\":{},\"install\":{},\"backup\":{backup},\"update\":{},\"health\":{},\"machines\":[{}],\"grants\":[{}],\"secrets\":[{}],\"providers\":[{}],\"groups\":[{}],\"asks\":[{}],\"ask_ttl\":\"{}\",\"budgets\":{}}}",
             broker_json(),
             js(owner),
             crate::setup::summary(ctx)?,
@@ -463,6 +483,7 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
             grants.join(","),
             secrets.join(","),
             providers.join(","),
+            groups.join(","),
             asks.join(","),
             crate::ask::DEFAULT_TTL,
             allowances(ctx).unwrap_or_else(|_| "null".into())
@@ -677,10 +698,11 @@ fn grant_json(g: &crate::Grant, replaces: &Option<String>) -> String {
 }
 
 fn grant_from(ctx: &Ctx, body: &str) -> Resp {
-    let (mut secrets, mut flags) = (vec![], vec![]);
+    let (mut secrets, mut flags, mut group) = (vec![], vec![], None);
     for (k, v) in form(body) {
         match k.as_str() {
             "secret" if !v.is_empty() => secrets.push(v),
+            "group" if !v.is_empty() => group = Some(format!("@{v}")),
             _ if v.is_empty() => {}
             "read_only" => flags.push("--read-only".to_string()),
             "provider" if v == "aws" => {
@@ -694,8 +716,8 @@ fn grant_from(ctx: &Ctx, body: &str) -> Resp {
             _ => return err(400, &format!("unknown field {k}")),
         }
     }
-    if secrets.is_empty() {
-        return err(400, "pick a secret");
+    if secrets.is_empty() == group.is_none() {
+        return err(400, "pick a secret or a group");
     }
     let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
     let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
@@ -703,7 +725,11 @@ fn grant_from(ctx: &Ctx, body: &str) -> Resp {
         Ok(l) => l,
         Err(e) => return err(500, &e),
     };
-    let made = match crate::grant_secrets(ctx, &secrets, &flags) {
+    let made = match group.as_deref() {
+        Some(g) => crate::groups::grant_cli(ctx, g, &flags),
+        None => crate::grant_secrets(ctx, &secrets, &flags),
+    };
+    let made = match made {
         Ok(r) => r,
         Err(e) => return err(400, e.lines().next().unwrap_or("")),
     };

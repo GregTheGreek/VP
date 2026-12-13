@@ -64,6 +64,9 @@ fn save(ctx: &Ctx, keys: &[Key]) -> Res<()> {
 }
 
 pub fn grant_spec(ctx: &Ctx, spec: &str) -> Res<String> {
+    if spec.starts_with('@') {
+        return crate::groups::check(ctx, spec).map_err(|e| format!("--grant {spec}: {e}"));
+    }
     let (secret, provider) = spec.split_once('=').unwrap_or((spec, spec));
     if !ctx.secrets()?.iter().any(|s| s.name == secret) {
         return Err(format!(
@@ -85,6 +88,17 @@ pub fn grant_spec(ctx: &Ctx, spec: &str) -> Res<String> {
 pub fn grant_all(ctx: &Ctx, machine: &str, specs: &[String], ttl: u64) -> Res<Vec<String>> {
     let mut lines = vec![];
     for spec in specs {
+        if let Some(group) = spec.strip_prefix('@') {
+            for (g, _) in
+                crate::groups::grant(ctx, group, machine, (ttl > 0).then_some(ttl), false)?
+            {
+                lines.push(format!(
+                    "grant {} created: secret {} as {} for {} (group {group})",
+                    g.id, g.secret, g.var, g.host
+                ));
+            }
+            continue;
+        }
         let (secret, provider) = spec.split_once('=').ok_or(format!("bad grant {spec}"))?;
         let ttl = format!("{ttl}s");
         let mut args = vec!["--machine", machine, "--provider", provider];
@@ -103,7 +117,7 @@ pub fn grant_all(ctx: &Ctx, machine: &str, specs: &[String], ttl: u64) -> Res<Ve
 
 fn distinct_vars(ctx: &Ctx, specs: &[String]) -> Res<()> {
     let mut seen: Vec<(&str, &str)> = vec![];
-    for spec in specs {
+    for spec in specs.iter().filter(|s| !s.starts_with('@')) {
         let provider = spec.split_once('=').map_or(spec.as_str(), |(_, p)| p);
         let var = presets::find(&ctx.state, provider)?.var;
         if let Some((_, first)) = seen.iter().find(|(v, _)| *v == var) {
