@@ -436,6 +436,19 @@ async function addMachine(name, button) {
   }
 }
 
+async function removeLed(name, leader, button) {
+  if (!confirm(`Remove ${name}? Its token and grants stop working now, and ${leader} gets the slot back.`)) return;
+  button.disabled = true;
+  try {
+    await post('/api/machine/remove', new URLSearchParams({ name }));
+    toast(`Removed ${name}. Its token and placeholders now fail.`);
+    await load();
+  } catch (e) {
+    report(e);
+    button.disabled = false;
+  }
+}
+
 async function newCode(name) {
   view.menu = '';
   if (!confirm(`New install command for ${name}? Its current token stops working at once, until it runs the new command.`)) return render();
@@ -525,7 +538,8 @@ function machineView() {
     el('div', { class: 'list', 'data-leads': g.name },
       el('p', { class: 'muted small row' }, `With its own token, ${m.name} enrolls machines that hold ${g.name} (vp group enroll ${g.name}) and removes the ones it enrolled. It can't change the group. On the broker, vp group leader ${g.name} off stops it; the machines below keep working until you remove them.`),
       g.led.length ? g.led.map((n) => { const x = state.machines.find((y) => y.name === n); const ss = x ? seen(x) : null;
-        return el('div', { class: 'row item' }, el('span', { class: 'name' }, dot(ss ? ss[0] : null), el('a', { href: '#/machine/' + encodeURIComponent(n) }, n)), el('span', { class: 'muted small' }, ss ? ss[1] : 'no request yet')); })
+        return el('div', { class: 'row item' }, el('div', { class: 'lines' }, el('span', { class: 'name' }, dot(ss ? ss[0] : null), el('a', { href: '#/machine/' + encodeURIComponent(n) }, n)), el('span', { class: 'muted small' }, ss ? ss[1] : 'no request yet')),
+          el('button', { type: 'button', class: 'outline-danger', 'data-key': 'remove-' + n, 'aria-label': `Remove ${n}…`, onclick: (e) => removeLed(n, m.name, e.currentTarget) }, 'Remove…')); })
         : el('p', { class: 'empty' }, 'No machines enrolled right now.'))]).flat();
   return [
     back,

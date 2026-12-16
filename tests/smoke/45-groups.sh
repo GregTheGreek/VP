@@ -75,6 +75,9 @@ check "group leader: --max caps its machines at once" "1 2" \
   "$(lead enroll ci | grep -c 'its limit') $($vp machine list | grep -c '^smoke-lead-ci-')"
 check "group leader: removes only machines it enrolled" "1 1 1" \
   "$(lead remove smoke-grp-b | grep -c 'removes only its own') $($vp machine list | grep -c '^smoke-grp-b') $(lead remove smoke-lead | grep -c 'removes only its own')"
+check "ui remove: the owner page removes a machine a leader enrolled, and no other" "smoke-lead-ci-2 smoke-lead 0 0 400 1" \
+  "$(uapi -d name=smoke-lead-ci-2 $ui/api/machine/remove | jq -r '"\(.machine) \(.leader)"') $($vp machine list | grep -c '^smoke-lead-ci-2') $(led_grants smoke-lead-ci-2) $(uapi -o /dev/null -w '%{http_code}' -d name=smoke-lead $ui/api/machine/remove) $($vp machine list | awk '$1 == "smoke-lead"' | wc -l)"
+lead enroll ci >/dev/null
 lead remove smoke-lead-ci-1 >/dev/null
 check "group leader: a removed machine is gone, its grants revoked, and its slot free again" "0 0 smoke-lead-ci-1" \
   "$($vp machine list | grep -c '^smoke-lead-ci-1') $(led_grants smoke-lead-ci-1) $(lead enroll ci | awk -F'\t' '$1 == "machine" {print $2}')"

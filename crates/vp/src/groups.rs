@@ -481,6 +481,17 @@ pub fn leader_remove(ctx: &Ctx, leader: &str, machine: &str) -> Res<()> {
     ctx.save_machines(&machines)
 }
 
+pub fn remove_led(ctx: &Ctx, machine: &str) -> Res<String> {
+    let row = led(ctx)?
+        .into_iter()
+        .find(|r| r[2] == machine)
+        .ok_or(format!(
+            "{machine} wasn't enrolled by a group leader; remove it on the broker with vp machine rm {machine}"
+        ))?;
+    leader_remove(ctx, &row[1], machine)?;
+    Ok(row[1].clone())
+}
+
 pub fn forget_machine(ctx: &Ctx, machine: &str) -> Res<()> {
     let mut ls = leaders(ctx)?;
     if ls.iter().any(|l| l.machine == machine) {

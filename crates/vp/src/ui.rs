@@ -244,6 +244,7 @@ fn handle(
         ("POST", "/api/oauth/paste") => oauth_paste(ctx, &String::from_utf8_lossy(&body)),
         ("GET", "/api/tailnet") => tailnet(ctx),
         ("POST", "/api/machine") => machine_from(ctx, &String::from_utf8_lossy(&body), listen),
+        ("POST", "/api/machine/remove") => remove_from(ctx, &String::from_utf8_lossy(&body)),
         ("POST", "/api/machine/code") => code_from(ctx, &String::from_utf8_lossy(&body), listen),
         ("GET", "/api/setup") => answer(crate::setup::state(ctx, listen)),
         ("POST", "/api/store/switch") => store_switch(&String::from_utf8_lossy(&body)),
@@ -592,6 +593,30 @@ fn machine_from(ctx: &Ctx, body: &str, listen: Option<&str>) -> Resp {
         Err(e) if e.contains("already registered") => err(409, &e),
         Err(e) => err(400, &e),
     }
+}
+
+fn remove_from(ctx: &Ctx, body: &str) -> Resp {
+    let name = form(body)
+        .into_iter()
+        .find(|(k, _)| k == "name")
+        .map(|(_, v)| v.trim().to_string())
+        .unwrap_or_default();
+    let _lock = match ctx.lock() {
+        Ok(l) => l,
+        Err(e) => return err(500, &e),
+    };
+    let leader = match crate::groups::remove_led(ctx, &name) {
+        Ok(l) => l,
+        Err(e) => return err(400, &e),
+    };
+    if let Err(e) = ctx.apply(true) {
+        return err(500, &format!("{name} removed, but: {e}"));
+    }
+    eprintln!("vp serve: machine {name}, enrolled by {leader}, removed from the owner page");
+    json(
+        200,
+        format!("{{\"machine\":{},\"leader\":{}}}", js(&name), js(&leader)),
+    )
 }
 
 fn code_from(ctx: &Ctx, body: &str, listen: Option<&str>) -> Resp {
