@@ -1,3 +1,4 @@
+use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
@@ -10,6 +11,48 @@ fn answers(addr: &str) -> bool {
     addr.to_socket_addrs().is_ok_and(|mut a| {
         a.any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).is_ok())
     })
+}
+
+#[derive(PartialEq)]
+enum Probe {
+    Unreachable,
+    Silent,
+    Answers,
+}
+
+fn probe(addr: &str) -> Probe {
+    use std::net::ToSocketAddrs;
+    let Ok(addrs) = addr.to_socket_addrs() else {
+        return Probe::Unreachable;
+    };
+    let mut seen = Probe::Unreachable;
+    for a in addrs {
+        let Ok(mut s) = TcpStream::connect_timeout(&a, Duration::from_secs(3)) else {
+            continue;
+        };
+        let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = s.write_all(b"GET / HTTP/1.0\r\n\r\n");
+        match s.read(&mut [0u8; 1]) {
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                seen = Probe::Silent
+            }
+            _ => return Probe::Answers,
+        }
+    }
+    seen
+}
+
+fn held(what: &'static str, addr: &str) -> Check {
+    let next = if cfg!(target_os = "macos") {
+        "the macOS application firewall holds connections to a program it hasn't been told to allow: run the install line again, which allows /usr/local/lib/vp/vp and /usr/local/lib/vp/iron-proxy, or run sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add /usr/local/lib/vp/vp, then the same with --unblockapp, and both again for /usr/local/lib/vp/iron-proxy"
+    } else {
+        "something between the port and the program holds them: check the host firewall, and that the broker's own service listens there (ss -ltnp)"
+    };
+    fail(
+        what,
+        format!("{addr} accepts connections but never answers them"),
+        next,
+    )
 }
 
 pub fn check(ctx: &Ctx, args: &[&str]) -> Res<()> {
@@ -30,11 +73,20 @@ pub fn check(ctx: &Ctx, args: &[&str]) -> Res<()> {
     });
     let broker = vp_machine::run::broker_url();
     let endpoint = vp_machine::run::host_port(&broker).to_string();
-    checks.push(if answers(&endpoint) {
-        ok("endpoint", format!("machines reach the broker at {broker}"))
-    } else {
-        warn("endpoint", format!("{broker} doesn't answer from here"), "expected behind a NAT that doesn't loop back; otherwise vp restart serve, and forward that port to this computer")
+    checks.push(match probe(&endpoint) {
+        Probe::Answers => ok("endpoint", format!("machines reach the broker at {broker}")),
+        Probe::Silent => held("endpoint", &endpoint),
+        Probe::Unreachable => warn("endpoint", format!("{broker} doesn't answer from here"), "expected behind a NAT that doesn't loop back; otherwise vp restart serve, and forward that port to this computer"),
     });
+    let tunnel = format!(
+        "{}:8080",
+        endpoint
+            .rsplit_once(':')
+            .map_or(endpoint.as_str(), |(h, _)| h)
+    );
+    if probe(&tunnel) == Probe::Silent {
+        checks.push(held("proxy", &tunnel));
+    }
     for st in store::configured() {
         let label = st.configured().unwrap_or_default();
         checks.push(match st.check() {

@@ -64,7 +64,14 @@ sudo ifconfig lo0 alias $ip netmask 255.255.255.255
 python3 $t/mock-github.py 18778 20 >$t/mock-github.log 2>&1 & mock=$!; disown
 python3 $t/relay.py 18777 18778 & fwd=$!; disown
 site=
-trap 'kill $mock $fwd 2>/dev/null; sudo kill $(cat $t/relay.pid 2>/dev/null) 2>/dev/null; kill $site 2>/dev/null; sudo rm -rf /opt/vp-test /opt/.fake-op /usr/local/bin/tailscale /tmp/vp-test-serve.json' EXIT
+fwc=/usr/libexec/ApplicationFirewall/socketfilterfw
+fw_was=$($fwc --getglobalstate | grep -qiw enabled && echo on || echo off)
+signed_was=$($fwc --getallowsigned | grep -i 'downloaded signed' | grep -qiw enabled && echo on || echo off)
+for p in $(sudo lsof -nP -iTCP -sTCP:LISTEN -t | sort -u); do
+  b=$(ps -o comm= -p "$p") && [[ $b == /* ]] && sudo $fwc --add "$b" >/dev/null && sudo $fwc --unblockapp "$b" >/dev/null
+done
+sudo $fwc --setallowsignedapp off >/dev/null && sudo $fwc --setglobalstate on >/dev/null
+trap 'kill $mock $fwd 2>/dev/null; sudo kill $(cat $t/relay.pid 2>/dev/null) 2>/dev/null; kill $site 2>/dev/null; sudo rm -rf /opt/vp-test /opt/.fake-op /usr/local/bin/tailscale /tmp/vp-test-serve.json; sudo $fwc --setallowsignedapp $signed_was >/dev/null; sudo $fwc --setglobalstate $fw_was >/dev/null' EXIT
 
 if [[ $mode == release ]]; then
   endpoint=http://127.0.0.1:18787 tr=$t/repo
@@ -109,6 +116,18 @@ check "install: the licence and third-party notices ship with the broker, readab
   "$(stat -f '%Lp' /usr/local/lib/vp/LICENSE /usr/local/lib/vp/THIRD_PARTY_NOTICES | paste -sd' ' -) $(grep -c 'Apache License' /usr/local/lib/vp/LICENSE | head -1 | sed 's/[1-9][0-9]*/1/') $(grep -c '^iron-proxy v' /usr/local/lib/vp/THIRD_PARTY_NOTICES)"
 check "install: services loaded" "vp.awake vp.backup vp.proxy vp.serve vp.update" "$(sudo launchctl list | awk '$3 ~ /^vp\./ {print $3}' | sort | paste -sd' ' -)"
 check "install: services run as _vp" "_vp _vp" "$(ps -axo user=,command= | awk '/^_vp +\/usr\/local\/lib\/vp\/(iron-proxy -config|vp serve)/ {print $1}' | paste -sd' ' -)"
+fw_allows() { for b in /usr/local/lib/vp/vp /usr/local/lib/vp/iron-proxy; do sudo $fwc --listapps | awk -v b="$b" 'f { print; exit } $NF == b { f = 1 }' | grep -c 'Allow incoming'; done | paste -sd' ' -; }
+answer() { for p in 9094 8080; do curl -s -m 10 -o /dev/null -w '%{http_code} ' "http://$ip:$p/"; done | xargs; }
+check "firewall: on, without downloaded signed software, the installer allows vp and iron-proxy" "1 1" "$(fw_allows)"
+check "firewall: the machine endpoint and the proxy answer on the tailnet address, not only accept" "404 400" "$(answer)"
+check "wrapper: vp --help needs no sudo (as nobody, without a terminal)" "1" "$(sudo -u nobody /usr/local/bin/vp --help </dev/null 2>&1 | grep -c '^usage:')"
+check "wrapper: admins run vp check, vp version and vp update status without a password" "1" \
+  "$(sudo /usr/sbin/visudo -cqf /etc/sudoers.d/vp && sudo grep -c '^%admin ALL=(root) NOPASSWD: /usr/local/lib/vp/launch cli check, /usr/local/lib/vp/launch cli check --json, /usr/local/lib/vp/launch cli version, /usr/local/lib/vp/launch cli --version, /usr/local/lib/vp/launch cli update, /usr/local/lib/vp/launch cli update status$' /etc/sudoers.d/vp)"
+for b in /usr/local/lib/vp/vp /usr/local/lib/vp/iron-proxy; do sudo $fwc --remove $b >/dev/null; done
+out=$(vp restart 2>&1)
+has "firewall: without vp's rule vp check names the held endpoint" "fail  endpoint: $ip:9094 accepts connections but never answers them" "$out"
+install_broker >/dev/null
+check "firewall: re-running the installer allows them again and both answer" "1 1 404 400" "$(fw_allows) $(answer)"
 check "install: listeners on the tailnet address, the rest on loopback" \
   "$ip:8080 127.0.0.1:9090 127.0.0.1:9092 $ip:9094 127.0.0.1:9095" \
   "$(sudo lsof -nP -iTCP -sTCP:LISTEN -u _vp | awk '{print $9}' | grep -E ':(8080|909[0-5])$' | sort -u -t: -k2 -n | paste -sd' ' -)"

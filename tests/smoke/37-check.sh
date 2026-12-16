@@ -19,3 +19,10 @@ out=$(VP_OP=$PWD/.state/no-op-cli/op VP_OP_VAULT=fixture-mock $vp check --json)
 check "check: a store whose CLI isn't installed fails, saying so and that no restart is needed" "fail 1 1" \
   "$(jq -r '.checks[] | select(.name == "store" and (.detail | startswith("1Password"))) | "\(.status) \(.detail | test("no-op-cli/op. on this broker, and it isn.t installed")) \(.next | test("no restart"))"' <<<"$out" | sed 's/true/1/g')"
 check "check: a proxy that doesn't answer says to run vp restart proxy" "1" "$(VP_MGMT=127.0.0.1:1 $vp check 2>&1 | grep -c '^fail  proxy: .*Next: vp restart proxy$')"
+python3 -c 'import socket, time; s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", 19911)); s.listen(8); time.sleep(30)' & held_pid=$!
+for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/19911) 2>/dev/null && break; sleep 0.1; done
+out=$(VP_BROKER=http://127.0.0.1:19911 $vp check 2>&1)
+kill $held_pid 2>/dev/null
+check "check: a machine endpoint that accepts connections but never answers fails, naming it and how to unblock it" "1 1" \
+  "$(grep -c '^fail  endpoint: 127.0.0.1:19911 accepts connections but never answers them\. Next: something between the port and the program holds them' <<<"$out") $(grep -c 'something above failed' <<<"$out")"
+check "check: a machine endpoint that refuses is still only a warning (a NAT that doesn't loop back)" "1" "$(VP_BROKER=http://127.0.0.1:1 $vp check 2>&1 | grep -c '^warn  endpoint: http://127.0.0.1:1 doesn.t answer from here')"

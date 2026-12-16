@@ -266,6 +266,7 @@ fi
 sudo tee /usr/local/bin/vp >/dev/null <<'EOF'
 #!/bin/sh
 case "$1 ${2:-}" in "update on" | "update off" | "update now" | "update back" | "update check" | "update reminders") shift; exec sudo /usr/local/lib/vp/update.sh "$@" ;; esac
+case "$1 ${2:-}" in "help "* | "--help "* | "-h "* | *" --help" | *" -h") exec /usr/local/lib/vp/vp help ;; esac
 case "$1" in try) exec env VP_BROKER=@SCHEME@://@ADDR@ /usr/local/lib/vp/vp "$@" ;; esac
 case "$1" in restart)
   case "$#:${2:-all}" in 1:all | 2:all) set -- vp-proxy vp ;; 2:proxy) set -- vp-proxy ;; 2:serve) set -- vp ;; *) echo "usage: vp restart [proxy|serve|all]" >&2; exit 2 ;; esac

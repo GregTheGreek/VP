@@ -53,6 +53,8 @@ if git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then again=$repo/install/
 elif [[ -n ${VP_AGAIN:-} ]]; then again=$VP_AGAIN
 else again="curl -fsSL https://vp.gregthegreek.com/install | sh -s --"; fi
 plist() { echo "/Library/LaunchDaemons/$1.plist"; }
+fw=/usr/libexec/ApplicationFirewall/socketfilterfw
+listeners="/usr/local/lib/vp/vp /usr/local/lib/vp/iron-proxy"
 
 ts=
 for c in "$(command -v tailscale 2>/dev/null || true)" /opt/homebrew/bin/tailscale /usr/local/bin/tailscale \
@@ -80,6 +82,8 @@ if [[ -n $uninstall ]]; then
     fi
   fi
   grep -q 'install/br[a-z]*-macos.sh' /usr/local/bin/vp 2>/dev/null && sudo rm -f /usr/local/bin/vp
+  if [[ -x $fw ]]; then for b in $listeners; do sudo "$fw" --remove "$b" >/dev/null 2>&1 || true; done; fi
+  sudo rm -f /etc/sudoers.d/vp
   sudo rm -rf /usr/local/lib/vp /var/log/vp-launch.log /var/lib/vp-update
   if [[ -n $purge ]]; then
     sudo rm -rf /var/lib/vp /var/lib/vp-backups /etc/vp
@@ -329,6 +333,25 @@ else
   echo "$want 0" | sudo tee /etc/vp/update/installed >/dev/null
 fi
 sudo xattr -c /usr/local/lib/vp/vp /usr/local/lib/vp/iron-proxy
+adhoc_as() { codesign -dv "$2" 2>&1 | grep -x 'Signature=adhoc' >/dev/null || return 0; sudo codesign -f -s - -i "$1" "$2" >/dev/null 2>&1 || true; }
+adhoc_as com.gregthegreek.vp.broker /usr/local/lib/vp/vp
+adhoc_as com.gregthegreek.vp.iron-proxy /usr/local/lib/vp/iron-proxy
+fw_allowed() { sudo "$fw" --listapps 2>/dev/null | awk -v b="$1" 'f == 1 { print } { f = $NF == b ? 1 : 0 }' | grep 'Allow incoming' >/dev/null; }
+if [[ $net != local && -x $fw ]]; then
+  for b in $listeners; do
+    sudo "$fw" --remove "$b" >/dev/null 2>&1 || true
+    sudo "$fw" --add "$b" >/dev/null 2>&1 || true
+    sudo "$fw" --unblockapp "$b" >/dev/null 2>&1 || true
+    fw_allowed "$b" || { warn_hard "WARNING: the macOS application firewall did not take vp's rule for $b." \
+      "With the firewall on, machines connect to ports 8080 and 9094 but never get an answer. Allow it with:" \
+      "  sudo $fw --add $b" "  sudo $fw --unblockapp $b"; warnings+=(firewall); }
+  done
+  if [[ $("$fw" --getglobalstate 2>/dev/null) == *"is enabled"* && $("$fw" --getblockall 2>/dev/null) == *"blocking all"* ]]; then
+    warn_hard "WARNING: the macOS firewall blocks all incoming connections (System Settings > Network > Firewall > Options)." \
+      "Machines can't reach this broker until you turn off \"Block all incoming connections\"."
+    warnings+=(firewall-block-all)
+  fi
+fi
 sudo rm -rf /usr/local/lib/vp/dist && sudo install -d -m 755 /usr/local/lib/vp/dist
 sudo install -m 644 "$dist"/vp-linux-x86_64 "$dist"/vp-linux-aarch64 "$dist"/vp-darwin-arm64 "$dist"/vp-darwin-x86_64 /usr/local/lib/vp/dist/
 (cd /usr/local/lib/vp/dist && shasum -a 256 vp-darwin-arm64 vp-darwin-x86_64 vp-linux-aarch64 vp-linux-x86_64) | sudo tee /usr/local/lib/vp/dist/SHA256SUMS >/dev/null
@@ -336,6 +359,7 @@ sudo tee /usr/local/bin/vp >/dev/null <<EOF
 #!/bin/sh
 uninstall_marker=install/broker-macos.sh
 case "\$1 \${2:-}" in "update on" | "update off" | "update now" | "update back" | "update check" | "update reminders") shift; exec sudo /usr/local/lib/vp/update.sh "\$@" ;; esac
+case "\$1 \${2:-}" in "help "* | "--help "* | "-h "* | *" --help" | *" -h") exec /usr/local/lib/vp/vp help ;; esac
 has_src() {
   shift 2; prev=
   for a; do
@@ -446,6 +470,9 @@ backup)
 esac
 EOF
 sudo chmod 755 /usr/local/lib/vp/launch
+read_only=$(for c in "check" "check --json" "version" "--version" "update" "update status"; do printf '/usr/local/lib/vp/launch cli %s, ' "$c"; done)
+printf '%%admin ALL=(root) NOPASSWD: %s\n' "${read_only%, }" >"$tmp/sudoers"
+if /usr/sbin/visudo -cqf "$tmp/sudoers" >/dev/null; then sudo install -m 440 -o root -g wheel "$tmp/sudoers" /etc/sudoers.d/vp; else sudo rm -f /etc/sudoers.d/vp; fi
 daemon() {
   local l=$1; shift
   sudo tee "$(plist "$l")" >/dev/null <<EOF
@@ -488,6 +515,17 @@ sudo launchctl kickstart system/vp.backup
 up() { nc -z -G 2 "$bind" 8080 2>/dev/null && nc -z -G 2 "$bind" 9094 2>/dev/null; }
 for _ in $(seq 30); do up && break; sleep 1; done
 up || { echo "the services did not come up:" >&2; sudo tail -5 /var/log/vp-launch.log /var/lib/vp/audit.log /var/lib/vp/vp.log >&2; exit 1; }
+silent() { curl -sk -m 10 -o /dev/null "$scheme://$bind:$1/"; [[ $? == 28 ]]; }
+for port in 9094 8080; do
+  if [[ $net != local ]] && silent $port; then
+    warn_hard "WARNING: $bind:$port accepts connections but never answers them, so machines can't use this broker." \
+      "On a Mac that is the application firewall holding them for a program it wasn't told to allow. Check with:" \
+      "  vp check" "and allow the broker's programs with:" \
+      "  sudo $fw --add /usr/local/lib/vp/vp; sudo $fw --unblockapp /usr/local/lib/vp/vp" \
+      "  sudo $fw --add /usr/local/lib/vp/iron-proxy; sudo $fw --unblockapp /usr/local/lib/vp/iron-proxy"
+    warnings+=(no-answer-$port)
+  fi
+done
 if [[ $bind != "$ip" ]] && ! nc -z -G 5 "$ip" 9094 2>/dev/null; then
   echo "warning: the broker listens on $bind, but $ip:9094 doesn't answer from here. That is expected where the NAT doesn't loop back. If a machine's install line can't connect, forward TCP 9094 and 8080 on $ip to this Mac ($bind), or re-run with --bind ADDR." >&2
   warnings+=(ports-unchecked)
