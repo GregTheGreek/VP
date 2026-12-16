@@ -42,6 +42,13 @@ swap() {
   done
   echo "$r $(swapped_row "$m")"
 }
+mock_secret() {
+  sudo grep -q '^AWS_ENDPOINT_URL_SECRETS_MANAGER=' /etc/vp/broker.env ||
+    printf '%s\n' AWS_ENDPOINT_URL_SECRETS_MANAGER=http://127.0.0.1:18790 AWS_ACCESS_KEY_ID=AKIAMOCKSTANDIN00001 \
+      AWS_SECRET_ACCESS_KEY=MOCK-aws-standin-signing-key AWS_REGION=us-east-1 VP_AWS_SM_REGION=us-east-1 | sudo tee -a /etc/vp/broker.env >/dev/null
+  vp restart >/dev/null 2>&1
+  vp secret add mock-openai aws:fixture/openai >/dev/null
+}
 log_has() { for _ in $(seq "$2"); do sudo grep -q "$1" /var/lib/vp/vp.log && return; sleep 1; done; return 1; }
 
 sudo -v
@@ -59,10 +66,11 @@ case "$*" in
 esac
 EOF
 chmod 755 $t/tailscale && sudo cp $t/tailscale /usr/local/bin/tailscale
-cp "$here/fakes/fake-op" "$here/fakes/mock-github.py" "$here/fakes/relay.py" $t/
+cp "$here/fakes/fake-op" "$here/fakes/mock-github.py" "$here/fakes/relay.py" "$here/fakes/mock-aws-sm.py" $t/
 sudo ifconfig lo0 alias $ip netmask 255.255.255.255
 python3 $t/mock-github.py 18778 20 >$t/mock-github.log 2>&1 & mock=$!; disown
 python3 $t/relay.py 18777 18778 & fwd=$!; disown
+FAKE_AWS_SM_STORE=$t/aws-sm python3 $t/mock-aws-sm.py 18790 >$t/mock-aws-sm.log 2>&1 & awssm=$!; disown
 site=
 fwc=/usr/libexec/ApplicationFirewall/socketfilterfw
 fw_was=$($fwc --getglobalstate | grep -qiw enabled && echo on || echo off)
@@ -71,7 +79,7 @@ for p in $(sudo lsof -nP -iTCP -sTCP:LISTEN -t | sort -u); do
   b=$(ps -o comm= -p "$p") && [[ $b == /* ]] && sudo $fwc --add "$b" >/dev/null && sudo $fwc --unblockapp "$b" >/dev/null
 done
 sudo $fwc --setallowsignedapp off >/dev/null && sudo $fwc --setglobalstate on >/dev/null
-trap 'kill $mock $fwd 2>/dev/null; sudo kill $(cat $t/relay.pid 2>/dev/null) 2>/dev/null; kill $site 2>/dev/null; sudo rm -rf /opt/vp-test /opt/.fake-op /usr/local/bin/tailscale /tmp/vp-test-serve.json; sudo $fwc --setallowsignedapp $signed_was >/dev/null; sudo $fwc --setglobalstate $fw_was >/dev/null' EXIT
+trap 'kill $mock $fwd $awssm 2>/dev/null; sudo kill $(cat $t/relay.pid 2>/dev/null) 2>/dev/null; kill $site 2>/dev/null; sudo rm -rf /opt/vp-test /opt/.fake-op /usr/local/bin/tailscale /tmp/vp-test-serve.json; sudo $fwc --setallowsignedapp $signed_was >/dev/null; sudo $fwc --setglobalstate $fw_was >/dev/null' EXIT
 
 if [[ $mode == release ]]; then
   endpoint=http://127.0.0.1:18787 tr=$t/repo
@@ -131,8 +139,8 @@ check "firewall: re-running the installer allows them again and both answer" "1 
 check "install: listeners on the tailnet address, the rest on loopback" \
   "$ip:8080 127.0.0.1:9090 127.0.0.1:9092 $ip:9094 127.0.0.1:9095" \
   "$(sudo lsof -nP -iTCP -sTCP:LISTEN -u _vp | awk '{print $9}' | grep -E ':(8080|909[0-5])$' | sort -u -t: -k2 -n | paste -sd' ' -)"
-check "install: state, settings and backup key private" "drwx------ _vp -rw------- root -r-------- root" \
-  "$(sudo stat -f '%Sp %Su' /var/lib/vp /etc/vp/broker.env /etc/vp/backup.key | paste -sd' ' -)"
+check "install: state and settings private, and no backup key on this Mac" "drwx------ _vp -rw------- root absent" \
+  "$(sudo stat -f '%Sp %Su' /var/lib/vp /etc/vp/broker.env | paste -sd' ' -) $(sudo test -e /etc/vp/backup.key && echo present || echo absent)"
 check "install: the token is in broker.env only" "1" "$(sudo grep -c '^OP_SERVICE_ACCOUNT_TOKEN=ops_MOCKtoken$' /etc/vp/broker.env)"
 check "install: the first backup" "1" "$(log_has 'backup run.* ok' 20 && echo 1)"
 check "install: --stay-awake: caffeinate -s holds PreventSystemSleep" "1" \
@@ -148,8 +156,7 @@ check "owner page: through tailscale serve (root), the owner's login signs in fr
 check "owner page: through tailscale serve from this Mac itself (its tailnet address, loopback) is refused" "401 401" \
   "$(code "${as_owner[@]}" -H "X-Forwarded-For: $ip" http://127.0.0.1:19098/api/state) $(code "${as_owner[@]}" -H 'X-Forwarded-For: 127.0.0.1' http://127.0.0.1:19098/api/state)"
 
-sudo -u _vp sh -c 'umask 077; printf %s sk-MOCK-mac >/var/lib/vp/vault/mock-openai'
-vp secret add mock-openai file:/var/lib/vp/vault/mock-openai >/dev/null
+mock_secret
 code=$(vp machine add macmachine $ip 2>&1 | grep -m1 -oE 'vpe_[0-9a-f]+')
 out=$(umask 077; curl -sS -H "Authorization: Bearer $code" http://$ip:9094/v1/install |
   sed -e "s#/usr/local/bin#$t/machine/bin#g" -e "s#/usr/local/lib/vp#$t/machine/lib#g" -e "s#/etc/vp#$t/machine/etc#g" | sh 2>&1)
@@ -321,8 +328,7 @@ check "no-tailnet: both wrapper branches and broker.env say https" "2 1" \
   "$(grep -c "VP_BROKER=https://$pub:9094" /usr/local/bin/vp) $(sudo grep -c "^VP_BROKER=https://$pub:9094$" /etc/vp/broker.env)"
 check "no-tailnet: plain HTTP to the machine endpoint and the proxy gets no answer" "000 000" \
   "$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://$pub:9094/v1/env) $(curl -s -m 5 -x http://$pub:8080 -o /dev/null -w '%{http_code}' https://httpbin.org/get)"
-sudo -u _vp sh -c 'umask 077; printf %s sk-MOCK-pub >/var/lib/vp/vault/mock-openai'
-vp secret add mock-openai file:/var/lib/vp/vault/mock-openai >/dev/null
+mock_secret
 line=$(vp machine add macany any 2>&1 | grep -m1 "^ *curl -sS --pinnedpubkey 'sha256//.* https://$pub:9094/v1/install | sh$")
 check "no-tailnet: vp machine add NAME any prints a pinned https install line" "1" "$([[ -n $line ]] && echo 1)"
 sudo rm -rf $t/machine
