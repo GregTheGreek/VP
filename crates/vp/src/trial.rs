@@ -351,7 +351,7 @@ impl Ssh {
         c.args(["-o", "ControlMaster=auto", "-o", "ControlPersist=120", "-o"])
             .arg(format!("ControlPath={}", self.ctl.display()));
         if tty {
-            c.arg("-t");
+            c.arg("-tt");
         }
         c.arg(&self.host).arg("--").arg(remote);
         c

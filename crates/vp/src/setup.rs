@@ -310,11 +310,16 @@ pub fn save_store(ctx: &Ctx, body: &str) -> Answer {
             }
         }
     }
-    let out = Command::new(exe)
-        .args(["store", "list", scheme])
-        .envs(values.iter().cloned())
-        .output()
-        .map_err(|e| (500, e.to_string()))?;
+    let mut list = Command::new(exe);
+    list.args(["store", "list", scheme]);
+    for (k, v) in &values {
+        if v.is_empty() {
+            list.env_remove(k);
+        } else {
+            list.env(k, v);
+        }
+    }
+    let out = list.output().map_err(|e| (500, e.to_string()))?;
     if !out.status.success() {
         let line = last_line(&out.stderr);
         return Err((

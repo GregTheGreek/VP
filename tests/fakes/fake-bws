@@ -127,6 +127,8 @@ pos, opts = flags(args, ["key", "value", "note", "project-id"])
 token = opts.get("access-token") or os.environ.get("BWS_ACCESS_TOKEN", "")
 if not token:
     fail("Missing access token")
+if os.environ.get("BWS_SERVER_URL") == "":
+    fail("error: invalid value '' for '--server-url <SERVER_URL>': '' is not a valid URL", 2)
 want = os.path.join(store, "token")
 if os.path.exists(want) and open(want).read().strip() != token:
     fail("Access token is not in a valid format or has been revoked")

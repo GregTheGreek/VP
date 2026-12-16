@@ -462,7 +462,7 @@ serve)
   exec /bin/sh -c '/usr/local/lib/vp/vp serve --listen "$VP_ADDR:9094" --ui "$VP_UI_ADDR:9095" 2>&1 | sudo -u _vp /usr/local/lib/vp/vp log /var/lib/vp/vp.log >/dev/null' ;;
 cli)
   shift
-  exec sudo --preserve-env=HOME,PATH,OP_SERVICE_ACCOUNT_TOKEN,VP_OP_VAULT,VP_OP,BWS_ACCESS_TOKEN,VP_BWS_PROJECT,BWS_SERVER_URL,VP_BWS,VAULT_ADDR,VAULT_TOKEN,VP_VAULT_MOUNT,VAULT_NAMESPACE,VAULT_CACERT,VP_AWS_SM_REGION,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,VP_AWS -u _vp /usr/local/bin/vp "$@" ;;
+  exec sudo --preserve-env=HOME,PATH,OP_SERVICE_ACCOUNT_TOKEN,VP_OP_VAULT,VP_OP,BWS_ACCESS_TOKEN,VP_BWS_PROJECT,BWS_SERVER_URL,VP_BWS,VAULT_ADDR,VAULT_TOKEN,VP_VAULT_MOUNT,VAULT_NAMESPACE,VAULT_CACERT,VP_AWS_SM_REGION,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN,AWS_REGION,AWS_ENDPOINT_URL_SECRETS_MANAGER,VP_AWS -u _vp /usr/local/bin/vp "$@" ;;
 backup)
   export VP_BACKUP_DIR=/var/lib/vp-backups HOME=/etc/vp/backup
   exec sudo -E -u _vp /bin/sh -c 'exec /usr/local/lib/vp/vp backup run >>/var/lib/vp/vp.log 2>&1' ;;

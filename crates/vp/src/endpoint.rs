@@ -347,7 +347,7 @@ fn handle(
             }
         },
         ("POST", (path @ ("/v1/group/enroll" | "/v1/group/remove"), query)) => {
-            match lead(&ctx, peer, &req, query, path == "/v1/group/enroll") {
+            match lead(&ctx, peer, &req, query, host, path == "/v1/group/enroll") {
                 Ok(body) => (200, body.into_bytes()),
                 Err(e) => refused(e),
             }
@@ -676,6 +676,7 @@ fn lead(
     peer: IpAddr,
     head: &str,
     query: &str,
+    host: &str,
     enroll: bool,
 ) -> Result<String, crate::Refusal> {
     let presented = crate::presented_token(head).map(|t| crate::sha256_hex(t.as_bytes()));
@@ -706,7 +707,23 @@ fn lead(
         let (name, code) = crate::groups::leader_enroll(ctx, &leader, &group).map_err(refuse)?;
         ctx.apply(true).map_err(fail)?;
         eprintln!("vp serve: group leader {leader} enrolled {name} in group {group} from {peer}");
-        let install = install_line(&vp_machine::run::broker_url(), &code);
+        let broker = match std::env::var("VP_BROKER") {
+            Ok(b) if !b.is_empty() => b,
+            _ if !host.is_empty()
+                && host
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".:-[]".contains(c)) =>
+            {
+                let scheme = if tls_config().ok().flatten().is_some() {
+                    "https"
+                } else {
+                    "http"
+                };
+                format!("{scheme}://{host}")
+            }
+            _ => vp_machine::run::broker_url(),
+        };
+        let install = install_line(&broker, &code);
         return Ok(format!(
             "machine\t{name}\ncode\t{code}\ninstall\t{install}\n"
         ));

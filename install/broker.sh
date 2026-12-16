@@ -275,7 +275,7 @@ case "$1" in restart)
   exec /usr/local/bin/vp check ;;
 esac
 case "$1" in run | up | enroll | list) [ "$(id -un)" = vp ] || exec env VP_STATE=/var/lib/vp VP_BROKER=http://127.0.0.1:9094 VP_PROXY=http://127.0.0.1:8080 VP_CA=/etc/vp/ca.crt /usr/local/lib/vp/vp "$@" ;; esac
-[ "$(id -un)" = vp ] || exec sudo sh -c 'set -a; . /etc/vp/broker.env; set +a; export HOME=/var/lib/vp; exec sudo --preserve-env=HOME,OP_SERVICE_ACCOUNT_TOKEN,VP_OP_VAULT,VP_OP,BWS_ACCESS_TOKEN,VP_BWS_PROJECT,BWS_SERVER_URL,VP_BWS,VAULT_ADDR,VAULT_TOKEN,VP_VAULT_MOUNT,VAULT_NAMESPACE,VAULT_CACERT,VP_AWS_SM_REGION,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,VP_AWS -u vp /usr/local/bin/vp "$@"' vp "$@"
+[ "$(id -un)" = vp ] || exec sudo sh -c 'set -a; . /etc/vp/broker.env; set +a; export HOME=/var/lib/vp; exec sudo --preserve-env=HOME,OP_SERVICE_ACCOUNT_TOKEN,VP_OP_VAULT,VP_OP,BWS_ACCESS_TOKEN,VP_BWS_PROJECT,BWS_SERVER_URL,VP_BWS,VAULT_ADDR,VAULT_TOKEN,VP_VAULT_MOUNT,VAULT_NAMESPACE,VAULT_CACERT,VP_AWS_SM_REGION,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN,AWS_REGION,AWS_ENDPOINT_URL_SECRETS_MANAGER,VP_AWS -u vp /usr/local/bin/vp "$@"' vp "$@"
 export VP_STATE=/var/lib/vp VP_BASE=/etc/vp/iron-proxy.base.yaml VP_BROKER=@SCHEME@://@ADDR@
 export VP_UI_URL=@UI_URL@
 exec /usr/local/lib/vp/vp "$@"

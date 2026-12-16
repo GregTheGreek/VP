@@ -61,11 +61,13 @@ $vp group add ci smoke-grp-three >/dev/null
 check "group leader: a machine that isn't the group's leader enrolls nothing" "1 0" \
   "$(lead enroll ci | grep -c 'is not the leader of group ci') $($vp machine list | grep -c '^smoke-lead-ci-')"
 $vp group leader ci --machine smoke-lead --max 2 >/dev/null
-one=$(lead enroll ci)
+one=$(VP_BROKER=http://localhost:9094 lead enroll ci)
 code=$(awk -F'\t' '$1 == "code" {print $2}' <<<"$one")
 led_tok=$(curl -s -X POST -H "Authorization: Bearer $code" http://127.0.0.1:9094/v1/enroll | awk -F'\t' '$1 == "token" {print $2}')
 check "group leader: enrolls a machine that holds the group, with its own one-time code and token" "smoke-lead-ci-1 vpe vpm 1" \
   "$(awk -F'\t' '$1 == "machine" {print $2}' <<<"$one") ${code:0:3} ${led_tok:0:3} $(led_grants smoke-lead-ci-1)"
+check "group leader: the install line it prints names the broker as the leader reached it" "1" \
+  "$(grep -c "Bearer $code' http://localhost:9094/v1/install | sh" <<<"$one")"
 check "group leader: the enrolled machine's placeholder is swapped" "1" \
   "$(VP_TOKEN=$led_tok VP_TOKEN_FILE=/nonexistent ../target/release/vp-machine list --json 2>/dev/null | jq '[.granted[]? | select(.status == "active" and .var == "SMOKE_GRP_THREE")] | length')"
 lead enroll ci >/dev/null
