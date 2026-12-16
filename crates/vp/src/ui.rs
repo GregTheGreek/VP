@@ -422,12 +422,16 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
         .map(|a| crate::ask::json(a, &grants_all, now, true))
         .collect();
     let holds = crate::groups::holds(ctx)?;
+    let (leaders, led) = (crate::groups::leaders(ctx)?, crate::groups::led(ctx)?);
+    let machines_all = ctx.machines()?;
+    let names: Vec<&str> = machines_all.iter().map(|m| m.name.as_str()).collect();
     let groups: Vec<String> = crate::groups::groups(ctx)?
         .iter()
         .map(|g| {
             let list = |v: Vec<&str>| v.iter().map(|s| js(s)).collect::<Vec<_>>().join(",");
+            let leader = leaders.iter().find(|l| l.group == g.name);
             format!(
-                "{{\"name\":{},\"follow\":{},\"members\":[{}],\"holders\":[{}]}}",
+                "{{\"name\":{},\"follow\":{},\"members\":[{}],\"holders\":[{}],\"leader\":{},\"max\":{},\"led\":[{}]}}",
                 js(&g.name),
                 g.follow,
                 list(g.members.iter().map(String::as_str).collect()),
@@ -436,6 +440,14 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
                         .iter()
                         .filter(|h| h.group == g.name && h.live(now))
                         .map(|h| h.machine.as_str())
+                        .collect()
+                ),
+                leader.map_or("null".into(), |l| js(&l.machine)),
+                leader.map_or(0, |l| l.max),
+                list(
+                    led.iter()
+                        .filter(|r| r[0] == g.name && names.contains(&r[2].as_str()))
+                        .map(|r| r[2].as_str())
                         .collect()
                 )
             )

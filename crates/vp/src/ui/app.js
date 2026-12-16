@@ -351,6 +351,14 @@ function sortHeader(col, label) {
       render();
     } }, label, el('span', { class: 'sort-mark', 'aria-hidden': 'true' }, sort === 'ascending' ? '▲' : sort === 'descending' ? '▼' : '↕')));
 }
+const ledGroups = (name) => (state.groups || []).filter((g) => g.leader === name);
+const enrolledBy = (name) => (state.groups || []).find((g) => g.led.includes(name));
+function leaderNote(m) {
+  const leads = ledGroups(m.name);
+  if (leads.length) return leads.map((g) => `leads ${g.name}: ${g.led.length} of ${g.max}`).join(' · ');
+  const by = enrolledBy(m.name);
+  return by ? `enrolled by ${by.leader} for ${by.name}` : '';
+}
 function machinesView() {
   const holds = (m) => active().filter((g) => g.machine === m.name);
   const ms = sortMachines(state.machines, (m) => holds(m).length, view.machineSort);
@@ -358,7 +366,8 @@ function machinesView() {
     const gs = holds(m);
     const s = seen(m);
     return el('div', { class: 'row', role: 'row' },
-      el('span', { class: 'name', role: 'cell' }, dot(s ? s[0] : null), el('a', { href: '#/machine/' + encodeURIComponent(m.name) }, m.name)),
+      el('span', { class: 'name', role: 'cell' }, dot(s ? s[0] : null), el('a', { href: '#/machine/' + encodeURIComponent(m.name) }, m.name),
+        leaderNote(m) ? el('span', { class: 'muted small leader-note', 'data-leader': m.name }, leaderNote(m)) : null),
       el('span', { class: 'c-ip mono muted', role: 'cell' }, m.ips.join(', ')),
       el('span', { class: 'c-holds chips', role: 'cell' }, gs.length ? gs.map(grantChip) : el('span', { class: 'muted' }, 'No secrets')),
       el('span', { class: 'c-seen muted small', role: 'cell' }, s ? s[1] : ''),
@@ -509,11 +518,22 @@ function machineView() {
         el('button', { type: 'button', 'data-key': 'cancel-revoke', onclick: () => { view.revoking = null; render(); } }, 'Cancel')));
   };
   const recent = audit.rows.filter((x) => x.machine === m.name).slice(0, 6);
+  const by = enrolledBy(m.name);
+  const leads = ledGroups(m.name).map((g) => [
+    el('div', { class: 'bar' }, el('h2', { class: 'grow' }, `Leads group ${g.name}`),
+      el('span', { class: 'muted small' }, `${g.led.length} of ${g.max} machines at once`)),
+    el('div', { class: 'list', 'data-leads': g.name },
+      el('p', { class: 'muted small row' }, `With its own token, ${m.name} enrolls machines that hold ${g.name} (vp group enroll ${g.name}) and removes the ones it enrolled. It can't change the group. On the broker, vp group leader ${g.name} off stops it; the machines below keep working until you remove them.`),
+      g.led.length ? g.led.map((n) => { const x = state.machines.find((y) => y.name === n); const ss = x ? seen(x) : null;
+        return el('div', { class: 'row item' }, el('span', { class: 'name' }, dot(ss ? ss[0] : null), el('a', { href: '#/machine/' + encodeURIComponent(n) }, n)), el('span', { class: 'muted small' }, ss ? ss[1] : 'no request yet')); })
+        : el('p', { class: 'empty' }, 'No machines enrolled right now.'))]).flat();
   return [
     back,
     el('div', { class: 'title' },
       el('div', { class: 'bar' }, dot(s ? s[0] : null), el('h1', {}, m.name)),
-      el('span', { class: 'muted' }, el('span', { class: 'mono' }, m.ips.join(', ')), s ? ' · ' + s[1] : '')),
+      el('span', { class: 'muted' }, el('span', { class: 'mono' }, m.ips.join(', ')), s ? ' · ' + s[1] : '',
+        by ? [' · enrolled by ', el('a', { href: '#/machine/' + encodeURIComponent(by.leader) }, by.leader), ` for group ${by.name}`] : '')),
+    ...leads,
     el('div', { class: 'bar' }, el('h2', { class: 'grow' }, 'Secrets on this machine'),
       el('button', { type: 'button', class: 'primary', 'data-key': 'grant-m', onclick: () => openSheet({ machine: m.name }) }, 'Grant a secret')),
     el('div', { class: 'list' }, pickHead,

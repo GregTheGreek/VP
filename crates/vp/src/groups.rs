@@ -387,7 +387,7 @@ pub struct Leader {
     pub max: u64,
 }
 
-fn leaders(ctx: &Ctx) -> Res<Vec<Leader>> {
+pub fn leaders(ctx: &Ctx) -> Res<Vec<Leader>> {
     ctx.read_rows(LEADERS)?
         .into_iter()
         .map(|r| match r.as_slice() {
@@ -409,7 +409,7 @@ fn save_leaders(ctx: &Ctx, all: &[Leader]) -> Res<()> {
     write_private(&ctx.state.join(LEADERS), &body)
 }
 
-fn led(ctx: &Ctx) -> Res<Vec<[String; 3]>> {
+pub fn led(ctx: &Ctx) -> Res<Vec<[String; 3]>> {
     ctx.read_rows(LED)?
         .into_iter()
         .map(|r| match r.as_slice() {

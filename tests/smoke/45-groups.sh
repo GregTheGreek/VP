@@ -69,6 +69,8 @@ check "group leader: enrolls a machine that holds the group, with its own one-ti
 check "group leader: the enrolled machine's placeholder is swapped" "1" \
   "$(VP_TOKEN=$led_tok VP_TOKEN_FILE=/nonexistent ../target/release/vp-machine list --json 2>/dev/null | jq '[.granted[]? | select(.status == "active" and .var == "SMOKE_GRP_THREE")] | length')"
 lead enroll ci >/dev/null
+check "ui: the owner page shows the group's leader, its cap and the machines it enrolled" "smoke-lead 2 smoke-lead-ci-1,smoke-lead-ci-2" \
+  "$(uapi $ui/api/state | jq -r '.groups[] | select(.name == "ci") | "\(.leader) \(.max) \(.led | join(","))"')"
 check "group leader: --max caps its machines at once" "1 2" \
   "$(lead enroll ci | grep -c 'its limit') $($vp machine list | grep -c '^smoke-lead-ci-')"
 check "group leader: removes only machines it enrolled" "1 1 1" \
