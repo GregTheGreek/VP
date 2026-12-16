@@ -4,9 +4,15 @@ Each release names its version (`vp version` on the broker and on every machine)
 
 **What stays compatible:** the broker's state (`/var/lib/vp`, `/etc/vp/broker.env`), backups, machine tokens and the machine protocol keep working across upgrades; a broker upgrade never needs machines re-enrolled. A machine running an older client keeps working with a newer broker until you re-run its install line. Anything that breaks this gets a **Breaking** entry with the steps to take. Downgrading is not supported.
 
-## Unreleased
+## 0.2.0, 2026-12-16
 
+- **A shorter install line.** `curl -fsSL https://vp.gregthegreek.com/install | sh` redirects to `install/get.sh` on `main` and installs the same signed release as the GitHub line, which keeps working.
 - The setup page has three steps: your keys, the network and pairing a machine. Its "First request" step is gone; grant keys from the owner page.
+- **Pair a machine from the setup page.** On a tailnet, the page lists the Linux and macOS machines the broker sees, so you pick one instead of typing its address, then shows the steps to run on it: the pairing line, the one-time code and what the installer prints when it is done. A code that expired gets a new one.
+- **Secret groups.** `vp group add dev SECRET...` (or `--from` a vault, project, mount or region) names a group of secrets, and `vp grant @dev --machine M`, `--grant @dev` on `vp machine add` and `vp machine key`, and Groups in the owner page's grant sheet hand them all to a machine in one step. A secret added later asks you before it reaches any machine that holds the group, unless the group follows (`vp group follow`). A secret taken out of the group loses the grants it gave through it; direct grants stay.
+- **Group leaders.** `vp group leader dev --machine ci-runner --max 20` lets a machine, such as a CI runner, enroll new machines that hold the group with `vp group enroll dev` and remove them with `vp group remove NAME`, using its own token, with at most 20 at once. It can't change the group or touch other machines. `vp group leader dev off` stops it. The owner page shows each leader, the machines it enrolled and a Remove button for each.
+- **Grant a password-manager item at once.** The owner page lists the fields of one item under its title, and "All of ITEM" grants every field in one step, each as its own variable and still revocable alone. `vp grant` takes several secrets. Without `--host` or a preset, the host comes from the item's website. A field named like a cookie or session is sent in the `Cookie` header, so a website login can be granted as its session cookie.
+- **Move to another 1Password vault or password manager from the owner page.** `vp store switch op --vault NAME` moves every secret and OAuth item into the new vault and saves it as `VP_OP_VAULT`; the Broker tab previews and runs the same move, also to another connected password manager.
 - **A Mac broker behind the application firewall answers.** With the firewall on and "Automatically allow downloaded signed software" off, machines connected to port 9094 and then waited forever, and restarting didn't help. The installer now allows the broker's programs in the firewall on every run and warns when a port accepts connections but never answers. Run the install line again to fix a broker installed before. It also gives unsigned builds their own signing identifiers, so the firewall rule for the proxy no longer covers every unsigned Go program.
 - `vp check` fails when the machine endpoint or the proxy accepts connections but never answers, and says how to allow them in the macOS firewall. It used to pass because the TCP connection worked.
 - On the broker, `vp --help` no longer asks for sudo. On a Mac, `vp check`, `vp version` and `vp update status` run without a password, so they work from scripts and agents with no terminal.
@@ -18,6 +24,9 @@ Each release names its version (`vp version` on the broker and on every machine)
 - On the broker, `vp op list`, `vp store list`, `vp store switch` and `vp check` see the password manager the installer set: the `vp` command now loads the store settings from `broker.env`. They used to say 1Password was not connected.
 - `vp check` checks each connected password manager and says what fails, such as its command-line tool missing. Installing the tool later needs no restart: the broker tries again within a minute.
 - The hint `sudo launchctl kickstart -k system/vp.proxy system/vp.serve` restarted only the proxy. VP now says `vp restart`.
+- The setup page connects Bitwarden Secrets Manager when its optional server URL is left empty.
+- On the broker, the `vp` command passes `AWS_SESSION_TOKEN`, `AWS_REGION` and `AWS_ENDPOINT_URL_SECRETS_MANAGER` from `broker.env` to AWS Secrets Manager.
+- `vp try move` rolls back the broker's restore when the ssh session drops.
 
 ## 0.1.0, 2026-12-09
 
