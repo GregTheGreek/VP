@@ -31,7 +31,7 @@ cat >"$tmp/req.sh" <<'EOF'
 req() {
   local out
   for _ in 1 2 3 4; do
-    out=$(curl -s -m 30 ${3:+--interface "$3"} --cacert "$1" -x http://127.0.0.1:8080 -X POST \
+    out=$(curl -s -m 30 ${3:+--interface "$3"} ${4:+--proxy-user "vp:$4"} --cacert "$1" -x http://127.0.0.1:8080 -X POST \
       -H "Authorization: Bearer $2" -w '\n%{http_code}' https://httpbin.org/anything/openai/v1/chat)
     [[ ${out##*$'\n'} == 429 ]] || break
     sleep 3
@@ -49,14 +49,16 @@ cp .state/ca/ca.crt "$tmp/ca.crt"
 
 real=$(cat .state/vault/mock-openai-key)
 $vp machine add bk-other 127.0.0.2 >/dev/null
+$vp machine token bk-other --write "$tmp/bk-other.token" >/dev/null
+tok_other=$(cat "$tmp/bk-other.token") tok_local=$(cat .state/machine-token)
 grant() { $vp grant mock-openai-key --host httpbin.org --path '/anything/openai/*' "$@" 2>/dev/null | cut -d= -f2; }
 ph_bound=$(grant --machine bk-other)
 ph_rev=$(grant --machine local)
-check "old broker: bound placeholder swapped from its machine" "200 Bearer $real" "$(req "$tmp/ca.crt" "$ph_bound" 127.0.0.2)"
-check "old broker: bound placeholder rejected from another machine" "403 credential_wrong_machine" "$(req "$tmp/ca.crt" "$ph_bound")"
-req "$tmp/ca.crt" "$ph_rev" >/dev/null
+check "old broker: bound placeholder swapped from its machine, which sees only its placeholder echoed back" "200 Bearer $ph_bound" "$(req "$tmp/ca.crt" "$ph_bound" 127.0.0.2 "$tok_other")"
+check "old broker: bound placeholder rejected from another machine" "403 credential_wrong_machine" "$(req "$tmp/ca.crt" "$ph_bound" "" "$tok_local")"
+req "$tmp/ca.crt" "$ph_rev" "" "$tok_local" >/dev/null
 $vp revoke "$ph_rev" >/dev/null
-check "old broker: revoked placeholder fails loudly" "403 credential_revoked" "$(req "$tmp/ca.crt" "$ph_rev")"
+check "old broker: revoked placeholder fails loudly" "403 credential_revoked" "$(req "$tmp/ca.crt" "$ph_rev" "" "$tok_local")"
 sleep 1
 $vp list | cut -f1-9 >"$tmp/list"
 $vp list | awk -F'\t' '$2 == "bk-other" || $8 == "revoked" {print $1, $8}' >"$tmp/status"
@@ -96,10 +98,10 @@ nreq() { on $vm "source /tmp/req.sh; req /tmp/ca.crt $*"; }
 check "new broker: same grants" "" "$(diff "$tmp/list" <(nvp list | cut -f1-9))"
 check "new broker: same grant statuses" "$(cat "$tmp/status")" "$(nvp list | awk -F'\t' '$2 == "bk-other" || $8 == "revoked" {print $1, $8}')"
 check "new broker: same vault value" "$real" "$(on $vm "cat ~/vp/tests/.state/vault/mock-openai-key")"
-check "new broker: a machine's existing CA certificate still trusts it" "200 Bearer $real" "$(nreq ph_fixture_openai_7f3a9c4e8b21d605)"
-check "new broker: bound placeholder swapped from its machine" "200 Bearer $real" "$(nreq "$ph_bound" 127.0.0.2)"
-check "new broker: bound placeholder rejected from another machine" "403 credential_wrong_machine" "$(nreq "$ph_bound")"
-check "new broker: revoked placeholder still fails loudly" "403 credential_revoked" "$(nreq "$ph_rev")"
+check "new broker: a machine's existing CA certificate still trusts it" "200 Bearer ph_fixture_openai_7f3a9c4e8b21d605" "$(nreq ph_fixture_openai_7f3a9c4e8b21d605 "''" "\$(cat ~/vp/tests/.state/machine-token)")"
+check "new broker: bound placeholder swapped from its machine, which sees only its placeholder echoed back" "200 Bearer $ph_bound" "$(nreq "$ph_bound" 127.0.0.2 "$tok_other")"
+check "new broker: bound placeholder rejected from another machine" "403 credential_wrong_machine" "$(nreq "$ph_bound" "''" "\$(cat ~/vp/tests/.state/machine-token)")"
+check "new broker: revoked placeholder still fails loudly" "403 credential_revoked" "$(nreq "$ph_rev" "''" "\$(cat ~/vp/tests/.state/machine-token)")"
 sleep 1
 for g in bound rev; do
   ph=ph_$g

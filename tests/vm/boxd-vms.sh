@@ -67,3 +67,20 @@ vm_ip() {
   echo "$1 has no WireGuard address" >&2
   return 1
 }
+
+mock_aws_sm() {
+  local m=$1
+  shift
+  boxd machine exec "$m" -- bash -c "command -v aws >/dev/null || { cd /tmp && curl -fsSL -o awscli.zip https://awscli.amazonaws.com/awscli-exe-linux-\$(uname -m).zip &&
+      unzip -qo awscli.zip && sudo ./aws/install >/dev/null || echo 'installing the AWS CLI failed'; }
+    . ~/vp/tests/fakes/mock-aws-sm.env
+    unset VP_AWS
+    systemctl is-active --quiet vp-test-aws-sm || { sudo mkdir -p /opt/aws-sm && sudo cp ~/vp/tests/fakes/mock-aws-sm.py /opt/aws-sm/ &&
+      printf '%s\n' '[Service]' 'Environment=FAKE_AWS_SM_STORE=/opt/aws-sm' 'ExecStart=/usr/bin/python3 /opt/aws-sm/mock-aws-sm.py 18790' '[Install]' 'WantedBy=multi-user.target' |
+        sudo tee /etc/systemd/system/vp-test-aws-sm.service >/dev/null && sudo systemctl daemon-reload && sudo systemctl enable --now vp-test-aws-sm 2>&1 | grep -v Created; }
+    sudo grep -q '^AWS_ENDPOINT_URL_SECRETS_MANAGER=' /etc/vp/broker.env || printf '%s\n' AWS_ENDPOINT_URL_SECRETS_MANAGER=\$AWS_ENDPOINT_URL_SECRETS_MANAGER \
+      AWS_ACCESS_KEY_ID=\$AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY=\$AWS_SECRET_ACCESS_KEY AWS_REGION=\$AWS_REGION VP_AWS_SM_REGION=\$VP_AWS_SM_REGION | sudo tee -a /etc/vp/broker.env >/dev/null
+    for _ in \$(seq 20); do aws secretsmanager list-secrets >/dev/null 2>&1 && break; sleep 0.5; done
+    for kv in $*; do aws secretsmanager create-secret --name fixture/\${kv%%=*} --secret-string \${kv#*=} >/dev/null 2>&1 || echo \"creating fixture/\${kv%%=*} in mock-aws-sm failed\"; done
+    vp restart >/dev/null 2>&1 || echo 'vp restart failed'" 2>&1
+}

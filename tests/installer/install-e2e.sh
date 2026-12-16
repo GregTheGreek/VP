@@ -103,7 +103,7 @@ check "builds: anything else is 404" "404 404" \
 check "broker: runs its own full build, not the machine client" "$(sha256sum "$tmp/dist/vp-broker-linux-x86_64" | cut -d' ' -f1) 0" \
   "$(on $broker "sha256sum /usr/local/lib/vp/vp" | cut -d' ' -f1) $(grep -c vp-broker <<<"$sums")"
 check "broker: the licence and third-party notices ship with it, readable" "644 644 1 1" \
-  "$(on $broker "stat -c %a /usr/local/lib/vp/LICENSE /usr/local/lib/vp/THIRD_PARTY_NOTICES | paste -sd' ' -; grep -c 'Beta Evaluation Licence' /usr/local/lib/vp/LICENSE; grep -c '^iron-proxy v' /usr/local/lib/vp/THIRD_PARTY_NOTICES" | paste -sd' ' -)"
+  "$(on $broker "stat -c %a /usr/local/lib/vp/LICENSE /usr/local/lib/vp/THIRD_PARTY_NOTICES | paste -sd' ' -; grep -c '^ *Apache License$' /usr/local/lib/vp/LICENSE; grep -c '^iron-proxy v' /usr/local/lib/vp/THIRD_PARTY_NOTICES" | paste -sd' ' -)"
 check "broker: serves machines only the client" "0" "$(on $broker "ls /usr/local/lib/vp/dist | grep -c broker")"
 has "machine: the client refuses owner commands" "grant: not a command on this machine" "$(on $a "vp grant x --machine y --provider aws 2>&1")"
 check "machine: the client's help names no owner command or provider" "0" \
@@ -135,10 +135,9 @@ machine_in() {
 machine_in linux-x86_64 centos:7
 machine_in linux-aarch64 --platform linux/arm64 curlimages/curl
 
-on $broker "for s in openai anthropic script; do sudo -u vp sh -c \"umask 077; printf 'MOCK-\$s-%s' \\\$(openssl rand -hex 8) >/var/lib/vp/vault/mock-\$s\";
-  vp secret add mock-\$s file:/var/lib/vp/vault/mock-\$s; done" | sed 's/^/  | /'
-real() { on $broker "sudo cat /var/lib/vp/vault/mock-$1"; }
-real_script=$(real script) real_openai=$(real openai) real_anthropic=$(real anthropic)
+real_script=MOCK-script-$(openssl rand -hex 8) real_openai=MOCK-openai-$(openssl rand -hex 8) real_anthropic=MOCK-anthropic-$(openssl rand -hex 8)
+mock_aws_sm $broker mock-script=$real_script mock-openai=$real_openai mock-anthropic=$real_anthropic | sed 's/^/  | /'
+on $broker "for s in openai anthropic script; do vp secret add mock-\$s aws:fixture/mock-\$s; done" | sed 's/^/  | /'
 ph() { on $broker "vp grant $*" | grep -m1 -oE 'ph_[A-Za-z0-9_]+'; }
 p_script=$(ph mock-script --machine $a --var API_TOKEN --host httpbin.org --path "'/anything/*'")
 p_claude=$(ph mock-anthropic --machine $a --provider anthropic)
@@ -210,6 +209,7 @@ sleep 10
 ip_of $broker >/dev/null
 for _ in $(seq 30); do [[ "$(on $broker "systemctl is-active vp-proxy vp" | paste -sd' ')" == "active active" ]] && break; sleep 2; done
 check "reboot: services active again" "active active" "$(on $broker "systemctl is-active vp-proxy vp" | paste -sd' ')"
+for _ in $(seq 30); do [[ $(on $a "curl -s -m 3 -o /dev/null -w '%{http_code}' http://$bip:9094/") == 404 ]] && break; sleep 2; done
 check "reboot: the script's swap still works" "Bearer <placeholder> swapped" "$(demo "$p_script")"
 on $broker "vp revoke $p_script" >/dev/null
 check "revoke: the script now fails loudly" "credential_revoked" \
@@ -223,7 +223,7 @@ p_tok=$(ph mock-script --machine $a --var TOK_TOKEN --host httpbin.org --path "'
 proxied() {
   local m=tok-$(openssl rand -hex 4) r
   r=$(on "$1" "curl -s --cacert /etc/vp/ca.crt -x 'http://${2:+$2@}$bip:8080' -H 'Authorization: Bearer $3' https://httpbin.org/anything/$m" |
-    python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("error") or d["headers"]["Authorization"].replace(sys.argv[1], "<placeholder>"))' "$3" 2>&1)
+    sudo python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("error") or d["headers"]["Authorization"].replace(sys.argv[1], "<placeholder>"))' "$3" 2>&1)
   [[ $r == Bearer* ]] && r="$r $(swapped_row "$3" $m)"
   echo "$r"
 }
@@ -253,7 +253,7 @@ check "re-enroll: a new grant works through vp run" "Bearer <placeholder> swappe
 check "re-enroll: and not with the old token" "credential_no_client_credential" "$(proxied $a "vp:$tok" "$p_tok")"
 on $broker "vp machine rm $a" >/dev/null
 has "machine rm: the broker no longer knows the token" "not a registered machine" "$(on $a "vp run -- true 2>&1")"
-check "machine rm: its placeholder is rejected" "credential_wrong_machine" "$(proxied $a "vp:$tok2" "$p_tok")"
+check "machine rm: its placeholder is rejected, its grants revoked with it" "credential_revoked" "$(proxied $a "vp:$tok2" "$p_tok")"
 
 [[ $fail == 0 ]] || { echo; echo "broker logs:"; on $broker "sudo tail -5 /var/lib/vp/vp.log; sudo tail -3 /var/lib/vp/audit.log"; echo "claude:"; tail -5 <<<"$claude"; echo "codex:"; tail -8 <<<"$codex"; }
 exit $fail
