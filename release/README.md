@@ -5,8 +5,7 @@ How code goes from `main` to a release that the install line serves: the tag, th
 ## A release, in order
 
 1. `release/tag-release.sh vX.Y.Z` on up-to-date `main`. It tags HEAD and pushes the tag.
-2. Approve the `publish` job when the release workflow asks.
-3. `release/sign-release.sh vX.Y.Z` when the workflow has staged the draft. It asks for one touch of the release YubiKey and publishes.
+2. `release/sign-release.sh vX.Y.Z` when the workflow has staged the draft. It asks for one touch of the release YubiKey and publishes.
 
 Nothing is prepared or committed before a release. Set the version in `Cargo.toml` and write the changelog entry in an ordinary change first.
 
@@ -29,7 +28,7 @@ Pushing a `vX.Y.Z` tag starts `.github/workflows/release.yml`, on GitHub-hosted 
 
 **What protects a release.** No signing key is stored in GitHub: the release keys are the YubiKeys, and each signature needs a touch. These settings back that up:
 
-- Environment `release`: the maintainer as its only required reviewer, and deployment limited to `v*` tags. It holds the Apple signing secrets and gates the job that may write a release.
+- Environment `release`: deployment limited to `v*` tags, with no required reviewer, because only the maintainer can push such a tag and a staged draft serves nobody until it is signed. It holds the Apple signing secrets and gates the job that may write a release.
 - A tag ruleset on `v*`: only the maintainer may create, update or delete those tags.
 - A branch ruleset on `main`: no force pushes or deletions.
 - Actions settings: workflows from fork pull requests need approval, and the default `GITHUB_TOKEN` is read-only.
