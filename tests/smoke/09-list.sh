@@ -13,7 +13,7 @@ check "vp list --json: a preset grant names its provider, rules and expiry time"
   "anthropic api.anthropic.com GET or POST on /v1/messages and below or /v1/models and below or /v1/complete; or GET on /api/claude_code/settings or /api/claude_code/policy_limits 59" \
   "$(away list --json | jq -r --arg id "$id" '.granted[] | select(.grant_id == $id) | "\(.provider) \(.host) \(.allowed) \((.expires_at - now) / 60 | floor)"')"
 ended_before=$(away list | sed -n '/^Ended/,/^$/p' | grep -c ANTHROPIC_API_KEY)
-check "vp list: readable, with the provider" "1" "$(away list | sed '/^Ended/,$d' | grep -c "ANTHROPIC_API_KEY  *mock-anthropic-key  *anthropic: api.anthropic.com  *GET or POST on /v1/messages and below")"
+check "vp list: readable, with the provider" "1" "$(away list | sed '/^Ended/,$d' | grep -c "ANTHROPIC_API_KEY  *mock-anthropic-key  *anthropic: api.anthropic.com  *[^ ].*  GET or POST on /v1/messages and below")"
 $vp revoke "$ph" >/dev/null
 check "vp list: a revoked grant shows as ended, and its secret as one to ask for" "revoked|$((ended_before + 1))|secret $VP_UI_URL/grant?machine=local&secret=mock-anthropic-key" \
   "$(away list --json | jq -r --arg id "$id" '.granted[] | select(.grant_id == $id) | .status')|$(away list | sed -n '/^Ended/,/^$/p' | grep -c ANTHROPIC_API_KEY)|$(away list --json | jq -r '.available[] | select(.name == "mock-anthropic-key") | "\(.kind) \(.grant_link)"')"

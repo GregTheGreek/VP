@@ -67,7 +67,7 @@ ph=$($vp grant mock-openai-key --machine local --host httpbin.org --path '/anyth
 check "paths: a glob before /* matches one segment, then anything below" \
   "200 Bearer REAL|200 Bearer REAL|403 credential_outside_rules|403 credential_outside_rules|403 credential_outside_rules" \
   "$(direct "$ph" https://httpbin.org/anything/a/sub)|$(direct "$ph" https://httpbin.org/anything/a/sub/x/y)|$(direct "$ph" https://httpbin.org/anything/a/b/sub/x)|$(direct "$ph" https://httpbin.org/anything/a/subx)|$(direct "$ph" https://httpbin.org/anything//sub/x)"
-check "paths: vp list says /* in plain words" "1" "$($vp list --mine 2>/dev/null | grep -c ' on /anything/\*/sub and below  .*never')"
+check "paths: vp list says /* in plain words" "1" "$($vp list --mine 2>/dev/null | grep -c '  never  .* on /anything/\*/sub and below$')"
 $vp revoke "$ph" >/dev/null
 check "paths: a backslash or ; in the path never matches" "403 credential_outside_rules|403 credential_outside_rules|403 credential_outside_rules|403 credential_outside_rules" \
   "$(direct ph_fixture_openai_7f3a9c4e8b21d605 'https://httpbin.org/anything/openai/v1%5Cx')|$(direct ph_fixture_openai_7f3a9c4e8b21d605 'https://httpbin.org/anything/openai/v1%5cadmin')|$(direct ph_fixture_openai_7f3a9c4e8b21d605 'https://httpbin.org/anything/openai/v1;x')|$(direct ph_fixture_openai_7f3a9c4e8b21d605 'https://httpbin.org/anything/openai/v1%3Bx')"

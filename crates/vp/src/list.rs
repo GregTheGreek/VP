@@ -179,8 +179,8 @@ pub(crate) fn render_machine(ctx: &Ctx, machines: &[Machine], json: bool) -> Res
             g.var.clone(),
             g.secret.clone(),
             where_(g),
-            plain_rules(g),
             expiry(g, now),
+            plain_rules(g),
         ]
     };
     let head = || {
@@ -188,8 +188,8 @@ pub(crate) fn render_machine(ctx: &Ctx, machines: &[Machine], json: bool) -> Res
             "VAR".into(),
             "SECRET".into(),
             "PROVIDER / HOST".into(),
-            "ALLOWED".into(),
             "EXPIRES".into(),
+            "ALLOWED".into(),
         ]
     };
     if active.is_empty() {
