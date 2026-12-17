@@ -27,6 +27,12 @@ Each release names its version (`vp version` on the broker and on every machine)
 - The setup page connects Bitwarden Secrets Manager when its optional server URL is left empty.
 - On the broker, the `vp` command passes `AWS_SESSION_TOKEN`, `AWS_REGION` and `AWS_ENDPOINT_URL_SECRETS_MANAGER` from `broker.env` to AWS Secrets Manager.
 - `vp try move` rolls back the broker's restore when the ssh session drops.
+- Granting a group whose secrets the setup page imported works. A member with no preset named exactly like it now gets the preset whose name is a word of its own (`openai-api-key` gets `openai`), the rule the owner page's grant sheet already used; `--grant SECRET` on `vp machine add` and `vp machine key` does the same. When a group grant is refused, the owner page shows every member's problem, not only the first line.
+- The pairing line refuses to run on the broker itself. It used to replace the broker's `vp` command with the machine client, after which every owner command failed with "not a registered machine".
+- The proxy no longer sends `Transfer-Encoding: chunked` on a request with no body, such as a `GET` through a tunnel, which strict servers and WAFs can refuse (iron-proxy patch 0025).
+- `vp list` on a machine puts the rules last, so a long rule wraps on its own instead of spreading every row of the table over several lines.
+- The setup page's "Next: give it a key" opens the grant sheet for the paired machine, and the grant sheet opens Advanced by itself when a secret has no preset or website, so its Host field is in view.
+- Without a tailnet, the install output says how to reach the owner page from another computer (an `ssh -L` line), since it answers only on the broker.
 
 ## 0.1.0, 2026-12-09
 
