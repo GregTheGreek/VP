@@ -768,7 +768,7 @@ fn grant_from(ctx: &Ctx, body: &str) -> Resp {
     };
     let made = match made {
         Ok(r) => r,
-        Err(e) => return err(400, e.lines().next().unwrap_or("")),
+        Err(e) => return err(400, &e),
     };
     let ids: Vec<&str> = made.iter().map(|(g, _)| g.id.as_str()).collect();
     if let Err(e) = ctx.apply(true) {

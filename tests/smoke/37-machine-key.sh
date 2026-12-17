@@ -1,8 +1,11 @@
 enroll_with() { curl -s -X POST -H "Authorization: Bearer $1" -w '\n%{http_code}' http://127.0.0.1:9094/v1/enroll; }
 check "machine key: --count is required, nothing stored" "1 0" \
   "$($vp machine key --ttl 10m 2>&1 | grep -c -- '--count is required') $($vp machine key list | wc -l)"
-check "machine key: a secret no preset is named after needs its provider named" "1" \
-  "$($vp machine key --count 2 --grant mock-openai-key 2>&1 | grep -c 'no provider preset is named mock-openai-key, so name one: --grant mock-openai-key=PROVIDER')"
+check "machine key: a secret no preset matches needs its provider named" "1" \
+  "$($vp machine key --count 2 --grant mock-webhook-secret 2>&1 | grep -c 'no provider preset matches mock-webhook-secret, so name one: --grant mock-webhook-secret=PROVIDER')"
+out=$($vp machine key --count 1 --name-prefix smoke-word- --grant mock-openai-key)
+check "machine key: a secret whose name holds a provider's name gets that preset" "1" "$(grep -c 'each granted: mock-openai-key=openai' <<<"$out")"
+$vp machine key rm "$(sed -n 's/^machine key \([0-9a-f]*\):.*/\1/p' <<<"$out")" >/dev/null
 out=$($vp machine key --count 2 --ttl 10m --name-prefix smoke-sw- --grant mock-openai-key=openai)
 key=$(sed -n 's/^key: //p' <<<"$out") kid=$(sed -n 's/^machine key \([0-9a-f]*\):.*/\1/p' <<<"$out")
 check "machine key: printed once, with its limits and grants" "vpk 1 1" \

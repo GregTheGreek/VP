@@ -29,7 +29,7 @@ code { background: var(--chip); padding: 1px 6px; border-radius: 6px; word-break
 .muted { color: var(--muted); }
 .small { font-size: 12.5px; }
 .grow { flex: 1; min-width: 0; }
-.error { color: var(--bad); min-height: 1em; }
+.error { color: var(--bad); min-height: 1em; white-space: pre-line; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 :focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }
 

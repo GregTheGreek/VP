@@ -32,7 +32,8 @@ pub(crate) const USAGE: &str = "usage:
                               (with --no-tailnet: its token alone identifies it); prints a one-time
                               enrollment code (1h) that the machine trades for its own token
                               --grant SECRET[=PROVIDER] (repeatable) also grants it, with the provider
-                              preset named like the secret unless PROVIDER says otherwise;
+                              preset whose name is a word of the secret's (openai-api-key: openai)
+                              unless PROVIDER says otherwise;
                               --grant @GROUP grants the group
   vp machine key --count N [--ttl 1h] [--name-prefix swarm-] [--grant SECRET[=PROVIDER]]... [--grant-ttl D]
                               a reusable enrollment key for machines that start themselves (a swarm,

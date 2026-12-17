@@ -123,8 +123,8 @@ fn find(ctx: &Ctx, name: &str) -> Res<Group> {
 }
 
 pub fn member_var(ctx: &Ctx, secret: &str) -> String {
-    match crate::presets::find(&ctx.state, secret) {
-        Ok(p) if p.host.is_some() => p.var.to_string(),
+    match crate::presets::named_in(&ctx.state, secret) {
+        Some(p) if p.host.is_some() => p.var.to_string(),
         _ => secret.to_uppercase().replace('-', "_"),
     }
 }
@@ -137,13 +137,13 @@ fn member_flags(
     hold: &Hold,
 ) -> Res<Vec<String>> {
     let mut flags = vec!["--machine".to_string(), hold.machine.clone()];
-    match crate::presets::find(&ctx.state, secret) {
-        Ok(p) if p.host.is_some() => flags.extend(["--provider".into(), secret.into()]),
+    match crate::presets::named_in(&ctx.state, secret) {
+        Some(p) if p.host.is_some() => flags.extend(["--provider".into(), p.name.into()]),
         _ => match crate::item_website(known, secret, seen) {
             Some(host) => flags.extend(["--host".into(), host]),
             None => {
                 return Err(format!(
-                    "no host: no provider preset is named {secret} and its item names no website; grant it on its own with vp grant {secret} --machine {} --host HOST",
+                    "no host: no provider preset matches {secret} and its item names no website; grant it on its own with vp grant {secret} --machine {} --host HOST",
                     hold.machine
                 ));
             }

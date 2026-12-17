@@ -769,6 +769,20 @@ pub fn find(state: &Path, name: &str) -> Res<&'static Preset> {
     ))
 }
 
+pub fn named_in(state: &Path, secret: &str) -> Option<&'static Preset> {
+    if let Ok(p) = find(state, secret) {
+        return Some(p);
+    }
+    let lower = secret.to_ascii_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+    PRESETS
+        .iter()
+        .map(|p| p.name.to_string())
+        .chain(saved(state).into_iter().map(|s| s.name))
+        .find(|n| words.contains(&n.as_str()))
+        .and_then(|n| find(state, &n).ok())
+}
+
 pub const SAVED: &str = "presets";
 
 pub struct Saved {

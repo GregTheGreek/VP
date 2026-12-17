@@ -67,7 +67,13 @@ pub fn grant_spec(ctx: &Ctx, spec: &str) -> Res<String> {
     if spec.starts_with('@') {
         return crate::groups::check(ctx, spec).map_err(|e| format!("--grant {spec}: {e}"));
     }
-    let (secret, provider) = spec.split_once('=').unwrap_or((spec, spec));
+    let (secret, provider) = match spec.split_once('=') {
+        Some(pair) => pair,
+        None => (
+            spec,
+            presets::named_in(&ctx.state, spec).map_or(spec, |p| p.name),
+        ),
+    };
     if !ctx.secrets()?.iter().any(|s| s.name == secret) {
         return Err(format!(
             "--grant {spec}: unknown secret {secret}; add it with `vp secret add {secret} REF`, a reference into your password manager"
@@ -75,7 +81,7 @@ pub fn grant_spec(ctx: &Ctx, spec: &str) -> Res<String> {
     }
     let preset = presets::find(&ctx.state, provider).map_err(|e| match spec.contains('=') {
         true => format!("--grant {spec}: {e}"),
-        false => format!("--grant {spec}: no provider preset is named {secret}, so name one: --grant {secret}=PROVIDER (`vp providers` lists them)"),
+        false => format!("--grant {spec}: no provider preset matches {secret}, so name one: --grant {secret}=PROVIDER (`vp providers` lists them)"),
     })?;
     if preset.host.is_none() {
         return Err(format!(

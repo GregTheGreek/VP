@@ -38,6 +38,15 @@ out=$($vp grant @ops --machine smoke-grp 2>&1)
 check "group grant: all or nothing, naming the member with no host" "1 1 $before" \
   "$(grep -c 'nothing granted to smoke-grp' <<<"$out") $(grep -c 'smoke-grp-nohost: no host' <<<"$out") $($vp list | awk -F'\t' '$8 !~ /^(revoked|expired)$/' | wc -l)"
 
+$vp group add apis mock-openai-key mock-github-token >/dev/null
+out=$($vp grant @apis --machine smoke-grp 2>&1)
+check "group grant: members named like the setup page names imported keys go to the provider their name holds" "1 1" \
+  "$(grep -c 'secret mock-openai-key as OPENAI_API_KEY for api.openai.com' <<<"$out") $(grep -c 'secret mock-github-token as GITHUB_TOKEN for api.github.com' <<<"$out")"
+$vp revoke @apis --machine smoke-grp >/dev/null 2>&1
+$vp group delete apis >/dev/null
+check "ui group grant: a refused group grant names every member's problem" "2" \
+  "$(uapi -d 'group=ops&machine=smoke-grp' $ui/api/grant | jq -r .error | grep -cE 'nothing granted to smoke-grp|smoke-grp-nohost: no host')"
+
 $vp grant smoke-grp-two --machine smoke-grp >/dev/null 2>&1
 $vp group rm dev smoke-grp-one smoke-grp-two >/dev/null
 check "group rm: revokes grants made through the group; a direct grant stays" "0 1" "$(active SMOKE_GRP_ONE) $(active SMOKE_GRP_TWO)"
