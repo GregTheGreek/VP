@@ -2,6 +2,9 @@ check "vp list: on the broker, the owner's view, and it says so" "1 owner" \
   "$(script -qec "$vp list" /dev/null | grep -c "owner's view on the broker") $($vp list --json | jq -r .view)"
 check "vp list: anywhere else, this machine's own view from the broker" "This machine's view: machine local" \
   "$(away list | head -1 | grep -o "This machine's view: machine local")"
+closed_stdout() { python3 -c 'import os, subprocess, sys; r, w = os.pipe(); os.close(r); p = subprocess.run(sys.argv[1:], stdout=w, stderr=subprocess.PIPE); print(p.returncode, p.stderr.count(b"panicked"))' "$@"; }
+check "vp list: into a pipe that is already closed, as with | head, it stops quietly, on the broker and on a machine" "141 0|141 0" \
+  "$(closed_stdout "$vp" list)|$(closed_stdout ../target/release/vp-machine list)"
 check "vp list --mine: the machine's view on the broker too" "machine local" "$($vp list --mine --json | jq -r '"\(.view) \(.machine)"')"
 mine=$(away list --json)
 check "vp list --json: a grant's variable, secret, host, rules in plain words, status and expiry" \

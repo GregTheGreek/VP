@@ -77,6 +77,17 @@ pub fn state_dir() -> PathBuf {
     PathBuf::from(std::env::var("VP_STATE").unwrap_or_else(|_| ".state".into()))
 }
 
+pub fn quit_when_stdout_closes() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info.payload_as_str().unwrap_or("");
+        if msg.starts_with("failed printing to stdout") && msg.ends_with("(os error 32)") {
+            std::process::exit(141);
+        }
+        default(info)
+    }));
+}
+
 pub fn write_private(path: &PathBuf, body: &str) -> Res<()> {
     let tmp = path.with_extension("tmp");
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
