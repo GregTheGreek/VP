@@ -1052,10 +1052,10 @@ function website() {
   const first = picked()[0];
   if (!first) return '';
   if (!(first in websites)) {
-    websites[first] = '';
-    api('/api/website?secret=' + encodeURIComponent(first)).then((r) => { websites[first] = r.host; syncSheet(); }).catch(() => {});
+    websites[first] = null;
+    api('/api/website?secret=' + encodeURIComponent(first)).then((r) => { websites[first] = r.host || ''; syncSheet(); }).catch(() => { websites[first] = ''; syncSheet(); });
   }
-  return websites[first];
+  return websites[first] || '';
 }
 function guessPreset() {
   const f = form();
@@ -1090,6 +1090,7 @@ function openSheet(pick, fromLink = '') {
   for (const [k, v] of Object.entries(pick)) if (v) f[k].value = v;
   guessPreset();
   $('#rules').open = false;
+  delete $('#rules').dataset.opened;
   $('#grant-error').textContent = '';
   const link = $('#from-link');
   link.hidden = !fromLink;
@@ -1166,8 +1167,12 @@ function syncSheet() {
       const ms = [...document.querySelectorAll('#grant-form input[name=method]:checked')].map((m) => m.value);
       const ps = f.paths.value.split('\n').map((s) => s.trim()).filter(Boolean);
       const header = f.header.value.trim() || (cookie ? 'Cookie' : 'Authorization');
+      if (!host && websites[picked()[0]] === '' && !$('#rules').dataset.opened) {
+        $('#rules').open = true;
+        $('#rules').dataset.opened = '1';
+      }
       rules = host ? rulesWords(host, `${ms.length ? ms.join(',') : '*'} ${ps.length ? ps.join(',') : '*'}`) + `, in the ${header} header` + (site && !f.host.value.trim() ? ", the website saved in its item" : '')
-        : `No site to send it to: ${secretName() || 'this secret'} names no website. Name the host it is for under Advanced.`;
+        : `No site to send it to: ${secretName() || 'this secret'} names no website. Name the host it is for under Advanced, Host.`;
     }
     const login = !p && site && !cookie;
     summary.replaceChildren(...[
@@ -1273,9 +1278,9 @@ async function start() {
     const { machine, secret } = pendingGrant;
     pendingGrant = null;
     const known = state.secrets.some((s) => s.name === secret);
-    openSheet({ machine: state.machines.some((m) => m.name === machine) ? machine : '', secret: known ? 's:' + secret : '' },
-      `Opened from a grant link for ${secret || 'a secret'} on ${machine || 'a machine'}, such as one vp run printed there. Only the machine and the secret come from the link; check them, then grant or close.` +
-      (secret && !known ? ` There is no secret named ${secret}; pick one.` : ''));
+    openSheet({ machine: state.machines.some((m) => m.name === machine) ? machine : '', secret: known ? 's:' + secret : '' }, !secret ? '' :
+      `Opened from a grant link for ${secret} on ${machine || 'a machine'}, such as one vp run printed there. Only the machine and the secret come from the link; check them, then grant or close.` +
+      (!known ? ` There is no secret named ${secret}; pick one.` : ''));
   }
 }
 

@@ -148,7 +148,7 @@ function pairing(n, added, m) {
       doneNote(`${name} enrolled with this broker and has its own machine token.`),
       el('p', {}, `It has no keys yet. Next, choose a key to give it; ${name} gets a placeholder, never the key itself.`),
       el('div', { class: 'bar actions' }, other, el('span', { class: 'grow' }),
-        el('button', { type: 'button', class: 'primary', onclick: () => { wiz.auto = true; wiz.at = ''; wiz.added = null; setupLoad().catch(report); } }, 'Next: give it a key')));
+        el('a', { class: 'button primary', href: '/grant?machine=' + encodeURIComponent(name) }, 'Next: give it a key')));
   }
   if (m && m.token === 'expired') {
     return el('div', { class: 'card wizard-step' }, heading(`Pair ${name}`),
@@ -218,10 +218,12 @@ function machineStep(d) {
 }
 
 function doneStep() {
+  const m = wiz.state.machines.find((x) => x.token === 'enrolled');
   return el('div', { class: 'card wizard-step finished' },
     el('div', { class: 'bar' }, dot('ok'), el('h1', {}, 'vp is set up')),
     el('p', {}, 'Your keys are in, and your machine is paired. Grant it a key from the owner page; programs it starts with vp run then use the key without seeing it.'),
-    el('div', { class: 'bar actions' }, el('span', { class: 'grow' }), el('a', { class: 'button primary', href: '/' }, 'Open the owner page')));
+    el('div', { class: 'bar actions' }, el('a', { href: '/' }, 'Open the owner page'), el('span', { class: 'grow' }),
+      m ? el('a', { class: 'button primary', href: '/grant?machine=' + encodeURIComponent(m.name) }, `Give ${m.name} a key`) : null));
 }
 
 function setupRender() {

@@ -491,6 +491,7 @@ elif [[ -n $url ]]; then
   echo "  To sign in with your tailnet login instead, re-run with --owner <you@github> (this broker is tagged)."
 else
   echo "Owner page: http://$ui:9095/#token=\$(sudo cat /var/lib/vp/ui-token)$([[ $ui == 127.0.0.1 ]] && echo "   (loopback: $ip is not a tailnet address)")"
+  [[ $ui != 127.0.0.1 || $net == local ]] || echo "  It answers only on this computer. From another one, forward it first: ssh -L 9095:127.0.0.1:9095 $(id -un)@$ip, then open the same address there."
 fi)
 $(stores_summary 'https://developer.1password.com/docs/cli/get-started/')   (settings in /etc/vp/broker.env)
 

@@ -544,6 +544,7 @@ $(if [[ -n $url && -n $owner ]]; then
   echo "  on this Mac, sign in with the owner token: sudo cat /var/lib/vp/ui-token)"
 else
   echo "Owner page: ${url:-http://$ui:9095/}#token=\$(sudo cat /var/lib/vp/ui-token)$([[ $ui == 127.0.0.1 && -z $url ]] && echo "   (loopback: $ip is not a tailnet address)")"
+  [[ $ui != 127.0.0.1 || -n $url || $net == local ]] || echo "  It answers only on this Mac. From another computer, forward it first: ssh -L 9095:127.0.0.1:9095 $(id -un)@$ip, then open the same address there."
 fi)
 $(stores_summary 'brew install 1password-cli')   (settings in /etc/vp/broker.env, root only)
 Sleep: agents fail while this Mac sleeps or is off the tailnet, and work again on wake.
