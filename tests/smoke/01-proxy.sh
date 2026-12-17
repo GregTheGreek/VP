@@ -11,6 +11,8 @@ check "proxy: GitHub placeholder refused on POST (read-only rule)" \
 check "proxy: the outside-rules denial says what the grant allows and how to ask for more" \
   "Credential GITHUB_TOKEN (grant $(rules_id ph_fixture_github_2b81d4c7a90e3f16), machine local) works only for GET on /anything/github and below at httpbin.org. This request is outside those rules, so the proxy refused it. vp asked the owner to allow it. If the task needs it, retry in 60 seconds, then every few minutes: run the command again under \`vp run\` (or in a new shell under \`vp up\`), which picks up the new grant once the owner approves. \`vp list --json\` shows the ask and the owner's answer under \`asks\`. Don't look for another way to get the key." \
   "$(denial_msg https://httpbin.org/anything/github/gists ph_fixture_github_2b81d4c7a90e3f16)"
+check "proxy: a swapped GET with no body reaches the upstream with no body framing" "GET null null" \
+  "$($vp run -- curl -sS -H 'Authorization: Bearer ph_fixture_github_2b81d4c7a90e3f16' https://httpbin.org/anything/github/user | jq -r '"\(.method) \(.headers["Transfer-Encoding"]) \(.headers["Content-Length"])"')"
 withheld=$($vp run -- printenv STRIPE_SECRET_KEY)
 check "withheld: placeholder never swapped" \
   "Bearer $withheld" "$(call POST https://httpbin.org/anything/openai/v1/x "$withheld")"
