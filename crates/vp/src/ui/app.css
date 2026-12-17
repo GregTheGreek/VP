@@ -96,6 +96,7 @@ label.pick { cursor: pointer; }
 .head button { font: 500 11.5px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; }
 .losing { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 .losing.picks { list-style: none; padding-left: 0; gap: 8px; }
+.group-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; }
 .empty { padding: 16px 14px; color: var(--muted); }
 
 .attn { display: grid; gap: 10px; padding: 16px 18px; }
@@ -235,3 +236,4 @@ a.button.primary:hover { color: var(--on-solid); opacity: .88; }
 }
 @media (max-width: 720px) { .wizard-step .actions > .grow:first-child { flex-basis: 0; } .wizard-step .actions button.primary { min-width: 50%; } }
 [aria-sort=ascending] .sort-mark, [aria-sort=descending] .sort-mark { color: var(--accent); }
+#toast span { white-space: pre-line; }

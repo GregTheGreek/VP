@@ -8,6 +8,7 @@ let state = null;
 let audit = { rows: [], total: 0 };
 let op = { connected: false, error: '', fields: [] };
 let opForm = null;
+let groupForm = null;
 let tailnet = null;
 const view = { tab: 'machines', machine: '', menu: '', confirm: '', selected: new Set(), revoking: null, secretRevoke: '', adding: false, installs: {}, opAdd: false, ended: false, filter: 'all', fmachine: '', fgrant: '', usageMachine: '', usageGrant: '', usageDays: 1, machineSort: JSON.parse(sessionStorage.getItem(SORT_KEY)) };
 let pendingGrant = null;
@@ -601,6 +602,97 @@ function secretsView() {
       el('div', { class: 'list' }, fields.map((f) => el('div', { class: 'row item' },
         el('div', { class: 'lines' }, el('span', {}, f.name), el('span', { class: 'mono muted small' }, f.ref)),
         el('button', { type: 'button', onclick: () => openSheet({ secret: 'r:' + f.ref }) }, 'Grant…'))))]),
+    ...groupsSection(),
+  ];
+}
+function groupParams(action, group, secrets = []) {
+  const q = new URLSearchParams({ action, group });
+  for (const s of secrets) q.append('secret', s);
+  return q;
+}
+async function groupPost(action, group, secrets, button) {
+  if (button) button.disabled = true;
+  try {
+    const r = await post('/api/group', groupParams(action, group, secrets));
+    toast(r.message);
+    return true;
+  } catch (e) {
+    if (button) button.disabled = false;
+    if (e.message !== 'unauthorized') toast(e.message, { bad: true });
+    return false;
+  } finally {
+    await load().catch(report);
+  }
+}
+function groupPanel(g) {
+  const members = new Set(g ? g.members : []);
+  const err = el('p', { class: 'error', role: 'alert' });
+  const name = g ? null : el('input', { name: 'group', required: true, spellcheck: 'false', placeholder: 'dev', pattern: '[a-z0-9][a-z0-9-]{0,39}', title: 'Lowercase letters, digits and -, such as dev or marketing', 'data-key': 'group-name' });
+  const close = () => { view.groupEdit = ''; groupForm = null; render(); };
+  return el('form', { class: 'card panelbox', autocomplete: 'off', 'data-key': 'group-form', onsubmit: async (ev) => {
+    ev.preventDefault();
+    err.textContent = '';
+    const picked = [...ev.currentTarget.querySelectorAll('input[name=secret]:checked')].map((i) => i.value);
+    const group = g ? g.name : name.value.trim();
+    const add = picked.filter((n) => !members.has(n));
+    const rm = [...members].filter((n) => !picked.includes(n));
+    if (!picked.length && !g) return (err.textContent = 'Pick at least one secret for the group.');
+    if (!picked.length) return (err.textContent = `To empty ${g.name}, delete the group instead.`);
+    const button = ev.submitter || ev.currentTarget.querySelector('button[type=submit]');
+    button.disabled = true;
+    try {
+      const said = [];
+      if (add.length) said.push((await post('/api/group', groupParams('add', group, add))).message);
+      if (rm.length) said.push((await post('/api/group', groupParams('rm', group, rm))).message);
+      view.groupEdit = '';
+      groupForm = null;
+      toast(said.join('\n') || 'Nothing changed.');
+      await load();
+    } catch (e) {
+      button.disabled = false;
+      if (e.message !== 'unauthorized') err.textContent = e.message;
+    }
+  } },
+  name ? el('label', { class: 'field' }, 'Group name', name) : null,
+  el('p', { class: 'muted small' }, g ? `Tick the secrets in ${g.name}. A secret you add reaches the machines that hold it only once you approve each ask${g.follow ? ', unless the group grants new secrets at once' : ''}. A secret you untick loses the grants it gave through the group; direct grants stay.`
+    : 'Tick the secrets that belong together, such as the keys a project uses. Then grant the group to a machine in one step: each secret goes only to its own provider or the website saved in its item.'),
+  el('div', { class: 'picks group-picks' }, state.secrets.length ? state.secrets.map((s) => el('label', { class: 'pick' },
+    el('input', { type: 'checkbox', name: 'secret', value: s.name, checked: members.has(s.name), 'data-key': 'group-pick-' + s.name }),
+    el('span', { class: 'mono' }, s.name))) : el('p', { class: 'empty' }, 'No secrets yet.')),
+  err,
+  el('div', { class: 'bar' }, el('span', { class: 'grow' }),
+    el('button', { type: 'button', 'data-key': 'group-cancel', onclick: close }, 'Cancel'),
+    el('button', { type: 'submit', class: 'primary', 'data-key': 'group-save' }, g ? 'Save' : 'Create group')));
+}
+function groupsSection() {
+  const gs = state.groups || [];
+  const editing = view.groupEdit || '';
+  const rows = gs.map((g) => {
+    const open = editing === g.name;
+    const deleting = view.confirm === 'group:' + g.name;
+    return [el('div', { class: 'row item' },
+      el('div', { class: 'lines' }, el('strong', {}, g.name),
+        el('span', { class: 'chips' }, g.members.length ? g.members.map((m) => el('span', { class: 'chip' }, m)) : el('span', { class: 'muted small' }, 'No secrets')),
+        el('span', { class: 'muted small' }, g.holders.length ? `Held by ${g.holders.join(', ')}` : 'No machine holds it'),
+        el('label', { class: 'pick small' }, el('input', { type: 'checkbox', 'data-key': 'group-follow-' + g.name, checked: g.follow,
+          onchange: (e) => groupPost(e.target.checked ? 'follow' : 'unfollow', g.name, [], e.target) }),
+          el('span', {}, 'Grant secrets added later at once, without asking'))),
+      el('div', { class: 'bar' },
+        el('button', { type: 'button', class: 'outline-danger', 'data-key': 'group-delete-' + g.name, onclick: () => { view.confirm = deleting ? '' : 'group:' + g.name; render(); } }, 'Delete…'),
+        el('button', { type: 'button', 'data-key': 'group-edit-' + g.name, 'aria-expanded': String(open), onclick: () => { view.groupEdit = open ? '' : g.name; groupForm = null; render(); } }, 'Edit'),
+        el('button', { type: 'button', 'data-key': 'group-grant-' + g.name, disabled: !g.members.length, onclick: () => openSheet({ secret: 'g:' + g.name }) }, 'Grant…'))),
+    open ? el('div', { class: 'row' }, (groupForm ||= groupPanel(g))) : null,
+    deleting ? el('div', { class: 'row' }, el('div', { class: 'callout bad', role: 'alertdialog', 'aria-label': `Delete group ${g.name}` },
+      el('p', {}, `Delete group ${g.name}? ${g.holders.length ? `${g.holders.join(', ')} ${g.holders.length === 1 ? 'loses' : 'lose'} the grants ${g.holders.length === 1 ? 'it' : 'they'} got through the group now. ` : ''}Grants made directly stay, and the secrets stay on the broker.`),
+      el('div', { class: 'bar gap-top' },
+        el('button', { type: 'button', class: 'danger', 'data-key': 'confirm-group-delete', onclick: (e) => { view.confirm = ''; groupPost('delete', g.name, [], e.currentTarget); } }, 'Delete group'),
+        el('button', { type: 'button', 'data-key': 'cancel-group-delete', onclick: () => { view.confirm = ''; render(); } }, 'Cancel')))) : null];
+  });
+  return [
+    el('div', { class: 'bar gap-top' }, el('h2', { class: 'grow' }, 'Groups'),
+      el('button', { type: 'button', 'data-key': 'group-new', 'aria-expanded': String(editing === '+new'), onclick: () => { view.groupEdit = editing === '+new' ? '' : '+new'; groupForm = null; render(); } }, '+ New group')),
+    editing === '+new' ? (groupForm ||= groupPanel(null)) : null,
+    el('div', { class: 'list' }, rows.length ? rows.flat() : el('p', { class: 'empty' }, 'No groups yet. A group names secrets that go together, so a machine gets them all in one grant.')),
   ];
 }
 function secretRevokeBox(s, gs) {

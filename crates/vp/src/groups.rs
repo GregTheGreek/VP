@@ -590,85 +590,8 @@ pub fn cli(ctx: &Ctx, args: &[&str]) -> Res<()> {
             }
             Ok(())
         }
-        ["add", group, "--from", spec] => {
-            let known = ctx.secrets()?;
-            let (names, missing) = from_place(spec, &known)?;
-            if missing > 0 {
-                eprintln!(
-                    "{missing} key(s) in {spec} aren't secrets on this broker yet, so they were left out: vp store import {} adds them",
-                    spec.split(':').next().unwrap_or(spec)
-                );
-            }
-            if names.is_empty() {
-                return Err(format!(
-                    "{spec} holds no secret this broker has; nothing changed"
-                ));
-            }
-            add(ctx, group, &names)
-        }
-        ["add", group, secrets @ ..] if !secrets.is_empty() => {
-            let names: Vec<String> = secrets.iter().map(|s| s.to_string()).collect();
-            add(ctx, group, &names)
-        }
-        ["rm", group, secrets @ ..] if !secrets.is_empty() => {
-            let name = group_name(group)?;
-            let mut gs = groups(ctx)?;
-            let g = gs
-                .iter_mut()
-                .find(|g| g.name == name)
-                .ok_or(format!("unknown group {name}"))?;
-            let leaving: Vec<String> = secrets
-                .iter()
-                .filter(|s| g.members.iter().any(|m| m == *s))
-                .map(|s| s.to_string())
-                .collect();
-            if let Some(s) = secrets.iter().find(|s| !leaving.iter().any(|l| l == *s)) {
-                return Err(format!("{s} is not in group {name}; nothing changed"));
-            }
-            g.members.retain(|m| !leaving.contains(m));
-            save_groups(ctx, &gs)?;
-            let n = revoke_through(ctx, &name, None, Some(&leaving))?;
-            ctx.apply(true)?;
-            println!(
-                "group {name}: removed {}; revoked {n} grant(s) made through the group (grants made directly stay)",
-                leaving.join(", ")
-            );
-            Ok(())
-        }
-        ["delete", group] => {
-            let name = group_name(group)?;
-            let mut gs = groups(ctx)?;
-            let before = gs.len();
-            gs.retain(|g| g.name != name);
-            if gs.len() == before {
-                return Err(format!("unknown group {name}"));
-            }
-            save_groups(ctx, &gs)?;
-            let n = revoke_through(ctx, &name, None, None)?;
-            ctx.apply(true)?;
-            println!(
-                "group {name} deleted; revoked {n} grant(s) made through it (grants made directly stay)"
-            );
-            Ok(())
-        }
-        ["follow", group, rest @ ..] if rest.is_empty() || rest == ["off"] => {
-            let name = group_name(group)?;
-            let mut gs = groups(ctx)?;
-            let g = gs
-                .iter_mut()
-                .find(|g| g.name == name)
-                .ok_or(format!("unknown group {name}"))?;
-            g.follow = rest.is_empty();
-            save_groups(ctx, &gs)?;
-            if rest.is_empty() {
-                println!(
-                    "group {name}: a secret added to it is granted at once to every machine that holds it, each grant audited and notified"
-                );
-            } else {
-                println!(
-                    "group {name}: a secret added to it waits for your approval on each machine that holds it"
-                );
-            }
+        ["add" | "rm" | "delete" | "follow", ..] => {
+            println!("{}", edit(ctx, args)?);
             Ok(())
         }
         ["leader", group, "--machine", machine, "--max", max] => {
@@ -732,7 +655,91 @@ pub fn cli(ctx: &Ctx, args: &[&str]) -> Res<()> {
     }
 }
 
-fn add(ctx: &Ctx, group: &str, secrets: &[String]) -> Res<()> {
+pub fn edit(ctx: &Ctx, args: &[&str]) -> Res<String> {
+    match args {
+        ["add", group, "--from", spec] => {
+            let known = ctx.secrets()?;
+            let (names, missing) = from_place(spec, &known)?;
+            if missing > 0 {
+                eprintln!(
+                    "{missing} key(s) in {spec} aren't secrets on this broker yet, so they were left out: vp store import {} adds them",
+                    spec.split(':').next().unwrap_or(spec)
+                );
+            }
+            if names.is_empty() {
+                return Err(format!(
+                    "{spec} holds no secret this broker has; nothing changed"
+                ));
+            }
+            add(ctx, group, &names)
+        }
+        ["add", group, secrets @ ..] if !secrets.is_empty() => {
+            let names: Vec<String> = secrets.iter().map(|s| s.to_string()).collect();
+            add(ctx, group, &names)
+        }
+        ["rm", group, secrets @ ..] if !secrets.is_empty() => {
+            let name = group_name(group)?;
+            let mut gs = groups(ctx)?;
+            let g = gs
+                .iter_mut()
+                .find(|g| g.name == name)
+                .ok_or(format!("unknown group {name}"))?;
+            let leaving: Vec<String> = secrets
+                .iter()
+                .filter(|s| g.members.iter().any(|m| m == *s))
+                .map(|s| s.to_string())
+                .collect();
+            if let Some(s) = secrets.iter().find(|s| !leaving.iter().any(|l| l == *s)) {
+                return Err(format!("{s} is not in group {name}; nothing changed"));
+            }
+            g.members.retain(|m| !leaving.contains(m));
+            save_groups(ctx, &gs)?;
+            let n = revoke_through(ctx, &name, None, Some(&leaving))?;
+            ctx.apply(true)?;
+            Ok(format!(
+                "group {name}: removed {}; revoked {n} grant(s) made through the group (grants made directly stay)",
+                leaving.join(", ")
+            ))
+        }
+        ["delete", group] => {
+            let name = group_name(group)?;
+            let mut gs = groups(ctx)?;
+            let before = gs.len();
+            gs.retain(|g| g.name != name);
+            if gs.len() == before {
+                return Err(format!("unknown group {name}"));
+            }
+            save_groups(ctx, &gs)?;
+            let n = revoke_through(ctx, &name, None, None)?;
+            ctx.apply(true)?;
+            Ok(format!(
+                "group {name} deleted; revoked {n} grant(s) made through it (grants made directly stay)"
+            ))
+        }
+        ["follow", group, rest @ ..] if rest.is_empty() || rest == ["off"] => {
+            let name = group_name(group)?;
+            let mut gs = groups(ctx)?;
+            let g = gs
+                .iter_mut()
+                .find(|g| g.name == name)
+                .ok_or(format!("unknown group {name}"))?;
+            g.follow = rest.is_empty();
+            save_groups(ctx, &gs)?;
+            Ok(if rest.is_empty() {
+                format!(
+                    "group {name}: a secret added to it is granted at once to every machine that holds it, each grant audited and notified"
+                )
+            } else {
+                format!(
+                    "group {name}: a secret added to it waits for your approval on each machine that holds it"
+                )
+            })
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn add(ctx: &Ctx, group: &str, secrets: &[String]) -> Res<String> {
     let name = group_name(group)?;
     let known = ctx.secrets()?;
     if let Some(s) = secrets
@@ -766,7 +773,7 @@ fn add(ctx: &Ctx, group: &str, secrets: &[String]) -> Res<()> {
     if g.follow && !notes.is_empty() {
         ctx.apply(true)?;
     }
-    println!(
+    let mut out = vec![format!(
         "group {name}{}: {} secret(s) added ({}), {} in all",
         if created { " created" } else { "" },
         added.len(),
@@ -776,9 +783,7 @@ fn add(ctx: &Ctx, group: &str, secrets: &[String]) -> Res<()> {
             added.join(", ")
         },
         g.members.len()
-    );
-    for n in notes {
-        println!("{n}");
-    }
-    Ok(())
+    )];
+    out.extend(notes);
+    Ok(out.join("\n"))
 }

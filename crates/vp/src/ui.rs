@@ -241,6 +241,7 @@ fn handle(
         ("POST", "/api/grant") => grant_from(ctx, &String::from_utf8_lossy(&body)),
         ("POST", "/api/ask") => ask_from(ctx, &String::from_utf8_lossy(&body)),
         ("POST", "/api/secret") => secret_from(ctx, &String::from_utf8_lossy(&body)),
+        ("POST", "/api/group") => group_from(ctx, &String::from_utf8_lossy(&body)),
         ("POST", "/api/oauth/paste") => oauth_paste(ctx, &String::from_utf8_lossy(&body)),
         ("GET", "/api/tailnet") => tailnet(ctx),
         ("POST", "/api/machine") => machine_from(ctx, &String::from_utf8_lossy(&body), listen),
@@ -877,6 +878,41 @@ fn store_switch(body: &str) -> Resp {
         .collect();
     eprintln!("vp serve: owner page: {}", args.join(" "));
     json(200, format!("{{\"lines\":[{}]}}", lines.join(",")))
+}
+
+fn group_from(ctx: &Ctx, body: &str) -> Resp {
+    let f = form(body);
+    let field = |k: &str| {
+        f.iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.trim().to_string())
+            .unwrap_or_default()
+    };
+    let (action, group) = (field("action"), field("group"));
+    let secrets: Vec<&str> = f
+        .iter()
+        .filter(|(n, v)| n == "secret" && !v.trim().is_empty())
+        .map(|(_, v)| v.trim())
+        .collect();
+    let mut args: Vec<&str> = match action.as_str() {
+        "add" | "rm" if !secrets.is_empty() => vec![action.as_str(), group.as_str()],
+        "add" | "rm" => return err(400, "pick at least one secret"),
+        "delete" => vec!["delete", group.as_str()],
+        "follow" => vec!["follow", group.as_str()],
+        "unfollow" => vec!["follow", group.as_str(), "off"],
+        _ => return err(400, "send action=add, rm, delete, follow or unfollow"),
+    };
+    if action == "add" || action == "rm" {
+        args.extend(secrets);
+    }
+    let _lock = match ctx.lock() {
+        Ok(l) => l,
+        Err(e) => return err(500, &e),
+    };
+    match crate::groups::edit(ctx, &args) {
+        Ok(message) => json(200, format!("{{\"message\":{}}}", js(&message))),
+        Err(e) => err(400, &e),
+    }
 }
 
 fn secret_from(ctx: &Ctx, body: &str) -> Resp {

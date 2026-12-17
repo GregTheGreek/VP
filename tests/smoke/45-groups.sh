@@ -61,6 +61,8 @@ check "machine add --grant @group: grants the group to the new machine" "2" \
   "$($vp machine add smoke-grp-b any --grant @dev 2>&1 | grep -c '(group dev)$')"
 $vp secret rm smoke-grp-four >/dev/null
 check "secret rm: the secret leaves every group" "smoke-grp-three" "$($vp group list | awk -F'\t' '$1 == "dev" {print $3}')"
+check "owner page: creates a group, then deletes it" "1 smoke-grp-one,smoke-grp-three 1 0" \
+  "$(uapi -d 'action=add&group=uigrp&secret=smoke-grp-one&secret=smoke-grp-three' $ui/api/group | jq -r .message | grep -c 'group uigrp created: 2 secret(s) added') $($vp group list | awk -F'\t' '$1 == "uigrp" {print $3}') $(uapi -d 'action=delete&group=uigrp' $ui/api/group | jq -r .message | grep -c 'group uigrp deleted') $($vp group list | grep -c '^uigrp')"
 
 lead_tok=$($vp machine add smoke-lead any | grep -m1 -oE 'vpe_[0-9a-f]+' |
   { read -r c; curl -s -X POST -H "Authorization: Bearer $c" http://127.0.0.1:9094/v1/enroll | awk -F'\t' '$1 == "token" {print $2}'; })

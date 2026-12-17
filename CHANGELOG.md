@@ -33,6 +33,8 @@ Each release names its version (`vp version` on the broker and on every machine)
 - `vp list` on a machine puts the rules last, so a long rule wraps on its own instead of spreading every row of the table over several lines.
 - The setup page's "Next: give it a key" opens the grant sheet for the paired machine, and the grant sheet opens Advanced by itself when a secret has no preset or website, so its Host field is in view.
 - Without a tailnet, the install output says how to reach the owner page from another computer (an `ssh -L` line), since it answers only on the broker.
+- The owner page creates, edits and deletes secret groups (Secrets, then Groups), and switches a group between asking before it grants a new secret and following new secrets. These used to need `vp group` on the broker.
+- `vp` piped into a command that stops reading early, such as `vp list | head -1`, exits quietly instead of panicking with "failed printing to stdout".
 
 ## 0.1.0, 2026-12-09
 

@@ -446,6 +446,7 @@ Each `/api/` request and every 403 is logged as one JSON line on stderr: `time`,
 | `GET /api/tailnet` | Tagged peers not registered yet (`vp machine import`'s rule, never the broker), or no peers and the error without Tailscale. |
 | `POST /api/grant` | Create a grant: one or more `secret=`, or `group=` for a secret group (`machine`, `ttl` and `read_only` only). |
 | `POST /api/secret` | Add a store secret. |
+| `POST /api/group` | Change a secret group as `vp group` does: `action` (`add`, `rm`, `delete`, `follow` or `unfollow`), `group` and, for `add` and `rm`, one or more `secret=`. Answers `message`, the line `vp group` prints. |
 | `POST /api/revoke` | Revoke grants. |
 | `POST /api/machine` | `name`: register that tagged peer as `vp machine import --yes` would. 409 if already registered. Answers `machine` and `install`. |
 | `POST /api/machine/code` | `name`: re-enroll the machine as `vp machine token` does. Its old token stops working; answers its new `install` command. 404 for an unknown machine. |
