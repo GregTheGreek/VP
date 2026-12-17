@@ -54,6 +54,9 @@ check "broker: listeners on the given address, management and owner page on loop
 check "broker: owner page answers on loopback with its token" "200" \
   "$(on $broker "curl -s -o /dev/null -w '%{http_code}' -H \"Authorization: Bearer \$(sudo cat /var/lib/vp/ui-token)\" http://127.0.0.1:9095/api/state")"
 
+check "broker: the pairing line run on the broker itself refuses, leaving the broker's vp command as it was" "1 1" \
+  "$(on $broker "curl -sS 'http://$bip:9094/v1/install?pair' | sh 2>&1" | grep -c 'This computer is the vp broker') $(on $broker "grep -c 'sudo --preserve-env' /usr/local/bin/vp")"
+
 install_cmd="curl -sS http://$bip:9094/v1/install | sh"
 has "machine, unregistered: installer refused" "403" "$(on $a "curl -sS -w '%{http_code}' http://$bip:9094/v1/install")"
 has "machine, unregistered: the refusal names the command" "vp machine add <name> $aip" "$(on $a "curl -sS http://$bip:9094/v1/install")"

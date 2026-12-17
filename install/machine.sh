@@ -7,6 +7,10 @@ sums='@SHA256SUMS@'
 cred=${VP_ENROLL:-@CREDENTIAL@}
 pin='@PIN@'
 pair='@PAIR@'
+if [ -e /etc/vp/broker.env ]; then
+  echo "This computer is the vp broker (it has /etc/vp/broker.env). Run this line on the computer your agents run on, not here: it would replace the broker's own vp command. To use vp on the broker itself (--network local), run: vp enroll <the vpe_ code>" >&2
+  exit 1
+fi
 if [ -n "$pair" ] && [ -z "$cred" ]; then
   ( : </dev/tty ) 2>/dev/null || { echo "This line asks for the pairing code the broker printed: run it in your own terminal, not through an agent." >&2; exit 1; }
   printf 'Pairing code from the broker (input hidden): ' >/dev/tty
