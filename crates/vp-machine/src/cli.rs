@@ -3,40 +3,24 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage (this machine's client for the broker):
   vp run [--schema FILE] -- <cmd>
-                     run cmd with this machine's placeholders (and passthrough values) and the
-                     proxy and CA set for that process only
+                     run cmd with this machine's placeholders, proxy and CA
   vp up [--port N] [--env FILE] [-- <cmd>]
-                     a loopback relay that adds this machine's token, and an env file
-                     (~/.config/vp/env) of its placeholders, proxy and CA kept current; with a
-                     command, run it with BASH_ENV set to that file (for agent harnesses such
-                     as nanocode: vp up -- nc hand ...)
+                     a relay that adds this machine's token, and an env file (~/.config/vp/env)
+                     kept current; with a command, run it with BASH_ENV set to that file
   vp setup nanocode|claude|codex|cursor [DIR]
-                     write vp's instructions where that harness reads them (DIR is the project
-                     or the nanocode brain's workspace; default the current directory) and say
-                     how to start it under vp
+                     write vp's instructions where that harness reads them
   vp leave [--after DURATION]
-                     revoke this machine's own token and grants on the broker and delete the
-                     token; with --after (such as 6h), have the broker do it then, even if this
-                     machine is gone (a machine that lives for one job, such as a CI runner)
+                     revoke this machine's token and grants, now or after DURATION (such as 6h)
   vp group enroll GROUP | vp group remove MACHINE
-                     on a machine the owner made a group leader: enroll a new machine that holds
-                     GROUP (prints its name and a one-time code for vp enroll), or remove one it
-                     enrolled
-  vp list [--json]   what the broker has granted this machine, its rules in plain words and expiry,
-                     and what else it could ask the owner for (names only)
+                     on a group leader: enroll a machine that holds GROUP, or remove one
+  vp list [--json]   this machine's grants and rules, and what else it could ask for
   vp enroll <code> [--after DURATION]
-                     trade the one-time code (or machine key) the owner gave for this machine's
-                     token, kept in $VP_TOKEN_FILE (default ~/.config/vp/token); the installer runs
-                     it. --after (such as 6h) has the broker set the leave deadline in the same
-                     step, as vp leave --after does
-  vp pair            the same, asking for the code with hidden input, so it never lands in shell
-                     history or an agent's chat
-  vp check [--json]  whether this machine is set up: its token, the broker, the CA, the proxy and
-                     its grants, each problem with the next step; exits 1 if one failed
-  vp version         this machine client's version; after the owner upgrades the broker, re-run
-                     the installer line it prints to match it
-Errors print as one JSON object on stderr with --json or VP_JSON=1. To change what this
-machine may use, ask the owner.";
+                     trade the owner's one-time code (or machine key) for this machine's token
+  vp pair            the same, asking for the code with hidden input
+  vp check [--json]  check this machine's setup, with a fix for each problem; exits 1 on failure
+  vp version         this client's version
+Errors print as JSON on stderr with --json or VP_JSON=1. To change what this machine may use,
+ask the owner.";
 
 pub fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -60,7 +44,7 @@ pub fn main() -> ExitCode {
             Ok(())
         }
         ["help" | "--help" | "-h"] => {
-            println!("{USAGE}");
+            println!("{}", help(USAGE, 21));
             Ok(())
         }
         [cmd, ..] if !cmd.starts_with('-') => Err(format!(
@@ -86,4 +70,189 @@ pub fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+const HELP_PIPED_WIDTH: usize = 80;
+const HELP_SIGNATURE_INDENT: usize = 11;
+
+pub fn help(usage: &str, column: usize) -> String {
+    render_help(parse_help(usage), column, help_width())
+}
+
+pub fn help_section(usage: &str, command: &str, column: usize) -> Option<String> {
+    let mut blocks = parse_help(usage).into_iter();
+    let heading = blocks.next()?;
+    let entries: Vec<HelpBlock> = blocks
+        .filter(|b| matches!(b, HelpBlock::Entry(e) if e.signature.split_whitespace().nth(1) == Some(command)))
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    let blocks = std::iter::once(heading).chain(entries).collect();
+    Some(render_help(blocks, column, help_width()))
+}
+
+fn help_width() -> usize {
+    let columns = std::env::var("COLUMNS")
+        .ok()
+        .and_then(|c| c.trim().parse::<usize>().ok())
+        .filter(|&c| c > 0);
+    columns
+        .or_else(stdout_terminal_width)
+        .unwrap_or(HELP_PIPED_WIDTH)
+}
+
+fn stdout_terminal_width() -> Option<usize> {
+    use std::io::IsTerminal;
+    #[cfg(target_os = "linux")]
+    const TIOCGWINSZ: std::ffi::c_ulong = 0x5413;
+    #[cfg(not(target_os = "linux"))]
+    const TIOCGWINSZ: std::ffi::c_ulong = 0x4008_7468;
+    unsafe extern "C" {
+        fn ioctl(fd: i32, request: std::ffi::c_ulong, ...) -> i32;
+    }
+    if !std::io::stdout().is_terminal() {
+        return None;
+    }
+    let mut size = [0u16; 4];
+    let ok = unsafe { ioctl(1, TIOCGWINSZ, size.as_mut_ptr()) } == 0;
+    (ok && size[1] > 0).then_some(size[1] as usize)
+}
+
+struct HelpEntry {
+    signature: String,
+    description: String,
+    indent: Option<usize>,
+}
+
+enum HelpBlock {
+    Heading(String),
+    Blank,
+    Paragraph(String),
+    Entry(HelpEntry),
+}
+
+fn append(text: &mut String, more: &str) {
+    if !text.is_empty() && !more.is_empty() {
+        text.push(' ');
+    }
+    text.push_str(more);
+}
+
+fn parse_help(usage: &str) -> Vec<HelpBlock> {
+    let mut blocks: Vec<HelpBlock> = Vec::new();
+    for line in usage.lines() {
+        let body = line.trim_start();
+        let indent = line.len() - body.len();
+        if blocks.is_empty() {
+            blocks.push(HelpBlock::Heading(body.into()));
+            continue;
+        }
+        if body.is_empty() {
+            blocks.push(HelpBlock::Blank);
+            continue;
+        }
+        if indent == 2 && body.starts_with("vp ") {
+            let (signature, description) = body.split_once("  ").unwrap_or((body, ""));
+            blocks.push(HelpBlock::Entry(HelpEntry {
+                signature: signature.into(),
+                description: description.trim_start().into(),
+                indent: None,
+            }));
+            continue;
+        }
+        match blocks.last_mut() {
+            Some(HelpBlock::Paragraph(text)) if indent == 0 => append(text, body),
+            Some(HelpBlock::Entry(entry)) if indent > 0 && body.starts_with('[') => {
+                append(&mut entry.signature, body)
+            }
+            Some(HelpBlock::Entry(entry)) if indent > 0 => {
+                append(&mut entry.description, body);
+                entry.indent.get_or_insert(indent);
+            }
+            _ => blocks.push(HelpBlock::Paragraph(body.into())),
+        }
+    }
+    blocks
+}
+
+fn render_help(blocks: Vec<HelpBlock>, column: usize, width: usize) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for block in blocks {
+        match block {
+            HelpBlock::Heading(text) => out.push(text),
+            HelpBlock::Blank => out.push(String::new()),
+            HelpBlock::Paragraph(text) => out.extend(wrap(&words(&text), 0, 0, width)),
+            HelpBlock::Entry(entry) => {
+                let mut lines = wrap(
+                    &signature_atoms(&entry.signature),
+                    2,
+                    HELP_SIGNATURE_INDENT,
+                    width,
+                );
+                let indent = entry.indent.unwrap_or(column);
+                let mut description = wrap(&words(&entry.description), indent, indent, width);
+                if let ([only], Some(first)) = (lines.as_mut_slice(), description.first_mut())
+                    && only.len() + 2 <= indent
+                {
+                    *first = format!("{only}{}", &first[only.len()..]);
+                    lines.clear();
+                }
+                out.extend(lines);
+                out.extend(description);
+            }
+        }
+    }
+    out.join("\n")
+}
+
+fn words(text: &str) -> Vec<&str> {
+    text.split_whitespace().collect()
+}
+
+fn signature_atoms(signature: &str) -> Vec<&str> {
+    let mut atoms = Vec::new();
+    let mut depth = 0i32;
+    let mut start = None;
+    for (i, c) in signature.char_indices() {
+        match c {
+            '[' | '<' => depth += 1,
+            ']' | '>' => depth -= 1,
+            ' ' if depth <= 0 => {
+                if let Some(s) = start.take() {
+                    atoms.push(&signature[s..i]);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        start.get_or_insert(i);
+    }
+    if let Some(s) = start {
+        atoms.push(&signature[s..]);
+    }
+    atoms
+}
+
+fn wrap(atoms: &[&str], first: usize, rest: usize, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut indent = first;
+    for atom in atoms {
+        let len = line.chars().count();
+        if len > indent && len + 1 + atom.chars().count() > width {
+            lines.push(std::mem::take(&mut line));
+            indent = rest;
+        }
+        if line.is_empty() {
+            line = " ".repeat(indent);
+        } else {
+            line.push(' ');
+        }
+        line.push_str(atom);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
 }

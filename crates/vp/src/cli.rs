@@ -5,184 +5,149 @@ use std::thread;
 use std::time::Duration;
 
 pub(crate) const USAGE: &str = "usage:
-  vp secret add <name> <SCHEME:REF>   a key in your password manager, by reference, such as
-                              op://vault/item/field (1Password) or aws:NAME#KEY; `vp store list` shows them
-                              gcp:REF, azure:REF and github-app:REF mint broker-only short-lived tokens
-  vp secret list
-  vp check [--json]           whether this broker is set up: the proxy, the machine endpoint, each
-                              connected store, each secret's source, machines, grants and backups,
-                              each problem with the next step; exits 1 if one failed
-  vp restart [proxy|serve|all]   restart the broker's services (default all), so they read
-                              /etc/vp/broker.env again, then run vp check; asks for sudo
-  vp secret rm <name>         remove it and revoke its active grants (they fail loudly)
-  vp store list [SCHEME]      every field the connected stores can read, by reference
-                              (`vp op list`: 1Password's); the active store is marked
+  vp secret add <name> <SCHEME:REF>
+                              add a key by its password-manager reference: op://vault/item/field,
+                              aws:NAME#KEY, gcp:, azure: or github-app: (see vp store list)
+  vp secret list | vp secret rm <name>
+                              rm also revokes its grants
+  vp check [--json]           check the broker's setup, with a fix for each problem; exits 1 on failure
+  vp restart [proxy|serve|all]
+                              restart services (default all) to reread /etc/vp/broker.env; asks for sudo
+  vp store list [SCHEME]      every field the stores can read, by reference
   vp store import <SCHEME> [off]
-                              add every key that store holds as a secret, named from its item and field,
-                              and keep adding new ones every minute (the setup page turns this on)
-  vp store places <SCHEME>    the vaults, projects, mounts or region the store's credentials reach,
-                              which the setup page fills in by itself
-  vp store use <SCHEME>       where vp connect keeps new OAuth tokens (default op, 1Password)
+                              add every key in the store as a secret, then new ones each minute
+  vp store places <SCHEME>    the vaults, projects, mounts or region the store can reach
+  vp store use <SCHEME>       where vp connect saves new OAuth tokens (default op)
   vp store switch <SCHEME> [--vault VAULT] [--map NAME=REF]... [--dry-run]
-                              move every secret and OAuth connection to that store while vp
-                              serve runs; grants, placeholders and machines stay as they are. A key
-                              still kept on this broker moves to the item named like its secret;
-                              1Password: into VAULT (saved as VP_OP_VAULT), default VP_OP_VAULT
-  vp machine add <name> <ip[,ip...] | any>   the machine's tailnet IPs (or CIDRs), or any address
-                              (with --no-tailnet: its token alone identifies it); prints a one-time
-                              enrollment code (1h) that the machine trades for its own token
-                              --grant SECRET[=PROVIDER] (repeatable) also grants it, with the provider
-                              preset whose name is a word of the secret's (openai-api-key: openai)
-                              unless PROVIDER says otherwise;
-                              --grant @GROUP grants the group
+                              move all secrets and OAuth connections to that store; grants and
+                              placeholders stay (1Password: into VAULT, default $VP_OP_VAULT)
+  vp machine add <name> <ip[,ip...] | any> [--grant SECRET[=PROVIDER] | --grant @GROUP]...
+                              register a machine by tailnet IPs or CIDRs, or any (on a --no-tailnet
+                              broker, its token alone identifies it); prints a one-time code (1h)
   vp machine key --count N [--ttl 1h] [--name-prefix swarm-] [--grant SECRET[=PROVIDER]]... [--grant-ttl D]
-                              a reusable enrollment key for machines that start themselves (a swarm,
-                              CI jobs): each use enrolls one new machine, PREFIX1, PREFIX2..., with its
-                              own token and those grants, until N have or the key expires
-                              (--grant-ttl: each machine's grants end D after it enrolls)
+                              a reusable enrollment key for N self-starting machines (a swarm, CI);
+                              --grant-ttl ends each one's grants D after it enrolls
   vp machine key list | vp machine key rm <id>
   vp machine list | vp machine rm <name>
   vp machine token <name> [--write FILE]
-                              re-enroll: a new code (the old token stops working at once); with
-                              --write, a token straight into FILE (the broker's own machine)
+                              a new code for the machine; its old token stops working at once
   vp machine import [--tag TAG] [--name NODE]... [--prune] [--yes] [--dry-run] [FILE | -]
-                              add or update machines from `tailscale status --json`: peers tagged
-                              TAG (default $VP_IMPORT_TAG, else tag:agent) and NODEs; never the
-                              broker itself. --tag '' imports only NODEs. Registered machines that
-                              no longer match are listed and kept; --prune removes them
-                              New machines are listed and added only after a prompt, or with
-                              --yes; without a terminal or --yes it adds none and fails
+                              add machines from `tailscale status --json`: peers tagged TAG (default
+                              $VP_IMPORT_TAG, else tag:agent) and NODEs; --prune removes the rest
   vp connect github <name> [--client-id ID] [--store SCHEME] [--vault VAULT]
-                              sign in once (device flow); the tokens go to an item in the active
-                              store (or SCHEME; 1Password: in VAULT, default $VP_OP_VAULT) and
-                              vp serve keeps them fresh there
+                              sign in once (device flow); vp serve keeps the tokens fresh
   vp connect github --create-app --public-url URL [--listen ADDR] [--org ORG] [--name NAME]
-                              one-click GitHub App setup (app-manifest flow)
+                              one-click GitHub App setup
   vp connect oauth2 <name> [--client-id ID] [--preset linear|slack|google] [--issuer URL]
            [--auth-url URL --token-url URL] [--device [--device-url URL]] [--resource URL]
            [--scope S]... [--client-secret-stdin] [--client-auth basic|post]
            [--callback loopback|broker] [--redirect-uri URL] [--store SCHEME] [--vault VAULT]
-                              sign in once with your own OAuth app (authorization code + PKCE);
-                              the browser comes back to --redirect-uri (default
-                              http://127.0.0.1:8790/callback; paste its address if it doesn't
-                              load) or to VP_UI_URL/oauth/<name>/callback (--callback broker).
-                              The client secret, if the app has one, is read from stdin and
-                              kept in the connection's store item, never granted.
-                              --issuer reads the server's endpoints from its metadata, and
-                              without --client-id registers vp there (RFC 7591) when it offers
-                              that. --device signs in with a code on any device instead of a
-                              redirect. --resource limits the token to that API (RFC 8707)
+                              sign in once with your own OAuth app (PKCE); the client secret, if
+                              any, is read from stdin and never granted
   vp connect oauth2 --manifest slack
-                              print the Slack app manifest for your own app (PKCE, rotation,
-                              user scopes, localhost redirect)
+                              print a Slack app manifest for your own app
   vp connect oauth2 --receive URL [--listen ADDR] [--timeout SECONDS] [--tailnet]
-                              run on the owner's machine: forward the loopback callback to
-                              the owner page URL, with VP_UI_TOKEN or a token read from stdin;
-                              --tailnet uses the local Tailscale login instead. Listens only
-                              on loopback (default localhost:8790), exits after one handoff
-                              or 300 seconds; the broker keeps the verifier and tokens
+                              on your computer: forward the OAuth callback to the broker's owner page
   vp connect list
   vp grant <secret>... --machine NAME [--host HOST] [--var ENV_VAR] [--method M]...
            [--path GLOB]... [--header NAME] [--ttl 30s|15m|4h|2d] [--placeholder VALUE]
            [--rate N/min] [--max-requests N]
-           the real value is swapped in only over HTTPS on HOST's port 443; HOST:PORT
-           (api.example.com:8443) names another port; http://HOST[:PORT] opts into plain
-           HTTP, which sends the real value unencrypted (default port 80). --var is a
-           shell variable name (letters, digits, _); without it, the preset's or the
-           secret's name in capitals. A grant for a variable the machine already has
-           revokes the old grant. --placeholder: ph_ and 24+ of A-Z a-z 0-9 _ -, hard
-           to guess and never issued before (default: random). Without --host or
-           --provider, the host is the website saved on the secret's password-manager item
-           (1Password). Several secrets, such as an item's fields, make one grant each,
-           saved together, each in its own variable (the secret's name in capitals)
+           give the machine a placeholder that the proxy swaps for the real value on requests to
+           HOST (default: the item's website) over HTTPS, or plain HTTP for http://HOST; --var
+           defaults to the secret's name in capitals and replaces an earlier grant of it
   vp grant <secret> --machine NAME --provider NAME [--read-only] [any flag above]
-           a built-in preset fills in host, header or signing, variable and narrow
-           method/path rules; --read-only keeps GET and HEAD; explicit flags win
-  vp providers                the presets, with their hosts, placement and rules
-  vp preset from-openapi <FILE | https://URL> [--name NAME] [--var VAR] [--host HOST] [--allow GROUP]... [--save]
-                              a preset from an OpenAPI document (JSON): reads allowed, writes, deletes
-                              and administrative paths listed for --allow; --save adds it to vp providers
-  vp preset rm <name>         remove a saved preset
+           a built-in preset sets host, header, variable and method/path rules; --read-only
+           allows only GET and HEAD
   vp grant <secret> --machine NAME --mode passthrough [--var ENV_VAR] [--ttl ...] [--unsafe-passthrough-name]
-           the real value, released only to `vp run` on that machine. The variable must end in
-           _KEY, _TOKEN, _SECRET or _PASSWORD, or be a package index URL; any other name needs
-           --unsafe-passthrough-name (CLI only), because programs may run what it holds
-  vp group add GROUP SECRET... | vp group add GROUP --from SCHEME[:PLACE]
-                              put secrets in a named group, such as dev or marketing (made on first
-                              use); --from adds, once, the secrets this broker has from that vault,
-                              project, mount or region. A machine that holds the group gets a new
-                              secret only once you approve its ask, unless the group follows
-  vp group rm GROUP SECRET... | vp group delete GROUP
-                              take secrets out (or delete the group): the grants made through the
-                              group are revoked; grants made directly stay
-  vp group follow GROUP [off] | vp group list
-                              follow: a secret added later is granted at once, audited and notified
-  vp group leader GROUP --machine NAME --max N | vp group leader GROUP off
-                              let that machine (a CI runner) enroll up to N machines at once that hold
-                              the group, with vp group enroll GROUP, and remove the ones it enrolled;
-                              it can't change the group
+           the real value, only to `vp run`; the variable must end in _KEY, _TOKEN, _SECRET or
+           _PASSWORD, or be a package index URL, unless --unsafe-passthrough-name
   vp grant @GROUP --machine NAME [--ttl D] [--read-only]
-                              one grant per secret in the group, each to its provider preset's host
-                              or its item's website; all or nothing. --grant @GROUP on vp machine add
-                              and vp machine key does the same
-  vp revoke @GROUP --machine NAME   the grants the machine got through the group
-  vp revoke <grant-id | placeholder> | vp revoke --machine NAME   (the machine's grants and token)
-  vp allow <host>...          make exact hosts reachable with no credential (a registry's CDN,
-                              a git host); the public package registries are built in
-  vp allow list | vp allow rm <host>
-  vp list [--json] [--mine]   on the broker, the owner's view: every machine's grants; on any
-                              other machine (or with --mine), this machine's view from the broker: its
-                              grants with their rules and expiry, and what else it could ask for
+                              one grant per secret in the group; all or nothing
+  vp revoke <grant-id | placeholder> | vp revoke [@GROUP] --machine NAME
+                              --machine alone revokes all its grants and its token
+  vp providers                the presets, with their hosts and rules
+  vp preset from-openapi <FILE | https://URL> [--name NAME] [--var VAR] [--host HOST] [--allow GROUP]... [--save]
+                              a preset from an OpenAPI document: reads allowed, the rest by --allow
+  vp preset rm <name>         remove a saved preset
+  vp group add GROUP SECRET... | vp group add GROUP --from SCHEME[:PLACE]
+                              put secrets in a group; machines holding it ask before getting new ones
+  vp group rm GROUP SECRET... | vp group delete GROUP
+                              grants made through the group are revoked
+  vp group follow GROUP [off] | vp group list
+                              follow: grant secrets added later at once
+  vp group leader GROUP --machine NAME --max N | vp group leader GROUP off
+                              let that machine (a CI runner) enroll up to N machines holding the group
+  vp allow <host>... | vp allow list | vp allow rm <host>
+                              hosts reachable with no credential; public package registries are built in
+  vp list [--json] [--mine]   every machine's grants; elsewhere or with --mine, this machine's
   vp ask notify [URL | --slack URL | off]
-                              post one notification per ask (a machine refused as not_granted or
-                              credential_outside_rules asks the owner) to URL, such as an ntfy topic,
-                              or as a Slack message to a Slack incoming webhook (--slack, or any
-                              hooks.slack.com URL);
-                              the owner page shows asks either way
+                              post each ask from a refused machine to URL (such as ntfy) or Slack
   vp audit [--json] [--grant ID|PLACEHOLDER] [--machine NAME]
-                              timeline of grant issues, revokes, expiries and proxied
-                              requests (swapped or rejected), from VP_AUDIT_LOG and its
-                              rotated files (VP_AUDIT_LOG.1 newest)
-  vp audit export            write a full JSONL snapshot to VP_AUDIT_EXPORT_DIR and optionally
-                              VP_AUDIT_EXPORT_TO (S3-compatible); vp serve schedules opt-in exports
-  vp log <FILE>               copy stdin to stdout and FILE, rotating FILE at $VP_LOG_MAX (64M)
-                              and keeping $VP_LOG_KEEP (10) rotated files; start.sh and the broker's
-                              services pipe the proxy's and vp serve's logs through it
-  vp env <machine>            print the machine's proxied placeholders as KEY=value lines
-  vp prune [--older-than 7d]  delete grants revoked or expired longer ago (default $VP_RETAIN)
+                              grant changes and proxied requests, from VP_AUDIT_LOG
+  vp audit export             write a JSONL snapshot to VP_AUDIT_EXPORT_DIR (and VP_AUDIT_EXPORT_TO)
+  vp log <FILE>               copy stdin to stdout and FILE, rotating at $VP_LOG_MAX (64M)
+  vp env <machine>            print the machine's placeholders as KEY=value lines
+  vp prune [--older-than 7d]  delete old revoked and expired grants (default $VP_RETAIN)
   vp apply [--no-reload]      render iron-proxy YAML from active grants and reload
   vp serve [--interval SECS] [--listen ADDR] [--ui ADDR]
-                              re-render and reload whenever a grant expires; with --listen,
-                              answer `vp run`, `vp list` and GET /v1/catalog (names only) from
-                              registered machines; with --ui, serve the owner's web page
-                              (loopback or tailnet address only)
-  vp enroll <code>            on a machine: trade its one-time code for its token, kept in
-                              $VP_TOKEN_FILE (default ~/.config/vp/token); the installer runs it
+                              reload as grants expire; --listen serves machines, --ui the owner page
+  vp enroll <code>            on a machine: trade its one-time code for its token
   vp run [--schema FILE] -- <cmd>
-                              run cmd with its placeholders (and passthrough values) and the
-                              proxy and CA set for that process only
+                              run cmd with its placeholders, proxy and CA
   vp up [--port N] [--env FILE] [-- <cmd>]
-                              on a machine: a loopback relay that adds its token, and an env file
-                              of its placeholders, proxy and CA kept current; with a command, run
-                              it with BASH_ENV set to that file (vp up -- nc hand ...)
-  vp setup nanocode [DIR]     write vp's instructions into DIR/AGENTS.md, the nanocode brain's
-                              workspace (default the current directory)
+                              on a machine: a token-adding relay and an env file kept current
+  vp setup nanocode [DIR]     write vp's instructions into DIR/AGENTS.md
   vp try [NAME=]SCHEME:REF [--host HOST] [--machine NAME]
-                              as the user agents run as, on a broker installed with --network local:
-                              add the key by reference, enroll this computer and grant it; `vp try move USER@HOST --key FILE` moves it all to a real broker
-  vp backup init              create the backup key pair (post-quantum); prints the private key once, for your
-                              password manager; the broker keeps only $VP_STATE/backup.pub
-  vp backup <FILE | ->        the whole state, encrypted to $VP_STATE/backup.pub; safe while `vp serve` runs
-  vp backup run               the scheduled backup: into $VP_BACKUP_DIR, keep the newest $VP_BACKUP_KEEP (48),
-                              then copy offsite with $VP_BACKUP_COPY (a shell command) and/or to
-                              $VP_BACKUP_S3 (http(s)://HOST/BUCKET[/PREFIX]); see install/README.md
+                              on a --network local broker: add a key, enroll this computer and grant
+                              it; `vp try move USER@HOST --key FILE` moves it to a real broker
+  vp backup init              create the backup key pair; prints the private key once
+  vp backup <FILE | ->        the whole state, encrypted to $VP_STATE/backup.pub
+  vp backup run               the scheduled backup into $VP_BACKUP_DIR, then offsite (install/README.md)
   vp restore <FILE | -> --key <FILE | SCHEME:REF> [--force]
-                              replace the state with a backup (stop the broker first; --force
-                              when the state isn't empty, which is kept aside)
+                              replace the state with a backup (stop the broker first)
   vp version                  this broker's vp version, whether automatic updates are on and whether a newer one is out
   vp update [on | off]        turn automatic updates on or off (off by default)
   vp update now | back | check   update now; go back to the install before the last update; check for a newer one
   vp update reminders on|off  the daily anonymous version check behind the reminders (on by default)";
+
+const COMMANDS: &str = "usage: vp <command>; vp <command> --help shows its forms
+
+Secrets:
+  vp secret     add, list and remove secrets, by password-manager reference
+  vp store      the password managers vp reads: list, import, switch
+  vp connect    sign in once to an OAuth service; vp serve keeps the tokens fresh
+
+Machines and grants:
+  vp machine    register machines: one-time codes, enrollment keys, tailnet import
+  vp grant      give a machine a placeholder that the proxy swaps for a secret
+  vp revoke     take grants back
+  vp group      secrets granted together
+  vp providers  the built-in presets for known APIs
+  vp preset     add presets from OpenAPI documents
+  vp allow      hosts reachable with no credential
+  vp list       every machine's grants
+  vp ask        get notified when a machine asks for a secret
+
+The broker:
+  vp check      check the broker's setup
+  vp audit      grant changes and proxied requests
+  vp serve      the broker's service: reload as grants expire, answer machines
+  vp apply      render the proxy's config and reload it
+  vp prune      delete old revoked and expired grants
+  vp env        print a machine's placeholders
+  vp log        copy a service's log to a rotating file
+  vp restart    restart the broker's services
+  vp backup     encrypted backups of the broker's state
+  vp restore    restore a backup
+  vp version    this broker's version and update status
+  vp update     automatic updates
+
+On a machine:
+  vp enroll     trade a one-time code for the machine's token
+  vp run        run a command with its placeholders
+  vp up         a relay and env file for agent harnesses
+  vp setup      write vp's instructions for an agent harness
+  vp try        try vp on one computer";
 
 pub(crate) fn print_enroll(name: &str, code: &str) {
     let broker = vp_machine::run::broker_url();
@@ -203,6 +168,14 @@ pub(crate) fn print_enroll(name: &str, code: &str) {
 pub(crate) fn run(args: &[String]) -> Res<()> {
     let ctx = Ctx::from_env();
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(command) = help_request(&a) {
+        let section = command.and_then(|c| vp_machine::cli::help_section(USAGE, c, 30));
+        println!(
+            "{}",
+            section.unwrap_or_else(|| vp_machine::cli::help(COMMANDS, 16))
+        );
+        return Ok(());
+    }
     let _lock = match a.as_slice() {
         ["secret", "add" | "paste" | "rm", ..]
         | ["machine", "add" | "rm" | "import" | "token" | "key", ..]
@@ -230,14 +203,6 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
         }
         ["restart", ..] => Err("vp restart runs as root: use the broker's /usr/local/bin/vp, which asks for sudo".into()),
         ["update", ..] => Err("vp update on|off|now|back|check|reminders run as root: use the broker's /usr/local/bin/vp, which asks for sudo".into()),
-        ["help" | "--help" | "-h"] => {
-            println!("{USAGE}");
-            Ok(())
-        }
-        [_, ..] if a.iter().any(|x| matches!(*x, "--help" | "-h")) => {
-            println!("{USAGE}");
-            Ok(())
-        }
         ["secret", "add", name, source] => {
             let name = add_secret(&ctx, name, source)?;
             secret::saved(&ctx, &name)?;
@@ -517,6 +482,21 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
         ["backup", rest @ ..] => backup::backup(&ctx, rest),
         ["restore", rest @ ..] => backup::restore(&ctx, rest),
         _ => Err(USAGE.into()),
+    }
+}
+
+fn help_request<'a>(args: &[&'a str]) -> Option<Option<&'a str>> {
+    match args {
+        ["help" | "--help" | "-h", rest @ ..] => Some(rest.first().copied()),
+        [command, rest @ ..]
+            if rest
+                .iter()
+                .take_while(|x| **x != "--")
+                .any(|x| matches!(*x, "--help" | "-h")) =>
+        {
+            Some(Some(*command))
+        }
+        _ => None,
     }
 }
 

@@ -359,7 +359,8 @@ sudo tee /usr/local/bin/vp >/dev/null <<EOF
 #!/bin/sh
 uninstall_marker=install/broker-macos.sh
 case "\$1 \${2:-}" in "update on" | "update off" | "update now" | "update back" | "update check" | "update reminders") shift; exec sudo /usr/local/lib/vp/update.sh "\$@" ;; esac
-case "\$1 \${2:-}" in "help "* | "--help "* | "-h "* | *" --help" | *" -h") exec /usr/local/lib/vp/vp help ;; esac
+case "\${1:-}" in help | --help | -h) exec /usr/local/lib/vp/vp help \${2:+"\$2"} ;; esac
+for a; do case \$a in --) break ;; --help | -h) exec /usr/local/lib/vp/vp help "\$1" ;; esac; done
 has_src() {
   shift 2; prev=
   for a; do
