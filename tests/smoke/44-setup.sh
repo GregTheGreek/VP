@@ -124,6 +124,22 @@ wz_sync >/dev/null
 wz_sync >/dev/null
 check "setup: once its last grant is revoked, the next sync removes the missing secret" "0 " \
   "$(grep -c "^$wz_gone-token	" "$wz/.state/secrets.tsv") $(wz_missing)"
+wz_ent=wizard-entry-$(openssl rand -hex 3)
+"$VAULT_CLI" kv put -mount=secret "$wz_ent" password=MOCK-bao-entry-pass >/dev/null
+wz_sync >/dev/null
+wz_eid=$(wapi -d secret="$wz_ent-password" -d machine=wizard-laptop -d host=httpbin.org -d header=Authorization -d var=WIZARD_ENTRY_PASS $wui/api/grant | jq -r .id)
+"$VAULT_CLI" kv put -mount=secret "$wz_ent" password=MOCK-bao-entry-pass username=MOCK-bao-entry-user >/dev/null
+wz_sync >/dev/null
+wz_uvar=$(tr a-z- A-Z_ <<<"$wz_ent")_USERNAME
+check "setup: a field added to an entry later is granted to the machine holding the entry, with its host, as its own variable" \
+  "wizard-laptop httpbin.org $wz_uvar" \
+  "$(wapi $wui/api/state | jq -r --arg s "$wz_ent-username" '.grants[] | select(.secret == $s and .state == "active") | "\(.machine) \(.host) \(.var)"')"
+check "setup: the owner page shows the entry's fields as one entry, under its name" "2 1 $wz_ent" \
+  "$(wapi $wui/api/state | jq -r --arg p "$wz_ent-" '[.secrets[] | select(.name | startswith($p))] | "\(length) \([.[].entry] | unique | length) \(.[0].title)"')"
+for id in "$wz_eid" $(wapi $wui/api/state | jq -r --arg s "$wz_ent-username" '.grants[] | select(.secret == $s) | .id'); do
+  (cd "$wz" && "${wz_env[@]}" "$wz_vp" revoke "$id" >/dev/null 2>&1)
+done
+"$VAULT_CLI" kv metadata delete -mount=secret "$wz_ent" >/dev/null
 check "setup: re-running every step on a set-up broker keeps it set up" "|keys network machine" \
   "$(wapi -X POST $wui/api/setup/network >/dev/null; wnext)|$(wdone)"
 check "setup: an installer-set store can't be changed from the page" "409" \

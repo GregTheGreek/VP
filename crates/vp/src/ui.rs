@@ -388,15 +388,29 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
         })
         .collect();
     let marks = crate::store::missing(ctx);
+    let titles = crate::store::entry_titles(ctx);
     let secrets: Vec<String> = ctx
         .secrets()?
         .iter()
         .map(|s| {
             let from = crate::store::of_source(crate::signing::credential_source(&s.source))
                 .map_or("", |(st, _)| st.name());
+            let entry = crate::store::entry_of(&s.source);
+            let title = titles.iter().find(|(e, _)| *e == entry).map_or_else(
+                || {
+                    entry
+                        .rsplit(['/', ':'])
+                        .find(|p| !p.is_empty())
+                        .unwrap_or(&s.name)
+                        .to_string()
+                },
+                |(_, t)| t.clone(),
+            );
             format!(
-                "{{\"name\":{},\"active\":{},\"missing\":{},\"from\":{}}}",
+                "{{\"name\":{},\"entry\":{},\"title\":{},\"active\":{},\"missing\":{},\"from\":{}}}",
                 js(&s.name),
+                js(&crate::sha256_hex(entry.as_bytes())[..16]),
+                js(&title),
                 active(&|g| g.secret == s.name),
                 marks
                     .iter()

@@ -424,6 +424,42 @@ fn joined(ctx: &Ctx, g: &Group, added: &[String]) -> Res<Vec<String>> {
     Ok(out)
 }
 
+pub fn follow_entry(ctx: &Ctx, secret: &str, siblings: &[String]) -> Res<Vec<String>> {
+    let mut gs = groups(ctx)?;
+    let mut joined_to = vec![];
+    for g in gs.iter_mut().filter(|g| {
+        !g.members.iter().any(|m| m == secret) && g.members.iter().any(|m| siblings.contains(m))
+    }) {
+        g.members.push(secret.to_string());
+        joined_to.push(g.name.clone());
+    }
+    if joined_to.is_empty() {
+        return Ok(vec![]);
+    }
+    save_groups(ctx, &gs)?;
+    let mut out = vec![];
+    for g in gs.iter().filter(|g| joined_to.contains(&g.name)) {
+        out.push(format!(
+            "group {}: {secret} joined, with the rest of its entry",
+            g.label()
+        ));
+        for machine in live_holders(ctx, &g.name)? {
+            match grant_member(ctx, &g.name, &machine, secret) {
+                Ok((made, _)) => out.push(format!(
+                    "grant {} created: secret {secret} as {} for {} on {machine}, which holds group {}",
+                    made.id, made.var, made.host, g.label()
+                )),
+                Err(e) => out.push(format!(
+                    "{machine} holds group {} but can't get {secret}: {}",
+                    g.label(),
+                    e.lines().next().unwrap_or("")
+                )),
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn revoke_through(
     ctx: &Ctx,
     group: &str,

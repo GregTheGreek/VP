@@ -8,6 +8,13 @@ pub mod vault;
 use crate::{Ctx, Res, write_private};
 use std::time::{Duration, Instant};
 
+pub struct Key {
+    pub reference: String,
+    pub readable: String,
+    pub id: String,
+    pub entry: String,
+}
+
 pub trait Store: Sync {
     fn scheme(&self) -> &'static str;
     fn name(&self) -> &'static str;
@@ -29,11 +36,21 @@ pub trait Store: Sync {
     }
     fn source_yaml(&self, reference: &str, indent: &str) -> Res<String>;
     fn read(&self, reference: &str) -> Res<String>;
-    fn keys(&self) -> Res<Vec<(String, String, String)>> {
+    fn keys(&self) -> Res<Vec<Key>> {
         Ok(self
             .list()?
             .into_iter()
-            .map(|(r, readable)| (r.clone(), readable, r))
+            .map(|(r, readable)| {
+                let parts: Vec<&str> = readable.split(" › ").collect();
+                let field = self.item(&r) != r || r.contains('#');
+                let end = parts.len() - usize::from(field && parts.len() > 2);
+                Key {
+                    entry: parts[1.min(parts.len() - 1)..end].join(" / "),
+                    id: r.clone(),
+                    reference: r,
+                    readable,
+                }
+            })
             .collect())
     }
     fn switchable(&self) -> bool {
@@ -354,6 +371,7 @@ fn import_name(readable: &str) -> String {
 pub struct Synced {
     pub added: Vec<String>,
     pub followed: Vec<String>,
+    pub followed_entry: Vec<String>,
     pub missing: Vec<String>,
     pub removed: Vec<String>,
 }
@@ -366,6 +384,7 @@ impl Synced {
             .iter()
             .map(|f| format!("secret {f}: renamed in {name}, followed"))
             .collect();
+        out.extend(self.followed_entry.iter().cloned());
         out.extend(self.missing.iter().map(|s| {
             format!("secret {s}: gone from {name}; kept, marked missing, while grants use it")
         }));
@@ -383,6 +402,32 @@ pub fn missing(ctx: &Ctx) -> Vec<(String, u64)> {
         .iter()
         .filter_map(|l| l.split_once('\t'))
         .map(|(n, t)| (n.to_string(), t.parse().unwrap_or(0)))
+        .collect()
+}
+
+pub fn entry_of(source: &str) -> String {
+    let src = crate::signing::credential_source(source);
+    match of_source(src) {
+        Some((st, r)) => {
+            let item = st.item(r);
+            let item = if item == r {
+                r.split_once('#').map_or(r, |(i, _)| i)
+            } else {
+                item
+            };
+            self::source(st, item)
+        }
+        None => src.to_string(),
+    }
+}
+
+pub fn entry_titles(ctx: &Ctx) -> Vec<(String, String)> {
+    lines_of(ctx, LISTED)
+        .iter()
+        .filter_map(|l| {
+            let r: Vec<&str> = l.split('\t').collect();
+            (r.len() == 5 && !r[4].is_empty()).then(|| (entry_of(r[2]), r[4].to_string()))
+        })
         .collect()
 }
 
@@ -414,17 +459,18 @@ pub fn missing_note(ctx: &Ctx, secret: &str) -> Option<String> {
 fn sync_removed(
     ctx: &Ctx,
     store: &dyn Store,
-    keys: &[(String, String, String)],
+    keys: &[Key],
     done: &mut Vec<String>,
     synced: &mut Synced,
-) -> Res<()> {
+) -> Res<bool> {
     let label = store.configured().unwrap_or_default().replace('\t', " ");
     let rows: Vec<Vec<String>> = lines_of(ctx, LISTED)
         .iter()
         .map(|l| l.split('\t').map(str::to_string).collect())
-        .filter(|r: &Vec<String>| r.len() == 4)
+        .filter(|r: &Vec<String>| r.len() >= 4)
         .collect();
-    let before: Vec<(String, String)> = if rows.iter().any(|r| r[0] == store.scheme()) {
+    let seen_before = rows.iter().any(|r| r[0] == store.scheme());
+    let before: Vec<(String, String)> = if seen_before {
         rows.iter()
             .filter(|r| r[0] == store.scheme() && r[1] == label)
             .map(|r| (r[2].clone(), r[3].clone()))
@@ -441,7 +487,7 @@ fn sync_removed(
     };
     let now_listed: Vec<(String, &str)> = keys
         .iter()
-        .map(|(r, _, id)| (source(store, r), id.as_str()))
+        .map(|k| (source(store, &k.reference), k.id.as_str()))
         .collect();
     let listed = |src: &str| now_listed.iter().any(|(s, _)| s == src);
     let owned = crate::oauth::owned_secrets(ctx)?;
@@ -513,11 +559,15 @@ fn sync_removed(
         .filter(|r| r[0] != store.scheme())
         .map(|r| r.join("\t"))
         .collect();
-    rows.extend(
-        now_listed
-            .iter()
-            .map(|(s, id)| format!("{}\t{label}\t{s}\t{id}", store.scheme())),
-    );
+    rows.extend(keys.iter().map(|k| {
+        format!(
+            "{}\t{label}\t{}\t{}\t{}",
+            store.scheme(),
+            source(store, &k.reference),
+            k.id,
+            k.entry.replace('\t', " ")
+        )
+    }));
     write_lines(ctx, LISTED, &rows)?;
     if followed
         .iter()
@@ -525,7 +575,7 @@ fn sync_removed(
     {
         ctx.apply(true)?;
     }
-    Ok(())
+    Ok(seen_before)
 }
 
 fn shown_source(src: &str) -> String {
@@ -537,8 +587,11 @@ pub fn import(ctx: &Ctx, store: &dyn Store) -> Res<Synced> {
     let _lock = ctx.lock()?;
     let mut done = lines_of(ctx, IMPORTED);
     let mut synced = Synced::default();
-    sync_removed(ctx, store, &keys, &mut done, &mut synced)?;
-    let keys: Vec<(String, String)> = keys.into_iter().map(|(r, n, _)| (r, n)).collect();
+    let seen_before = sync_removed(ctx, store, &keys, &mut done, &mut synced)?;
+    let keys: Vec<(String, String)> = keys
+        .into_iter()
+        .map(|k| (k.reference, k.readable))
+        .collect();
     let secrets = ctx.secrets()?;
     let mut names: Vec<String> = secrets.iter().map(|s| s.name.clone()).collect();
     let mut added = vec![];
@@ -579,6 +632,18 @@ pub fn import(ctx: &Ctx, store: &dyn Store) -> Res<Synced> {
         }
     }
     write_lines(ctx, IMPORTED, &done)?;
+    let before = ctx.grants()?.len();
+    for name in added.iter().filter(|_| seen_before) {
+        match crate::follow_entry(ctx, name) {
+            Ok(lines) => synced.followed_entry.extend(lines),
+            Err(e) => synced.followed_entry.push(format!(
+                "{name}: giving it to its entry's machines failed: {e}"
+            )),
+        }
+    }
+    if ctx.grants()?.len() != before {
+        ctx.apply(true)?;
+    }
     synced.added = added;
     Ok(synced)
 }

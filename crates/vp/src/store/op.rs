@@ -1,4 +1,4 @@
-use super::Store;
+use super::{Key, Store};
 use crate::Res;
 use crate::oauth::json_str;
 use std::io::Write;
@@ -60,9 +60,9 @@ impl Store for OnePassword {
         .map(drop)
     }
     fn list(&self) -> Res<Vec<(String, String)>> {
-        references(&vault().ok_or("VP_OP_VAULT is not set")?, false)
+        references(&vault().ok_or("VP_OP_VAULT is not set")?)
     }
-    fn keys(&self) -> Res<Vec<(String, String, String)>> {
+    fn keys(&self) -> Res<Vec<Key>> {
         fields_in(&items(&vault().ok_or("VP_OP_VAULT is not set")?)?, true)
     }
     fn places(&self) -> Res<Vec<(String, String)>> {
@@ -82,7 +82,7 @@ impl Store for OnePassword {
         (!vault().is_some_and(|v| v.eq_ignore_ascii_case(place))).then_some(place)
     }
     fn list_place(&self, place: &str) -> Res<Vec<(String, String)>> {
-        references(place, false)
+        references(place)
     }
     fn check_reference(&self, reference: &str) -> Res<()> {
         if reference.starts_with("op://") && reference.len() > 5 {
@@ -222,18 +222,18 @@ fn items(vault: &str) -> Res<String> {
     )
 }
 
-fn references(vault: &str, hidden_only: bool) -> Res<Vec<(String, String)>> {
-    references_in(&items(vault)?, hidden_only)
+fn references(vault: &str) -> Res<Vec<(String, String)>> {
+    references_in(&items(vault)?)
 }
 
-pub(crate) fn references_in(items: &str, hidden_only: bool) -> Res<Vec<(String, String)>> {
-    Ok(fields_in(items, hidden_only)?
+pub(crate) fn references_in(items: &str) -> Res<Vec<(String, String)>> {
+    Ok(fields_in(items, false)?
         .into_iter()
-        .map(|(r, readable, _)| (r, readable))
+        .map(|k| (k.reference, k.readable))
         .collect())
 }
 
-fn fields_in(items: &str, hidden_only: bool) -> Res<Vec<(String, String, String)>> {
+fn fields_in(items: &str, keys: bool) -> Res<Vec<Key>> {
     let mut refs = vec![];
     for item in parse_all(items)?.iter().flat_map(|v| {
         if let Json::Arr(a) = v {
@@ -261,7 +261,7 @@ fn fields_in(items: &str, hidden_only: bool) -> Res<Vec<(String, String, String)
             text(item.get("title")),
         ];
         for f in fields {
-            if hidden_only && !matches!(f.get("type"), Some(Json::Str(t)) if t == "CONCEALED") {
+            if keys && matches!(f.get("purpose"), Some(Json::Str(p)) if p == "NOTES") {
                 continue;
             }
             let date = matches!(f.get("type"), Some(Json::Str(t)) if t == "DATE");
@@ -285,19 +285,20 @@ fn fields_in(items: &str, hidden_only: bool) -> Res<Vec<(String, String, String)
                 } else {
                     id.join("/")
                 };
-                refs.push((
-                    r.clone(),
-                    parts
+                refs.push(Key {
+                    reference: r.clone(),
+                    readable: parts
                         .filter(|p| !p.is_empty())
                         .collect::<Vec<_>>()
                         .join(" › "),
                     id,
-                ));
+                    entry: item_name[1].clone(),
+                });
             }
         }
     }
-    refs.sort();
-    refs.dedup();
+    refs.sort_by(|a, b| (&a.reference, &a.readable).cmp(&(&b.reference, &b.readable)));
+    refs.dedup_by(|a, b| a.reference == b.reference && a.readable == b.readable);
     Ok(refs)
 }
 

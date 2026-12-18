@@ -1,4 +1,4 @@
-use super::Store;
+use super::{Key, Store};
 use crate::Res;
 use crate::oauth::json_str;
 use crate::tailscale::Json;
@@ -80,7 +80,7 @@ impl Store for Vault {
         out.sort();
         Ok(out)
     }
-    fn keys(&self) -> Res<Vec<(String, String, String)>> {
+    fn keys(&self) -> Res<Vec<Key>> {
         let mut out = vec![];
         for (path, readable) in self.list()? {
             let r = parse(&path)?;
@@ -88,7 +88,12 @@ impl Store for Vault {
                 for (field, value) in fields {
                     if matches!(value, Json::Str(_)) && !field.contains(['\t', '\n', '\r', '#']) {
                         let key = format!("{path}#{field}");
-                        out.push((key.clone(), format!("{readable} › {field}"), key));
+                        out.push(Key {
+                            reference: key.clone(),
+                            readable: format!("{readable} › {field}"),
+                            id: key,
+                            entry: r.path.clone(),
+                        });
                     }
                 }
             }

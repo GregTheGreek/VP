@@ -900,6 +900,95 @@ pub(crate) fn add_secret(ctx: &Ctx, name: &str, source: &str) -> Res<String> {
     Ok(name)
 }
 
+pub(crate) fn follow_entry(ctx: &Ctx, secret: &str) -> Res<Vec<String>> {
+    let known = ctx.secrets()?;
+    let Some(new) = known.iter().find(|s| s.name == secret) else {
+        return Ok(vec![]);
+    };
+    let entry = store::entry_of(&new.source);
+    let siblings: Vec<String> = known
+        .iter()
+        .filter(|s| s.name != secret && store::entry_of(&s.source) == entry)
+        .map(|s| s.name.clone())
+        .collect();
+    if siblings.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut out = groups::follow_entry(ctx, secret, &siblings)?;
+    let now = now();
+    let mut grants = ctx.grants()?;
+    let var = secret.to_uppercase().replace('-', "_");
+    let (mut rows, mut done): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    let templates: Vec<Grant> = grants
+        .iter()
+        .filter(|g| g.active(now) && siblings.contains(&g.secret) && !g.sigv4)
+        .cloned()
+        .collect();
+    for t in templates {
+        if done.contains(&t.machine)
+            || grants
+                .iter()
+                .any(|g| g.active(now) && g.machine == t.machine && g.secret == secret)
+        {
+            continue;
+        }
+        done.push(t.machine.clone());
+        if grants
+            .iter()
+            .any(|g| g.active(now) && g.machine == t.machine && g.var == var)
+        {
+            out.push(format!(
+                "{} holds {}, but already has a grant setting {var}, so it doesn't get {secret}; grant it on its own",
+                t.machine, t.secret
+            ));
+            continue;
+        }
+        let mut flags = vec![
+            "--machine".to_string(),
+            t.machine.clone(),
+            "--var".into(),
+            var.clone(),
+        ];
+        if t.passthrough {
+            flags.extend(["--mode".into(), "passthrough".into()]);
+        } else {
+            flags.extend([
+                "--host".into(),
+                t.host.clone(),
+                "--header".into(),
+                t.header.clone(),
+            ]);
+        }
+        if t.expires > 0 {
+            flags.extend([
+                "--ttl".into(),
+                format!("{}s", t.expires.saturating_sub(now).max(1)),
+            ]);
+        }
+        let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+        let rules = (!t.passthrough).then(|| t.rules.clone());
+        match add_grant(ctx, &mut grants, secret, &flags, rules, None) {
+            Ok((g, _)) => {
+                rows.push(audit::row("issued", &g));
+                out.push(format!(
+                    "grant {} created: secret {secret} as {} for {} on {}, which holds {} from the same entry",
+                    g.id, g.var, g.host, g.machine, t.secret
+                ));
+            }
+            Err(e) => out.push(format!(
+                "{} holds {}, but can't get {secret}: {}",
+                t.machine,
+                t.secret,
+                e.lines().next().unwrap_or("")
+            )),
+        }
+    }
+    if !rows.is_empty() {
+        ctx.save_pruned(grants, ctx.retain()?, &rows)?;
+    }
+    Ok(out)
+}
+
 pub(crate) fn grant(ctx: &Ctx, secret: &str, rest: &[&str]) -> Res<(Grant, Option<String>)> {
     grant_with(ctx, secret, rest, None, None)
 }

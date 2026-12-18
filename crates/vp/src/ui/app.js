@@ -7,10 +7,9 @@ let token = '';
 let state = null;
 let audit = { rows: [], total: 0 };
 let op = { connected: false, error: '', fields: [] };
-let opForm = null;
 let groupForm = null;
 let tailnet = null;
-const view = { tab: 'machines', machine: '', menu: '', confirm: '', selected: new Set(), revoking: null, secretRevoke: '', adding: false, installs: {}, opAdd: false, ended: false, filter: 'all', fmachine: '', fgrant: '', usageMachine: '', usageGrant: '', usageDays: 1, machineSort: JSON.parse(sessionStorage.getItem(SORT_KEY)) };
+const view = { tab: 'machines', machine: '', menu: '', confirm: '', selected: new Set(), revoking: null, secretRevoke: '', adding: false, installs: {}, ended: false, filter: 'all', fmachine: '', fgrant: '', usageMachine: '', usageGrant: '', usageDays: 1, machineSort: JSON.parse(sessionStorage.getItem(SORT_KEY)) };
 let pendingGrant = null;
 
 function el(tag, attrs = {}, ...kids) {
@@ -594,39 +593,46 @@ function machineView() {
   ];
 }
 
+function entries() {
+  const by = new Map();
+  for (const s of state.secrets) {
+    if (!by.has(s.entry)) by.set(s.entry, { key: s.entry, title: s.title, fields: [], missing: [] });
+    const e = by.get(s.entry);
+    e.fields.push(s.name);
+    if (s.missing) e.missing.push(s);
+  }
+  return [...by.values()].sort((a, b) => a.title.localeCompare(b.title));
+}
+const entryOf = (name) => entries().find((e) => e.fields.includes(name));
+const grantable = (e) => e.fields.filter((n) => !e.missing.some((m) => m.name === n));
 function secretsView() {
   const live = active();
   const real = live.filter((g) => g.mode === 'passthrough').length;
-  const notAdded = op.fields.filter((f) => f.ref);
-  const rows = state.secrets.map((s) => {
-    const gs = live.filter((g) => g.secret === s.name);
-    const open = view.secretRevoke === s.name && gs.length > 0;
+  const rows = entries().map((e) => {
+    const gs = live.filter((g) => e.fields.includes(g.secret));
+    const machines = [...new Set(gs.map((g) => g.machine))];
+    const open = view.secretRevoke === e.key && gs.length > 0;
+    const gone = e.missing[0];
     return [el('div', { class: 'row item' },
-      el('div', { class: 'lines' }, el('strong', {}, s.name),
-        s.missing ? el('span', { class: 'small' }, dot('bad'), ` Gone from ${s.from || 'its store'} since ${when(s.missing)}. Its grants fail until it is back there; revoke them and vp removes it.`) : null,
-        gs.length ? el('span', { class: 'chips' }, gs.map((g) => el('a', { class: 'chip', href: '#/machine/' + encodeURIComponent(g.machine), title: grantWords(g) }, g.machine, g.mode === 'passthrough' ? dot('warn') : null)))
+      el('div', { class: 'lines' }, el('strong', {}, e.title),
+        gone ? el('span', { class: 'small' }, dot('bad'), ` ${e.missing.length === e.fields.length ? 'Gone' : plural(e.missing.length, 'field') + ' gone'} from ${gone.from || 'its store'} since ${when(gone.missing)}. Its grants fail until it is back there; revoke them and vp removes it.`) : null,
+        machines.length ? el('span', { class: 'chips' }, machines.map((m) => el('a', { class: 'chip', href: '#/machine/' + encodeURIComponent(m), title: gs.filter((g) => g.machine === m).map(grantWords).join('\n') }, m, gs.some((g) => g.machine === m && g.mode === 'passthrough') ? dot('warn') : null)))
           : el('span', { class: 'muted small' }, 'No machine holds it')),
       el('div', { class: 'bar' },
-        gs.length ? el('button', { type: 'button', class: 'outline-danger', 'data-key': 'revoke-s-' + s.name, 'aria-expanded': String(open), onclick: () => {
-          view.secretRevoke = open ? '' : s.name;
+        gs.length ? el('button', { type: 'button', class: 'outline-danger', 'data-key': 'revoke-e-' + e.key, 'aria-expanded': String(open), onclick: () => {
+          view.secretRevoke = open ? '' : e.key;
           view.selected = new Set(open ? [] : gs.map((g) => g.id));
           render();
           document.querySelector('[data-key="confirm-revoke"]')?.focus();
         } }, 'Revoke…') : null,
-        s.missing ? null : el('button', { type: 'button', 'data-key': 'grant-s-' + s.name, onclick: () => openSheet({ secret: 's:' + s.name }) }, 'Grant…'))),
-    open ? el('div', { class: 'row' }, secretRevokeBox(s, gs)) : null];
+        grantable(e).length ? el('button', { type: 'button', 'data-key': 'grant-e-' + e.key, onclick: () => openSheet({ secret: 'i:' + e.key }) }, 'Grant…') : null)),
+    open ? el('div', { class: 'row' }, secretRevokeBox({ name: e.title }, gs)) : null];
   });
   return [
     el('div', { class: 'bar' },
       el('span', { class: 'grow' }, live.length ? `${live.length - real} of ${plural(live.length, 'active grant')} hand out placeholders.` : 'No active grants.',
-        real ? el('span', { class: 'muted' }, ` ${real} ${real === 1 ? 'hands' : 'hand'} out a real value.`) : null),
-      el('button', { type: 'button', 'data-key': 'op-add', 'aria-expanded': String(view.opAdd), onclick: () => { view.opAdd = !view.opAdd; opForm = null; render(); } }, '+ Add from ' + storesWord())),
-    view.opAdd ? (opForm ||= opPanel(notAdded)) : null,
-    el('div', { class: 'list' }, rows.length ? rows.flat() : el('p', { class: 'empty' }, 'No secrets yet. Add one from ' + storesWord() + '.')),
-    ...notAddedByStore(notAdded).flatMap(([heading, fields]) => [el('h2', {}, heading),
-      el('div', { class: 'list' }, fields.map((f) => el('div', { class: 'row item' },
-        el('div', { class: 'lines' }, el('span', {}, f.name), el('span', { class: 'mono muted small' }, f.ref)),
-        el('button', { type: 'button', onclick: () => openSheet({ secret: 'r:' + f.ref }) }, 'Grant…'))))]),
+        real ? el('span', { class: 'muted' }, ` ${real} ${real === 1 ? 'hands' : 'hand'} out a real value.`) : null)),
+    el('div', { class: 'list' }, rows.length ? rows.flat() : el('p', { class: 'empty' }, `Nothing yet. Connect ${storesWord()} on the setup page, and its entries appear here within a minute.`)),
     ...groupsSection(),
   ];
 }
@@ -658,11 +664,12 @@ function groupPanel(g) {
   return el('form', { class: 'card panelbox', autocomplete: 'off', 'data-key': 'group-form', onsubmit: async (ev) => {
     ev.preventDefault();
     err.textContent = '';
-    const picked = [...ev.currentTarget.querySelectorAll('input[name=secret]:checked')].map((i) => i.value);
+    const keys = [...ev.currentTarget.querySelectorAll('input[name=entry]:checked')].map((i) => i.value);
+    const picked = entries().filter((e) => keys.includes(e.key)).flatMap((e) => e.fields);
     const group = g ? g.name : name.value.trim();
     const add = picked.filter((n) => !members.has(n));
     const rm = [...members].filter((n) => !picked.includes(n));
-    if (!picked.length && !g) return (err.textContent = 'Pick at least one secret for the group.');
+    if (!picked.length && !g) return (err.textContent = 'Pick at least one entry for the group.');
     if (!picked.length) return (err.textContent = `To empty ${g.title}, delete the group instead.`);
     const button = ev.submitter || ev.currentTarget.querySelector('button[type=submit]');
     button.disabled = true;
@@ -682,9 +689,9 @@ function groupPanel(g) {
   name ? el('label', { class: 'field' }, 'Group name', name) : null,
   el('p', { class: 'muted small' }, g ? `Tick the secrets in ${g.title}. A secret you add reaches the machines that have the group only once you approve each one${g.follow ? ', unless the group gives new secrets right away' : ''}. A secret you untick loses the grants it gave through the group; direct grants stay.`
     : 'Tick the secrets that belong together, such as the keys a project uses. Then grant the group to a machine in one step: each secret goes only to its own provider or the website saved in its item.'),
-  el('div', { class: 'picks group-picks' }, state.secrets.length ? state.secrets.map((s) => el('label', { class: 'pick' },
-    el('input', { type: 'checkbox', name: 'secret', value: s.name, checked: members.has(s.name), 'data-key': 'group-pick-' + s.name }),
-    el('span', { class: 'mono' }, s.name))) : el('p', { class: 'empty' }, 'No secrets yet.')),
+  el('div', { class: 'picks group-picks' }, state.secrets.length ? entries().map((e) => el('label', { class: 'pick' },
+    el('input', { type: 'checkbox', name: 'entry', value: e.key, checked: e.fields.some((n) => members.has(n)), 'data-key': 'group-pick-' + e.key }),
+    el('span', {}, e.title))) : el('p', { class: 'empty' }, 'No entries yet.')),
   err,
   el('div', { class: 'bar' }, el('span', { class: 'grow' }),
     el('button', { type: 'button', 'data-key': 'group-cancel', onclick: close }, 'Cancel'),
@@ -698,7 +705,7 @@ function groupsSection() {
     const deleting = view.confirm === 'group:' + g.name;
     return [el('div', { class: 'row item' },
       el('div', { class: 'lines' }, el('span', {}, el('strong', {}, g.title), g.title !== g.name ? el('span', { class: 'mono muted small' }, ' @' + g.name) : null),
-        el('span', { class: 'chips' }, g.members.length ? g.members.map((m) => el('span', { class: 'chip' }, m)) : el('span', { class: 'muted small' }, 'No secrets')),
+        el('span', { class: 'chips' }, g.members.length ? [...new Set(g.members.map((m) => (entryOf(m) || { title: m }).title))].map((t) => el('span', { class: 'chip' }, t)) : el('span', { class: 'muted small' }, 'No entries')),
         el('span', { class: 'muted small' }, g.holders.length ? `Held by ${g.holders.join(', ')}` : 'No machine holds it'),
         el('label', { class: 'pick small' }, el('input', { type: 'checkbox', 'data-key': 'group-follow-' + g.name, checked: g.follow,
           onchange: (e) => groupPost(e.target.checked ? 'follow' : 'unfollow', g.name, [], e.target) }),
@@ -805,46 +812,6 @@ function storeSwitch() {
       el('button', { type: 'submit', class: ready ? 'primary' : '', disabled: sw.busy }, sw.busy ? 'Working…' : ready ? 'Switch' : 'Preview')),
     ready ? el('div', { class: 'callout' }, sw.preview.lines.length ? [el('p', {}, 'This moves:'), el('ul', {}, sw.preview.lines.map((l) => el('li', { class: 'mono small' }, l)))] : 'Nothing to move: everything is already there.') : null,
     sw.error ? el('p', { class: 'error', role: 'alert' }, sw.error) : null);
-}
-function opPanel(notAdded) {
-  const field = el('select', { name: 'field', 'aria-label': storesWord() + ' field', 'data-key': 'op-field' },
-    el('option', { value: '' }, notAdded.length ? 'pick a field…' : 'none to add'), notAdded.map((f) => el('option', { value: f.ref }, f.name)));
-  const ref = el('input', { name: 'ref', spellcheck: 'false', placeholder: 'op://vault/item/field', 'data-key': 'op-ref' });
-  const name = el('input', { name: 'name', spellcheck: 'false', placeholder: 'e.g. openai-key', 'data-key': 'op-name' });
-  const err = el('p', { class: 'error', role: 'alert' });
-  field.addEventListener('change', () => {
-    const f = op.fields.find((x) => x.ref === field.value);
-    ref.value = !f ? '' : f.store === 'vault' ? f.ref + '#' : f.ref;
-    if (f) name.value = slug(f.name);
-    if (f && f.store === 'vault') { ref.focus(); ref.setSelectionRange(ref.value.length, ref.value.length); }
-  });
-  const multi = stores().length > 1;
-  const status = multi ? `${plural(op.fields.length, 'field')} in ${stores().map((s) => s.name).join(', ')}; ${notAdded.length} not added yet. A secret keeps only the reference; the value stays in its store.`
-    : !op.connected && !stores().length ? '1Password is not connected on this broker (VP_OP_VAULT). You can still paste a reference.'
-      : op.error ? '1Password listing failed: ' + op.error
-        : `${plural(op.fields.length, 'field')} in the ${op.connected ? 'vault' : 'store'}, ${notAdded.length} not added yet. A secret keeps only the reference; the value stays in ${storesWord()}.`;
-  return el('form', { class: 'card panelbox', autocomplete: 'off', onsubmit: async (ev) => {
-    ev.preventDefault();
-    err.textContent = '';
-    try {
-      const r = await post('/api/secret', new URLSearchParams({ name: name.value.trim(), ref: ref.value.trim() }));
-      view.opAdd = false;
-      opForm = null;
-      await loadOp();
-      await load();
-      toast(`Added ${r.secret}. Now grant it to a machine.`);
-      openSheet({ secret: 's:' + r.secret });
-    } catch (e) {
-      if (e.message !== 'unauthorized') err.textContent = e.message;
-    }
-  } },
-  el('p', { class: 'muted small' }, status),
-  el('div', { class: 'form-row' },
-    el('label', { class: 'field' }, storesWord().replace(/^a s/, 'S') + ' field', field),
-    el('label', { class: 'field grow' }, 'Reference', ref),
-    el('label', { class: 'field' }, 'Name', name),
-    el('button', { type: 'submit', class: 'primary' }, 'Add secret')),
-  err);
 }
 
 function askMethods(asked) {
@@ -1119,16 +1086,9 @@ function varProblem(name) {
   return '';
 }
 
-function slug(name) {
-  const parts = name.split(' › ');
-  return (parts.length > 1 ? parts.slice(1) : parts).join(' ').toLowerCase()
-    .normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'secret';
-}
-const notAdded = () => op.fields.filter((f) => f.ref);
 const stores = () => (state && state.health && state.health.stores) || [];
 const storeName = (scheme) => (stores().find((s) => s.scheme === scheme) || {}).name || (scheme === 'op' || !scheme ? '1Password' : scheme);
 const storesWord = () => (stores().length > 1 ? 'a secret store' : storeName(stores()[0] && stores()[0].scheme));
-const notAddedByStore = (fields) => [...new Set(fields.map((f) => f.store || 'op'))].map((sc) => [`In ${storeName(sc)}, not added yet`, fields.filter((f) => (f.store || 'op') === sc)]);
 const form = () => $('#grant-form').elements;
 const preset = () => state.providers.find((p) => p.name === form().provider.value);
 function option(value, label, selected) {
@@ -1142,16 +1102,7 @@ function fillSelect(sel, groups) {
   }).flat());
   if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
 }
-const itemTitle = (name) => { const parts = name.split(' › '); return parts[parts.length > 2 ? 1 : 0]; };
-function items() {
-  const by = new Map();
-  for (const f of op.fields) {
-    if (!f.secret || !f.item || !state.secrets.some((s) => s.name === f.secret)) continue;
-    if (!by.has(f.item)) by.set(f.item, { key: f.item, title: itemTitle(f.name), secrets: [] });
-    if (!by.get(f.item).secrets.includes(f.secret)) by.get(f.item).secrets.push(f.secret);
-  }
-  return [...by.values()].filter((i) => i.secrets.length > 1);
-}
+const items = () => entries().filter((e) => grantable(e).length).map((e) => ({ key: e.key, title: e.title, secrets: grantable(e) }));
 const teamPicked = () => (state.groups || []).find((g) => 'g:' + g.name === form().secret.value) || null;
 function picked() {
   const v = form().secret.value;
@@ -1163,7 +1114,7 @@ function picked() {
 function secretName() {
   const f = form();
   if (f.secret.value.startsWith('i:')) return (items().find((i) => i.key === f.secret.value.slice(2)) || {}).title || '';
-  return f.secret.value.startsWith('r:') ? (notAdded().find((x) => 'r:' + x.ref === f.secret.value)?.name || '') : f.secret.value.slice(2);
+  return f.secret.value.slice(2);
 }
 const cookieLike = (names) => names.length > 0 && names.every((n) => /cookie|session/i.test(n));
 const websites = {};
@@ -1187,23 +1138,21 @@ function fillSheet() {
   const f = form();
   fillSelect(f.machine, [[null, [['', 'a machine…'], ...state.machines.map((m) => [m.name, m.name])]]]);
   if (!f.machine.value && state.machines.length === 1) f.machine.value = state.machines[0].name;
-  const grouped = items();
   fillSelect(f.secret, [
-    [null, [['', 'a secret…']]],
-    ['Groups', (state.groups || []).filter((g) => g.members.length).map((g) => ['g:' + g.name, `Group ${g.title} (${g.members.length} ${g.members.length === 1 ? 'secret' : 'secrets'})`])],
-    ...grouped.map((i) => [i.title, [['i:' + i.key, `All of ${i.title} (${i.secrets.length} fields)`], ...i.secrets.map((n) => ['s:' + n, n])]]),
-    [grouped.length ? 'Other secrets' : 'Secrets', state.secrets.filter((s) => !s.missing && !grouped.some((i) => i.secrets.includes(s.name))).map((s) => ['s:' + s.name, s.name])],
-    ...notAddedByStore(notAdded()).map(([heading, fields]) => [heading.replace(/^In /, ''), fields.map((x) => ['r:' + x.ref, x.name])]),
+    [null, [['', 'an entry…']]],
+    ['Groups', (state.groups || []).filter((g) => g.members.length).map((g) => ['g:' + g.name, `Group ${g.title}`])],
+    ['Entries', items().map((i) => ['i:' + i.key, i.title])],
   ]);
   if (!f.provider.options.length) {
     fillSelect(f.provider, [[null, [['', 'Custom host and rules']]], ['Provider preset', state.providers.map((p) => [p.name, `${cap(p.name)} preset`])]]);
   }
 }
 function openSheet(pick, fromLink = '') {
+  if (pick.secret && pick.secret.startsWith('s:')) { const e = entryOf(pick.secret.slice(2)); pick = { ...pick, secret: e ? 'i:' + e.key : '' }; }
   view.sheetFixed = fromLink ? {} : { machine: !!pick.machine, secret: !!pick.secret };
   const gf = $('#grant-form');
   gf.reset();
-  for (const k of ['provider', 'secret_name']) delete gf.elements[k].dataset.touched;
+  delete gf.elements.provider.dataset.touched;
   view.menu = '';
   fillSheet();
   const f = form();
@@ -1231,10 +1180,10 @@ function sheetHead() {
   f.secret.closest('label').hidden = !!fixed.secret;
   $('.sentence').hidden = !!(fixed.machine && fixed.secret);
   const team = teamPicked();
-  const name = team ? team.title : f.secret.value.startsWith('s:') ? f.secret.value.slice(2) : (f.secret.selectedOptions[0] || {}).textContent || 'a secret';
+  const name = team ? team.title : secretName() || 'an entry';
   const shown = fixed.secret ? name : fixed.machine ? f.machine.value : '';
   $('#give-word').replaceChildren('Give', shown ? el('strong', {}, ' ' + shown) : '');
-  const what = !fixed.secret ? 'a secret' : team ? `group ${team.title}` : name;
+  const what = !fixed.secret ? 'an entry' : team ? `group ${team.title}` : name;
   $('#sheet-title').textContent = `Grant ${what}${fixed.machine ? ' to ' + f.machine.value : ''}`;
 }
 function syncSheet() {
@@ -1248,7 +1197,6 @@ function syncSheet() {
     f.mode.value = 'proxy';
     f.host.required = false;
     f.var.setCustomValidity('');
-    $('#as-name').hidden = true;
     $('#real-warning').hidden = true;
     $('#read-only-field').hidden = false;
     $('#summary').replaceChildren();
@@ -1257,16 +1205,13 @@ function syncSheet() {
     submit.textContent = `Grant group ${team.title} to ${machine}`;
     return;
   }
-  const fromOp = f.secret.value.startsWith('r:');
-  $('#as-name').hidden = !fromOp;
-  if (fromOp && !f.secret_name.dataset.touched) f.secret_name.value = slug(secretName());
   const real = f.mode.value === 'passthrough';
   const p = preset();
   const machine = f.machine.value || 'the machine';
   const group = f.secret.value.startsWith('i:') ? picked() : null;
-  const secret = fromOp ? f.secret_name.value : group ? secretName() : f.secret.value.slice(2);
+  const secret = group ? secretName() : f.secret.value.slice(2);
   const site = p ? '' : website();
-  const cookie = cookieLike(fromOp ? [secretName()] : picked());
+  const cookie = cookieLike(picked());
   const variable = f.var.value.trim() || (!real && p ? p.var : fallbackVar(secret || 'SECRET_NAME'));
   f.var.placeholder = !real && p ? p.var : fallbackVar(secret || 'SECRET_NAME');
   f.var.closest('label').hidden = !!group;
@@ -1329,14 +1274,6 @@ async function createGrant(ev) {
   button.disabled = true;
   try {
     let secret = f.secret.value.slice(2);
-    if (f.secret.value.startsWith('r:')) {
-      secret = (await post('/api/secret', new URLSearchParams({ name: f.secret_name.value.trim(), ref: secret }))).secret;
-      await loadOp();
-      await load();
-      delete f.secret_name.dataset.touched;
-      fillSheet();
-      f.secret.value = 's:' + secret;
-    }
     const team = teamPicked();
     const group = f.secret.value.startsWith('i:') ? picked() : null;
     const q = team ? new URLSearchParams({ machine: f.machine.value, ttl: f.ttl.value, group: team.name }) : new URLSearchParams({ machine: f.machine.value, mode: f.mode.value, ttl: f.ttl.value, var: group ? '' : f.var.value.trim() });
@@ -1451,7 +1388,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target.name === 'secret') guessPreset();
     syncSheet();
   });
-  gf.addEventListener('input', (e) => { if (e.target.name === 'secret_name') e.target.dataset.touched = '1'; syncSheet(); });
+  gf.addEventListener('input', syncSheet);
   gf.addEventListener('submit', createGrant);
   gf.addEventListener('invalid', (e) => {
     const rules = e.target.closest('details');

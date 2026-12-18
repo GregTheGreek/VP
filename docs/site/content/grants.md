@@ -30,7 +30,7 @@ A password-manager item often holds several keys, such as a client ID and its se
 vp grant shop-client-id shop-client-secret --machine laptop
 ```
 
-Each field gets its own grant and variable (`SHOP_CLIENT_ID`, `SHOP_CLIENT_SECRET`), so you can still grant or revoke one field alone. On the owner page, pick "All of ITEM" in the grant sheet. Without `--host` or a preset, the grant is for the website saved on the item. A field added to the item later is imported but not granted until you grant it.
+Each field gets its own grant and variable (`SHOP_CLIENT_ID`, `SHOP_CLIENT_SECRET`), so you can still grant or revoke one field alone. On the owner page, each item is one entry: pick it in the grant sheet and every field goes to the machine. Without `--host` or a preset, the grant is for the website saved on the item. A field added to the item later reaches every machine that holds the item, within a minute.
 
 ## Grant a group of secrets
 
