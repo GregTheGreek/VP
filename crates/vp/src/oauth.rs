@@ -97,9 +97,19 @@ fn owned_item(handle: &str) -> Option<(&'static dyn Store, &str)> {
 
 pub fn connect(ctx: &Ctx, args: &[&str]) -> Res<()> {
     match args {
-        ["github", "--create-app", rest @ ..] => create_app(ctx, rest),
+        ["oauth2", "--create-app", "github", rest @ ..] | ["github", "--create-app", rest @ ..] => {
+            create_app(ctx, rest)
+        }
         ["github", name, rest @ ..] => connect_github(ctx, &conn_name(name)?, rest),
-        ["oauth2", "--manifest", preset] => {
+        ["oauth2", name, rest @ ..] if rest.windows(2).any(|w| w == ["--preset", "github"]) => {
+            let at = rest
+                .windows(2)
+                .position(|w| w == ["--preset", "github"])
+                .unwrap_or(0);
+            let rest = [&rest[..at], &rest[at + 2..]].concat();
+            connect_github(ctx, &conn_name(name)?, &rest)
+        }
+        ["oauth2", "--preset", preset, "--manifest"] | ["oauth2", "--manifest", preset] => {
             let p = PRESETS
                 .iter()
                 .find(|p| p.name == *preset && !p.manifest.is_empty())
@@ -241,7 +251,7 @@ fn connect_github(ctx: &Ctx, name: &str, rest: &[&str]) -> Res<()> {
         return Err(format!("invalid vault {vault:?}: name it without '/'"));
     }
     let client_id = client_id.or_else(|| default_client_id(ctx)).ok_or(
-        "no GitHub App configured: pass --client-id, or create one with `vp connect github --create-app --public-url URL`",
+        "no GitHub App configured: pass --client-id, or create one with `vp connect oauth2 --create-app github --public-url URL`",
     )?;
     if ctx.secrets()?.iter().any(|s| s.name == name) && !conns(ctx)?.iter().any(|c| c.name == name)
     {
@@ -1440,7 +1450,7 @@ fn settle(ctx: &Ctx, c: &mut Conn) -> Res<bool> {
         <[&str; 3]>::try_from(text.trim_end_matches('\n').split('\t').collect::<Vec<_>>())
     else {
         return Err(format!(
-            "{}: malformed; delete it and sign in again with `vp connect github {}`",
+            "{}: malformed; delete it and sign in again with `vp connect oauth2 {} --preset github`",
             path.display(),
             c.name
         ));
@@ -1508,7 +1518,10 @@ fn renew(ctx: &Ctx, c: &mut Conn) -> Res<()> {
         codes().insert(c.name.clone(), code.clone());
         let hint = match code.as_str() {
             "bad_refresh_token" if c.provider == "github" => {
-                "; reconnect with `vp connect github`".to_string()
+                format!(
+                    "; reconnect with `vp connect oauth2 {} --preset github`",
+                    c.name
+                )
             }
             "invalid_client" | "unauthorized_client" => format!(
                 "; the provider refused the app's client ID or secret, not the sign-in: fix the app, or sign in again with the right one using `vp connect oauth2 {}`",
@@ -1879,7 +1892,7 @@ pub fn restore_notes(ctx: &Ctx, taken: u64) -> Res<Vec<String>> {
                 )
             }
             None => format!(
-                "connection {}: its refresh token is from before 1Password and dead if the old broker renewed it after {}; vp serve moves it into 1Password. If renewal fails, sign in again with `vp connect github {}`.",
+                "connection {}: its refresh token is from before 1Password and dead if the old broker renewed it after {}; vp serve moves it into 1Password. If renewal fails, sign in again with `vp connect oauth2 {} --preset github`.",
                 c.name,
                 fmt_utc(taken),
                 c.name
@@ -2257,7 +2270,7 @@ fn create_app(ctx: &Ctx, rest: &[&str]) -> Res<()> {
                             &format!("{slug}\t{client_id}\t{settings}\n"),
                         )?;
                         let msg = format!(
-                            "Client ID {client_id} is saved on the broker. Last step, which GitHub manifests can't do: open <a href=\"{settings}\">the app's settings</a>, tick <b>Enable Device Flow</b> and save. Then run <code>vp connect github gh</code>.",
+                            "Client ID {client_id} is saved on the broker. Last step, which GitHub manifests can't do: open <a href=\"{settings}\">the app's settings</a>, tick <b>Enable Device Flow</b> and save. Then run <code>vp connect oauth2 gh --preset github</code>.",
                             client_id = html(&client_id),
                             settings = html(&settings)
                         );
@@ -2283,7 +2296,9 @@ fn create_app(ctx: &Ctx, rest: &[&str]) -> Res<()> {
         );
         if let Some((slug, client_id, settings)) = done {
             println!("created GitHub App {slug}, client ID {client_id}");
-            println!("Now tick \"Enable Device Flow\" at {settings}, then: vp connect github gh");
+            println!(
+                "Now tick \"Enable Device Flow\" at {settings}, then: vp connect oauth2 gh --preset github"
+            );
             return Ok(());
         }
     }

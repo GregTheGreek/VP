@@ -7,7 +7,7 @@ else
 fi
 python3 fakes/mock-github.py 18777 $life & mock=$!
 wait_until 5 port_up 18777
-VP_GITHUB_URL=http://127.0.0.1:18777 VP_GITHUB_API_URL=http://127.0.0.1:18777 $vp connect github gh-mock --client-id Iv1.mock >/dev/null 2>&1
+VP_GITHUB_URL=http://127.0.0.1:18777 VP_GITHUB_API_URL=http://127.0.0.1:18777 $vp connect oauth2 gh-mock --preset github --client-id Iv1.mock >/dev/null 2>&1
 store=$(store_of gh-mock)
 oauth_health() { curl -s -H "Authorization: Bearer $(cat .state/ui-token)" http://127.0.0.1:9095/api/state | jq -c '.health.oauth[] | select(.name == "gh-mock")'; }
 check "ui health: the connection, the account it signed in as, when its token expires" "gh-mock mock-octocat true" \

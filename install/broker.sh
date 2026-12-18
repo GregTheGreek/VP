@@ -293,7 +293,7 @@ trap 'code=$?; rm -rf "$tmp"; [[ -z $dist ]] || rm -rf "$clients"; exit "$code"'
   sudo grep -v '^VP_ADDR=\|^VP_UI_ADDR=\|^VP_OWNER=\|^VP_UI_URL=\|^VP_BROKER=\|^VP_PROXY=\|^VP_TLS_\|^IRON_PROXY_TUNNEL_TLS_' /etc/vp/broker.env 2>/dev/null ||
     printf '%s\n' '# Read by vp-proxy.service, vp.service and vp-backup.service. For real 1Password, add:' \
       '#   OP_SERVICE_ACCOUNT_TOKEN=...   a service account with only the vault for vp (and write access, for vp connect)' \
-      '#   VP_OP_VAULT=<that vault>       lists its fields in the catalog and `vp op list`' \
+      '#   VP_OP_VAULT=<that vault>       lists its fields in the catalog and `vp store list op`' \
       '# For Bitwarden Secrets Manager too (install bws; install/README.md):' \
       '#   BWS_ACCESS_TOKEN=...           a machine account with only the project for vp (write access for vp connect --store bws)' \
       '#   VP_BWS_PROJECT=<its ID>        lists its secrets in the catalog and `vp store list bws`' \

@@ -14,8 +14,9 @@ help_in_terminal() { script -qec "stty cols $1; COLUMNS= ${*:2}" /dev/null | tr 
 check "help: both binaries wrap piped help at 80 columns, and a terminal's help at its full width" "80 80 100 100 1 1" \
   "$(for cols in pipe 100 300; do for help in "$here/$vp grant --help" "$here/$mc --help"; do
        if [[ $cols == pipe ]]; then COLUMNS= $help | widest; elif [[ $cols == 100 ]]; then help_in_terminal $cols $help; else (( $(help_in_terminal $cols $help) > 140 )) && echo 1 || echo 0; fi; done; done | paste -sd' ')"
-check "help: vp --help lists commands only, and each command's help only its own forms" "0 1 6 6 6 6" \
+check "help: vp --help lists commands only, and each command's help only its own forms" "0 1 5 5 5 5" \
   "$($vp --help | grep -c '\[') $($vp --help | grep -c '^  vp connect  ') $($vp connect --help | grep -c '^  vp ') $($vp connect --help | grep -c '^  vp connect ') $($vp connect oauth2 -h | grep -c '^  vp connect ') $($vp help connect | grep -c '^  vp connect ')"
+check "broker: vp setup takes every harness the machine client does" "1" "$($vp setup 2>&1 | grep -c 'nanocode|claude|codex|cursor')"
 check "help: reflowed, every description is still there" "1 1" \
   "$(COLUMNS=300 $vp grant --help | grep -c 'give the machine a placeholder.*replaces an earlier grant of it$') $(aw --help | grep -c '^  vp pair  ')"
 check "machine client: no preset or store data compiled in" "0" \

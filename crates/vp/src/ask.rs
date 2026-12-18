@@ -560,7 +560,7 @@ pub fn cli(ctx: &Ctx, args: &[&str]) -> Res<()> {
                     "asks: no notifications; the owner page shows them (vp ask notify URL to send one per ask)"
                 ),
                 u if u.starts_with(SLACK) => println!(
-                    "asks: one message per ask, posted to the Slack webhook set with vp ask notify --slack (its URL is not shown)"
+                    "asks: one message per ask, posted to the Slack webhook (its URL is not shown)"
                 ),
                 u => println!("asks: one notification per ask, posted to {}", hook_host(u)),
             }
@@ -579,7 +579,7 @@ pub fn cli(ctx: &Ctx, args: &[&str]) -> Res<()> {
         }
         ["notify", "--slack", url] => set_hook(ctx, &path, url, true),
         ["notify", url] if !url.starts_with('-') => set_hook(ctx, &path, url, false),
-        _ => Err("usage: vp ask notify [URL | --slack URL | off]".into()),
+        _ => Err("usage: vp ask notify [URL | off]".into()),
     }
 }
 

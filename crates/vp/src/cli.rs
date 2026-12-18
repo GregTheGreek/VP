@@ -34,17 +34,15 @@ pub(crate) const USAGE: &str = "usage:
   vp machine import [--tag TAG] [--name NODE]... [--prune] [--yes] [--dry-run] [FILE | -]
                               add machines from `tailscale status --json`: peers tagged TAG (default
                               $VP_IMPORT_TAG, else tag:agent) and NODEs; --prune removes the rest
-  vp connect github <name> [--client-id ID] [--store SCHEME] [--vault VAULT]
-                              sign in once (device flow); vp serve keeps the tokens fresh
-  vp connect github --create-app --public-url URL [--listen ADDR] [--org ORG] [--name NAME]
-                              one-click GitHub App setup
-  vp connect oauth2 <name> [--client-id ID] [--preset linear|slack|google] [--issuer URL]
+  vp connect oauth2 <name> [--preset github|linear|slack|google] [--client-id ID] [--issuer URL]
            [--auth-url URL --token-url URL] [--device [--device-url URL]] [--resource URL]
            [--scope S]... [--client-secret-stdin] [--client-auth basic|post]
            [--callback loopback|broker] [--redirect-uri URL] [--store SCHEME] [--vault VAULT]
-                              sign in once with your own OAuth app (PKCE); the client secret, if
-                              any, is read from stdin and never granted
-  vp connect oauth2 --manifest slack
+                              sign in once (PKCE, or device flow for github); vp serve keeps the
+                              tokens fresh. A client secret, if any, is read from stdin and never granted
+  vp connect oauth2 --create-app github --public-url URL [--listen ADDR] [--org ORG] [--name NAME]
+                              one-click GitHub App setup
+  vp connect oauth2 --preset slack --manifest
                               print a Slack app manifest for your own app
   vp connect oauth2 --receive URL [--listen ADDR] [--timeout SECONDS] [--tailnet]
                               on your computer: forward the OAuth callback to the broker's owner page
@@ -80,8 +78,8 @@ pub(crate) const USAGE: &str = "usage:
   vp allow <host>... | vp allow list | vp allow rm <host>
                               hosts reachable with no credential; public package registries are built in
   vp list [--json] [--mine]   every machine's grants; elsewhere or with --mine, this machine's
-  vp ask notify [URL | --slack URL | off]
-                              post each ask from a refused machine to URL (such as ntfy) or Slack
+  vp ask notify [URL | off]   post each ask from a refused machine to URL, such as ntfy or a Slack
+                              webhook
   vp audit [--json] [--grant ID|PLACEHOLDER] [--machine NAME]
                               grant changes and proxied requests, from VP_AUDIT_LOG
   vp audit export             write a JSONL snapshot to VP_AUDIT_EXPORT_DIR (and VP_AUDIT_EXPORT_TO)
@@ -96,7 +94,8 @@ pub(crate) const USAGE: &str = "usage:
                               run cmd with its placeholders, proxy and CA
   vp up [--port N] [--env FILE] [-- <cmd>]
                               on a machine: a token-adding relay and an env file kept current
-  vp setup nanocode [DIR]     write vp's instructions into DIR/AGENTS.md
+  vp setup nanocode|claude|codex|cursor [DIR]
+                              write vp's instructions where that harness reads them
   vp try [NAME=]SCHEME:REF [--host HOST] [--machine NAME]
                               on a --network local broker: add a key, enroll this computer and grant
                               it; `vp try move USER@HOST --key FILE` moves it to a real broker
@@ -474,7 +473,7 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
         ["enroll", rest @ ..] => vp_machine::run::enroll(rest),
         ["try", rest @ ..] => trial::run(rest),
         ["up", rest @ ..] => vp_machine::up::up(rest),
-        ["setup", rest @ ..] => vp_machine::up::setup(rest),
+        ["setup", rest @ ..] => vp_machine::kits::setup(rest),
         ["backup", rest @ ..] => backup::backup(&ctx, rest),
         ["restore", rest @ ..] => backup::restore(&ctx, rest),
         _ => Err(USAGE.into()),

@@ -255,8 +255,8 @@ check "oauth2 localhost: the flow completes through [::1]" "0 oa_mock_" "$oa_cod
 $vp connect rm oa-spre >/dev/null
 check "oauth2 preset slack: the broker callback is refused" "nonzero no-url" \
   "$(timeout 10 $vp connect oauth2 oa-sbr --preset slack --auth-url $oa/authorize --token-url $oa/token --client-id pub-sbr --callback broker </dev/null >/dev/null 2>"$oa_tmp/sbr.err" && echo zero || echo nonzero) $(grep -q code_challenge= "$oa_tmp/sbr.err" && echo url || echo no-url)"
-check "oauth2 preset slack: --manifest prints JSON with the localhost redirect" "json 1" \
-  "$($vp connect oauth2 --manifest slack 2>/dev/null | jq -e . >/dev/null && echo json || echo not-json) $($vp connect oauth2 --manifest slack 2>/dev/null | grep -c 'http://localhost:8790/callback')"
+check "oauth2 preset slack: --manifest prints JSON with the localhost redirect, and its old form still does" "json 1" \
+  "$($vp connect oauth2 --preset slack --manifest 2>/dev/null | jq -e . >/dev/null && echo json || echo not-json) $($vp connect oauth2 --manifest slack 2>/dev/null | grep -c 'http://localhost:8790/callback')"
 
 if [[ -x .state/bin/aws ]]; then
   (
