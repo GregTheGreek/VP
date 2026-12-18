@@ -299,6 +299,7 @@ function route() {
   if (view.tab === 'machines' && view.adding) loadTailnet();
   render();
   window.scrollTo(0, 0);
+  document.querySelector('[data-key="confirm-remove"]')?.focus();
 }
 function render() {
   if (!state) return;
@@ -339,7 +340,8 @@ function machineMenu(m, n) {
       el('button', { type: 'button', role: 'menuitem', onclick: () => newCode(m.name) }, 'New install command…'),
       el('hr'),
       el('button', { type: 'button', role: 'menuitem', class: 'bad', disabled: !n, onclick: () => { view.confirmNext = m.name; go('machine', m.name); } },
-        n ? `Revoke ${allGrants(n)}…` : 'Nothing to revoke')) : null);
+        n ? `Revoke ${allGrants(n)}…` : 'Nothing to revoke'),
+      el('button', { type: 'button', role: 'menuitem', class: 'bad', onclick: () => { view.confirmNext = 'remove:' + m.name; go('machine', m.name); } }, 'Remove machine…')) : null);
 }
 
 function sortHeader(col, label) {
@@ -437,12 +439,13 @@ async function addMachine(name, button) {
   }
 }
 
-async function removeLed(name, leader, button) {
-  if (!confirm(`Remove ${name}? Its token and grants stop working now, and ${leader} gets the slot back.`)) return;
+async function removeMachine(name, button) {
   button.disabled = true;
   try {
     await post('/api/machine/remove', new URLSearchParams({ name }));
+    delete view.installs[name];
     toast(`Removed ${name}. Its token and placeholders now fail.`);
+    go('machines');
     await load();
   } catch (e) {
     report(e);
@@ -533,6 +536,22 @@ function machineView() {
   };
   const recent = audit.rows.filter((x) => x.machine === m.name).slice(0, 6);
   const by = enrolledBy(m.name);
+  const confirmRemove = () => {
+    const held = (state.groups || []).filter((g) => g.holders.includes(m.name));
+    const asks = pendingAsks().filter((a) => a.machine === m.name).length;
+    return el('div', { class: 'callout bad', role: 'alertdialog', 'aria-label': 'Confirm remove' },
+      el('p', {}, el('strong', {}, `Remove ${m.name}`)),
+      el('ul', { class: 'losing' },
+        el('li', {}, 'Revokes its token'),
+        live.length ? el('li', {}, `Revokes ${plural(live.length, 'grant')}`) : null,
+        held.map((g) => el('li', {}, `Removes it from group ${g.name}`)),
+        ledGroups(m.name).map((g) => el('li', {}, `Ends its role as leader of group ${g.name}`)),
+        by ? el('li', {}, `Gives ${by.leader} its slot in group ${by.name} back`) : null,
+        asks ? el('li', {}, `Drops ${plural(asks, 'pending ask')}`) : null),
+      el('div', { class: 'bar gap-top' },
+        el('button', { type: 'button', class: 'danger', 'data-key': 'confirm-remove', onclick: (e) => removeMachine(m.name, e.currentTarget) }, `Remove ${m.name}`),
+        el('button', { type: 'button', 'data-key': 'cancel-remove', onclick: () => { view.confirm = ''; render(); } }, 'Cancel')));
+  };
   const leads = ledGroups(m.name).map((g) => [
     el('div', { class: 'bar' }, el('h2', { class: 'grow' }, `Leads group ${g.name}`),
       el('span', { class: 'muted small' }, `${g.led.length} of ${g.max} machines at once`)),
@@ -540,7 +559,7 @@ function machineView() {
       el('p', { class: 'muted small row' }, `With its own token, ${m.name} enrolls machines that hold ${g.name} (vp group enroll ${g.name}) and removes the ones it enrolled. It can't change the group. On the broker, vp group leader ${g.name} off stops it; the machines below keep working until you remove them.`),
       g.led.length ? g.led.map((n) => { const x = state.machines.find((y) => y.name === n); const ss = x ? seen(x) : null;
         return el('div', { class: 'row item' }, el('div', { class: 'lines' }, el('span', { class: 'name' }, dot(ss ? ss[0] : null), el('a', { href: '#/machine/' + encodeURIComponent(n) }, n)), el('span', { class: 'muted small' }, ss ? ss[1] : 'no request yet')),
-          el('button', { type: 'button', class: 'outline-danger', 'data-key': 'remove-' + n, 'aria-label': `Remove ${n}…`, onclick: (e) => removeLed(n, m.name, e.currentTarget) }, 'Remove…')); })
+          el('button', { type: 'button', class: 'outline-danger', 'data-key': 'remove-' + n, 'aria-label': `Remove ${n}…`, onclick: () => { view.confirmNext = 'remove:' + n; go('machine', n); } }, 'Remove…')); })
         : el('p', { class: 'empty' }, 'No machines enrolled right now.'))]).flat();
   return [
     back,
@@ -564,6 +583,9 @@ function machineView() {
       : el('div', { class: 'bar' }, el('span', { class: 'grow muted small' }, 'Lost this machine, or think it is compromised?'),
         el('button', { type: 'button', class: 'outline-danger', 'data-key': 'revoke-all', disabled: !live.length, onclick: () => { view.revoking = null; view.confirm = m.name; render(); } },
           live.length ? `Revoke ${allGrants(live.length)}…` : 'Nothing to revoke')),
+    view.confirm === 'remove:' + m.name ? confirmRemove()
+      : el('div', { class: 'bar' }, el('span', { class: 'grow muted small' }, 'Done with this machine?'),
+        el('button', { type: 'button', class: 'outline-danger', 'data-key': 'remove-machine', onclick: () => { view.revoking = null; view.confirm = 'remove:' + m.name; render(); document.querySelector('[data-key="confirm-remove"]')?.focus(); } }, 'Remove machine…')),
     el('div', { class: 'bar' }, el('h2', { class: 'grow' }, 'Recent activity'),
       el('button', { type: 'button', class: 'link', onclick: () => { view.filter = 'all'; view.fmachine = m.name; view.fgrant = ''; go('activity'); } }, 'All activity')),
     el('div', { class: 'list events' }, recent.length ? recent.map(eventRow) : el('p', { class: 'empty' }, 'Nothing yet.')),

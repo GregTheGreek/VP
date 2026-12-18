@@ -310,14 +310,7 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
             Ok(())
         }
         ["machine", "rm", name] => {
-            let mut machines = ctx.machines()?;
-            let before = machines.len();
-            machines.retain(|m| m.name != *name);
-            if machines.len() == before {
-                return Err(format!("unknown machine {name}"));
-            }
-            forget_removed_machine(&ctx, name)?;
-            ctx.save_machines(&machines)?;
+            remove_machine(&ctx, name)?;
             ctx.apply(true)?;
             println!("machine {name} removed; its token and its grants' placeholders are now rejected everywhere");
             Ok(())

@@ -1434,6 +1434,17 @@ pub(crate) fn revoke_machine(ctx: &Ctx, name: &str) -> Res<(usize, bool)> {
     Ok((n, cut))
 }
 
+pub(crate) fn remove_machine(ctx: &Ctx, name: &str) -> Res<()> {
+    let mut machines = ctx.machines()?;
+    let before = machines.len();
+    machines.retain(|m| m.name != name);
+    if machines.len() == before {
+        return Err(format!("unknown machine {name}"));
+    }
+    forget_removed_machine(ctx, name)?;
+    ctx.save_machines(&machines)
+}
+
 pub(crate) fn forget_removed_machine(ctx: &Ctx, name: &str) -> Res<()> {
     revoke_matching(ctx, |g| g.machine == name)?;
     list::removed(ctx, name)?;

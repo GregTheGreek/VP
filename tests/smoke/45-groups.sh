@@ -88,14 +88,21 @@ check "group leader: --max caps its machines at once" "1 2" \
   "$(lead enroll ci | grep -c 'its limit') $($vp machine list | grep -c '^smoke-lead-ci-')"
 check "group leader: removes only machines it enrolled" "1 1 1" \
   "$(lead remove smoke-grp-b | grep -c 'removes only its own') $($vp machine list | grep -c '^smoke-grp-b') $(lead remove smoke-lead | grep -c 'removes only its own')"
-check "ui remove: the owner page removes a machine a leader enrolled, and no other" "smoke-lead-ci-2 smoke-lead 0 0 400 1" \
-  "$(uapi -d name=smoke-lead-ci-2 $ui/api/machine/remove | jq -r '"\(.machine) \(.leader)"') $($vp machine list | grep -c '^smoke-lead-ci-2') $(led_grants smoke-lead-ci-2) $(uapi -o /dev/null -w '%{http_code}' -d name=smoke-lead $ui/api/machine/remove) $($vp machine list | awk '$1 == "smoke-lead"' | wc -l)"
+check "ui remove: the owner page removes a machine a leader enrolled; an unknown name is 404" "smoke-lead-ci-2 0 0 404" \
+  "$(uapi -d name=smoke-lead-ci-2 $ui/api/machine/remove | jq -r .machine) $($vp machine list | grep -c '^smoke-lead-ci-2') $(led_grants smoke-lead-ci-2) $(uapi -o /dev/null -w '%{http_code}' -d name=smoke-lead-nope $ui/api/machine/remove)"
 lead enroll ci >/dev/null
 lead remove smoke-lead-ci-1 >/dev/null
 check "group leader: a removed machine is gone, its grants revoked, and its slot free again" "0 0 smoke-lead-ci-1" \
   "$($vp machine list | grep -c '^smoke-lead-ci-1') $(led_grants smoke-lead-ci-1) $(lead enroll ci | awk -F'\t' '$1 == "machine" {print $2}')"
 $vp group leader ci off >/dev/null
 check "group leader off: the leader enrolls nothing more" "1" "$(lead enroll ci | grep -c 'is not the leader of group ci')"
+$vp group leader ci --machine smoke-lead --max 2 >/dev/null
+$vp grant @dev --machine smoke-lead >/dev/null 2>&1
+dev_holds() { uapi $ui/api/state | jq -r '[.groups[] | select(.name == "dev") | .holders[] | select(. == "smoke-lead")] | length'; }
+held=$(dev_holds)
+check "ui remove: removing an enrolled leader that holds a group revokes its grants and token, drops its role and holding, and keeps the machines it enrolled" \
+  "1 smoke-lead 0 0 401 null 0 1" \
+  "$held $(uapi -d name=smoke-lead $ui/api/machine/remove | jq -r .machine) $($vp machine list | awk '$1 == "smoke-lead"' | wc -l) $(led_grants smoke-lead) $(env_status "$lead_tok" 127.0.0.1 | cut -d' ' -f1) $(uapi $ui/api/state | jq -r '.groups[] | select(.name == "ci") | .leader') $(dev_holds) $($vp machine list | grep -c '^smoke-lead-ci-1')"
 for m in $($vp machine list | cut -f1 | grep '^smoke-lead'); do $vp revoke --machine "$m" >/dev/null 2>&1; $vp machine rm "$m" >/dev/null 2>&1; done
 $vp group delete ci >/dev/null 2>&1
 

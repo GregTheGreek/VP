@@ -7,6 +7,7 @@ Each release names its version (`vp version` on the broker and on every machine)
 ## Unreleased
 
 - **`vp update` installs the newest release.** On a broker installed with the install line or the Mac package, a plain `vp update` checks for a newer signed release and installs it, with the health check and rollback of automatic updates; `vp update on` and `off` only decide whether that also happens by itself once a day. `vp update` used to print the status and tell you to run the install line again. The status is now `vp update status` (or `vp version`), which still needs no password on a Mac.
+- **Remove a machine from the owner page.** Remove machine… in a machine's menu and on its page lists what goes before you confirm: its grants are revoked, its token and install command stop working, it leaves the groups it holds, a group leader loses its role (the machines it enrolled stay) and its pending asks are dropped. The owner page used to remove only a machine a group leader enrolled; `vp machine rm` does the same as before.
 - `sudo vp update` on a Mac no longer prints `getcwd: cannot access parent directories` when run from your home folder: the updater and `vp machine import` no longer start the vp user's shell in a folder it can't read.
 
 ## 0.2.0, 2026-12-16

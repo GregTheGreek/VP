@@ -606,18 +606,16 @@ fn remove_from(ctx: &Ctx, body: &str) -> Resp {
         Ok(l) => l,
         Err(e) => return err(500, &e),
     };
-    let leader = match crate::groups::remove_led(ctx, &name) {
-        Ok(l) => l,
-        Err(e) => return err(400, &e),
-    };
+    match crate::remove_machine(ctx, &name) {
+        Ok(()) => {}
+        Err(e) if e.starts_with("unknown machine") => return err(404, &e),
+        Err(e) => return err(500, &e),
+    }
     if let Err(e) = ctx.apply(true) {
         return err(500, &format!("{name} removed, but: {e}"));
     }
-    eprintln!("vp serve: machine {name}, enrolled by {leader}, removed from the owner page");
-    json(
-        200,
-        format!("{{\"machine\":{},\"leader\":{}}}", js(&name), js(&leader)),
-    )
+    eprintln!("vp serve: machine {name} removed from the owner page");
+    json(200, format!("{{\"machine\":{}}}", js(&name)))
 }
 
 fn code_from(ctx: &Ctx, body: &str, listen: Option<&str>) -> Resp {
