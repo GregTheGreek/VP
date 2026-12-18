@@ -17,6 +17,7 @@ if [[ -z ${VP_UPDATE_RUNNING:-} ]]; then
   VP_UPDATE_RUNNING=$copy VP_UPDATE_OWNER=1 exec perl -MFcntl=:flock -e 'open(my $f, ">>", shift) or die "$!\n"; flock($f, LOCK_EX) or die "$!\n"; exit(system(@ARGV) >> 8)' "$work/lock" bash "$copy" "$@"
 fi
 self=$VP_UPDATE_RUNNING
+cd /
 if [[ ${VP_UPDATE_OWNER:-} == 1 ]]; then trap 'rm -f "$self"' EXIT; export VP_UPDATE_OWNER=0; fi
 if [[ $os == Darwin ]]; then p=private/; else p=; fi
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -c1-64; }
@@ -283,13 +284,12 @@ case "${1:-} ${2:-}" in
   remember result ""
   say_status
   echo "Automatic updates are on. Once a day this broker checks $(site) and installs a newer release signed with a pinned release key,"
-  echo "then checks itself with a request through the proxy and rolls back on its own if that fails. Off: vp update off.  Now: vp update now." ;;
+  echo "then checks itself with a request through the proxy and rolls back on its own if that fails. Off: vp update off.  Now: vp update." ;;
 "off "*)
   rm -f "$conf/auto"
   say_status
   echo "Automatic updates are off. vp still says when a newer release is out (vp update reminders off stops that)." ;;
-"now "*)
-  auto || die "automatic updates are off: vp update on first, or run the install line again by hand"
+" " | "now "*)
   apply; c=$?; say_status; exit $c ;;
 "back "*)
   [[ -f $work/snapshot.tgz ]] || die "there is no earlier install to go back to"
@@ -304,6 +304,6 @@ case "${1:-} ${2:-}" in
 "locked back") back ;;
 "reminders on") rm -f "$conf/reminders"; say_status; echo "vp says when a newer release is out (one anonymous check a day)." ;;
 "reminders off") echo off >"$conf/reminders"; say_status; echo "No more version checks or reminders$(auto && echo "; automatic updates stay on and still check daily")." ;;
-"status "* | " ") say_status; cat "$status" ;;
-*) echo "usage: vp update [on | off | now | back | check | reminders on|off]" >&2; exit 2 ;;
+"status "*) say_status; cat "$status" ;;
+*) echo "usage: vp update [on | off | back | check | status | reminders on|off]" >&2; exit 2 ;;
 esac

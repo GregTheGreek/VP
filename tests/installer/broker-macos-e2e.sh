@@ -267,10 +267,12 @@ if [[ $mode == release ]]; then
   second=$(next_release "e2e mac release")
   has "update: a newer release publishes" "staged vp $version" "$(publish)"
   upd check >/dev/null
-  has "update: vp version says it is out, and installs nothing while off" "is out; run the install line again to upgrade, or turn on automatic updates with: vp update on" "$(vp version)"
+  has "update: vp version says it is out, and installs nothing while off" "is out; install it with: vp update (vp update on installs new releases by itself)" "$(vp version)"
   check "update: still the first release" "$first" "$(installed_key)"
+  has "update: a plain vp update installs it on a Mac with automatic updates off, from a folder the vp user can't read" "updated to broker-$second" \
+    "$(cd "$HOME" && sudo vp update 2>&1)"
+  check "update: and the vp user's shell never starts in that folder" "0" "$(grep -c 'getcwd' <<<"$(cd "$HOME" && sudo vp update status 2>&1; cd "$HOME" && sudo vp update 2>&1)")"
   has "update: vp update on" "Automatic updates are on" "$(upd on)"
-  has "update: vp update now installs it on a Mac" "updated to broker-$second" "$(upd now)"
   check "update: the CA kept, and vp run swaps after the update" "$ca Bearer <placeholder> swapped" "$(sudo shasum -a 256 /var/lib/vp/ca/ca.crt) $(swap)"
   has "update: vp update back returns to the first release" "Back on broker-$first" "$(upd back)"
   check "update: and vp run swaps there too" "Bearer <placeholder> swapped" "$(swap)"

@@ -207,7 +207,7 @@ function attention() {
   if (b.key) out.push(['warn', 'The backup key is still on the broker. Save it in your password manager, then delete it.', 'broker']);
   if (b.legacy) out.push(['warn', 'Backups use the old backup key, which a quantum computer could break.', 'broker']);
   const u = state.update;
-  if (u && u.newer) out.push(['warn', `vp ${u.version || 'broker-' + u.latest} is out.` + (u.auto ? ' Automatic updates install it within a day.' : ' Run the install line again, or turn on automatic updates.'), 'broker']);
+  if (u && u.newer) out.push(['warn', `vp ${u.version || 'broker-' + u.latest} is out.` + (u.auto ? ' Automatic updates install it within a day.' : ' Install it with vp update on the broker.'), 'broker']);
   if (u && /rolled back|failed/.test(u.result) && state.now - u.at < 7 * 86400) out.push(['bad', `Update: ${u.result}`, 'broker']);
   const h = state.health;
   if (h) {
@@ -996,7 +996,7 @@ function brokerView() {
       : 'Automatic updates are off. Turn on: ';
     const cmd = u.available ? el('code', {}, u.auto ? 'vp update off' : 'vp update on') : null;
     const last = u.result ? ` Last update: ${u.result}${u.at ? ' (' + ago(u.at) + ')' : ''}.` : '';
-    if (u.newer) row('warn', `vp ${u.version || 'broker-' + u.latest} is out`, auto, cmd, last);
+    if (u.newer) row('warn', `vp ${u.version || 'broker-' + u.latest} is out`, u.available ? ['Install it now with ', el('code', {}, 'vp update'), ' on the broker. '] : '', auto, cmd, last);
     else row(u.error ? null : 'ok', u.checked ? 'vp is up to date' : 'Version not checked yet', u.error ? `Last check failed: ${u.error}. ` : '', auto, cmd, last);
   }
   const h = state.health;

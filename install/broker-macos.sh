@@ -358,7 +358,7 @@ sudo install -m 644 "$dist"/vp-linux-x86_64 "$dist"/vp-linux-aarch64 "$dist"/vp-
 sudo tee /usr/local/bin/vp >/dev/null <<EOF
 #!/bin/sh
 uninstall_marker=install/broker-macos.sh
-case "\$1 \${2:-}" in "update on" | "update off" | "update now" | "update back" | "update check" | "update reminders") shift; exec sudo /usr/local/lib/vp/update.sh "\$@" ;; esac
+case "\$1 \${2:-}" in "update " | "update on" | "update off" | "update now" | "update back" | "update check" | "update reminders") shift; exec sudo /usr/local/lib/vp/update.sh "\$@" ;; esac
 case "\${1:-}" in help | --help | -h) exec /usr/local/lib/vp/vp help \${2:+"\$2"} ;; esac
 for a; do case \$a in --) break ;; --help | -h) exec /usr/local/lib/vp/vp help "\$1" ;; esac; done
 has_src() {
@@ -380,7 +380,7 @@ $([[ $net == local ]] && echo 'case "$1" in run | up | enroll | list) [ "$(id -u
 if [ "\$(id -un)" != _vp ]; then
   if [ "\$1 \$2" = "machine import" ] && [ -n "$ts" ] && ! has_src "\$@"; then
     st=\$("$ts" status --json) || exit 1
-    printf '%s\n' "\$st" | sudo -u _vp /usr/local/bin/vp "\$@" -
+    printf '%s\n' "\$st" | (cd / && sudo -u _vp /usr/local/bin/vp "\$@" -)
     exit
   fi
   exec sudo /usr/local/lib/vp/launch cli "\$@"
@@ -471,7 +471,7 @@ backup)
 esac
 EOF
 sudo chmod 755 /usr/local/lib/vp/launch
-read_only=$(for c in "check" "check --json" "version" "--version" "update" "update status"; do printf '/usr/local/lib/vp/launch cli %s, ' "$c"; done)
+read_only=$(for c in "check" "check --json" "version" "--version" "update status"; do printf '/usr/local/lib/vp/launch cli %s, ' "$c"; done)
 printf '%%admin ALL=(root) NOPASSWD: %s\n' "${read_only%, }" >"$tmp/sudoers"
 if /usr/sbin/visudo -cqf "$tmp/sudoers" >/dev/null; then sudo install -m 440 -o root -g wheel "$tmp/sudoers" /etc/sudoers.d/vp; else sudo rm -f /etc/sudoers.d/vp; fi
 daemon() {

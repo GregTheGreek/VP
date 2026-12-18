@@ -40,11 +40,11 @@ impl Status {
         let v = self.newer()?;
         Some(if self.auto() {
             format!(
-                "vp {v} is out; automatic updates install it within a day (vp update now installs it now)"
+                "vp {v} is out; automatic updates install it within a day (vp update installs it now)"
             )
         } else {
             format!(
-                "vp {v} is out; run the install line again to upgrade, or turn on automatic updates with: vp update on"
+                "vp {v} is out; install it with: vp update (vp update on installs new releases by itself)"
             )
         })
     }

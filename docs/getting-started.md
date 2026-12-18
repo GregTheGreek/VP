@@ -206,7 +206,7 @@ When an agent lacks a key, `vp run` and the proxy print a link to the owner page
 
 - **Find out about releases:** on [GitHub](https://github.com/GregTheGreek/VP), choose Watch → Custom → Releases. Releases marked **Security** in [CHANGELOG.md](../CHANGELOG.md) should be installed the same day; see [SECURITY.md](../SECURITY.md).
 - **Automatic updates (brokers installed with the install line):** `vp update on` on the broker installs each new signed release within a day and rolls back by itself if the broker fails a check afterwards; `vp update off` stops it. They are off unless you turn them on. Either way, `vp version` and the owner page say when a newer release is out.
-- **Upgrade the broker** by running its install line again (from a clone: `git -C vp pull && vp/install/broker.sh`). State, grants and settings are kept.
+- **Upgrade the broker** with `vp update` on it, or by running its install line again (from a clone: `git -C vp pull && vp/install/broker.sh`). State, grants and settings are kept.
 - **Then upgrade each machine** with the line its installer printed: `curl -sS -H "Authorization: Bearer $(cat ~/.config/vp/token)" http://<broker>:9094/v1/install | sh`.
 - `vp version` on each machine shows what it runs. Don't install an older version over a newer one.
 

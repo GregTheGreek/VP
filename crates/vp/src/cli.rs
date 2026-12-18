@@ -106,8 +106,10 @@ pub(crate) const USAGE: &str = "usage:
   vp restore <FILE | -> --key <FILE | SCHEME:REF> [--force]
                               replace the state with a backup (stop the broker first)
   vp version                  this broker's vp version, whether automatic updates are on and whether a newer one is out
-  vp update [on | off]        turn automatic updates on or off (off by default)
-  vp update now | back | check   update now; go back to the install before the last update; check for a newer one
+  vp update                   install the newest signed release now, roll back by itself if the broker fails its check
+  vp update status            whether automatic updates are on and whether a newer release is out
+  vp update on | off          turn automatic updates on or off (off by default)
+  vp update back | check      go back to the install before the last update; check for a newer one
   vp update reminders on|off  the daily anonymous version check behind the reminders (on by default)";
 
 const COMMANDS: &str = "usage: vp <command>; vp <command> --help shows its forms
@@ -140,7 +142,7 @@ The broker:
   vp backup     encrypted backups of the broker's state
   vp restore    restore a backup
   vp version    this broker's version and update status
-  vp update     automatic updates
+  vp update     install the newest release; automatic updates
 
 On a machine:
   vp enroll     trade a one-time code for the machine's token
@@ -197,12 +199,12 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
             println!("{}", update::Status::read(&ctx).summary());
             Ok(())
         }
-        ["update"] | ["update", "status"] => {
+        ["update", "status"] => {
             println!("{}", update::Status::read(&ctx).summary());
             Ok(())
         }
         ["restart", ..] => Err("vp restart runs as root: use the broker's /usr/local/bin/vp, which asks for sudo".into()),
-        ["update", ..] => Err("vp update on|off|now|back|check|reminders run as root: use the broker's /usr/local/bin/vp, which asks for sudo".into()),
+        ["update", ..] => Err("vp update [on|off|back|check|reminders] runs as root: use the broker's /usr/local/bin/vp, which asks for sudo".into()),
         ["secret", "add", name, source] => {
             let name = add_secret(&ctx, name, source)?;
             secret::saved(&ctx, &name)?;

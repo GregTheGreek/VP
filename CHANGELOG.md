@@ -4,6 +4,11 @@ Each release names its version (`vp version` on the broker and on every machine)
 
 **What stays compatible:** the broker's state (`/var/lib/vp`, `/etc/vp/broker.env`), backups, machine tokens and the machine protocol keep working across upgrades; a broker upgrade never needs machines re-enrolled. A machine running an older client keeps working with a newer broker until you re-run its install line. Anything that breaks this gets a **Breaking** entry with the steps to take. Downgrading is not supported.
 
+## Unreleased
+
+- **`vp update` installs the newest release.** On a broker installed with the install line or the Mac package, a plain `vp update` checks for a newer signed release and installs it, with the health check and rollback of automatic updates; `vp update on` and `off` only decide whether that also happens by itself once a day. `vp update` used to print the status and tell you to run the install line again. The status is now `vp update status` (or `vp version`), which still needs no password on a Mac.
+- `sudo vp update` on a Mac no longer prints `getcwd: cannot access parent directories` when run from your home folder: the updater and `vp machine import` no longer start the vp user's shell in a folder it can't read.
+
 ## 0.2.0, 2026-12-16
 
 - **A shorter install line.** `curl -fsSL https://vp.gregthegreek.com/install | sh` redirects to `install/get.sh` on `main` and installs the same signed release as the GitHub line, which keeps working.
