@@ -2,6 +2,7 @@ use crate::{Ctx, Grant, Machine, MachineToken, Res, Secret, ask, audit, now, sto
 use vp_machine::write_private;
 
 const GROUPS: &str = "groups.tsv";
+const TITLES: &str = "group-titles.tsv";
 const HOLDS: &str = "group-holds.tsv";
 const LEADERS: &str = "group-leaders.tsv";
 const LED: &str = "group-led.tsv";
@@ -9,6 +10,7 @@ const USAGE: &str = "usage: vp group list | vp group add GROUP SECRET... | vp gr
 
 pub struct Group {
     pub name: String,
+    pub title: String,
     pub follow: bool,
     pub members: Vec<String>,
 }
@@ -27,12 +29,27 @@ impl Hold {
     }
 }
 
+impl Group {
+    pub fn label(&self) -> String {
+        if self.title == self.name {
+            self.name.clone()
+        } else {
+            format!("{} ({})", self.title, self.name)
+        }
+    }
+}
+
 pub fn groups(ctx: &Ctx) -> Res<Vec<Group>> {
+    let titles = ctx.read_rows(TITLES)?;
     ctx.read_rows(GROUPS)?
         .into_iter()
         .map(|r| match r.as_slice() {
             [name, follow, members @ ..] => Ok(Group {
                 name: name.clone(),
+                title: titles
+                    .iter()
+                    .find(|t| t.len() == 2 && t[0] == *name)
+                    .map_or(name.clone(), |t| t[1].clone()),
                 follow: follow == "1",
                 members: members.iter().filter(|m| !m.is_empty()).cloned().collect(),
             }),
@@ -50,6 +67,12 @@ fn save_groups(ctx: &Ctx, groups: &[Group]) -> Res<()> {
             row.join("\t") + "\n"
         })
         .collect();
+    let titles: String = groups
+        .iter()
+        .filter(|g| g.title != g.name)
+        .map(|g| format!("{}\t{}\n", g.name, g.title))
+        .collect();
+    write_private(&ctx.state.join(TITLES), &titles)?;
     write_private(&ctx.state.join(GROUPS), &body)
 }
 
@@ -96,30 +119,88 @@ fn save_holds(ctx: &Ctx, holds: &[Hold]) -> Res<()> {
     write_private(&ctx.state.join(HOLDS), &body)
 }
 
-fn group_name(v: &str) -> Res<String> {
-    let v = v.strip_prefix('@').unwrap_or(v);
-    let ok = !v.is_empty()
-        && v.len() <= 40
-        && v.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && v.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    if ok {
-        Ok(v.to_string())
-    } else {
-        Err(format!(
-            "invalid group name {v:?}: lowercase letters, digits and -, such as dev or marketing"
-        ))
+const KEY_MAX: usize = 40;
+const TITLE_MAX: usize = 60;
+
+fn title_of(spec: &str) -> Res<String> {
+    let spec = spec.strip_prefix('@').unwrap_or(spec);
+    let title = spec.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() || title.chars().count() > TITLE_MAX || title.contains(char::is_control) {
+        return Err(format!(
+            "invalid group name {spec:?}: up to {TITLE_MAX} characters, such as Personal assistants or dev"
+        ));
+    }
+    Ok(title)
+}
+
+fn same_title(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+fn position(gs: &[Group], title: &str) -> Option<usize> {
+    gs.iter()
+        .position(|g| g.name == title)
+        .or_else(|| gs.iter().position(|g| same_title(&g.title, title)))
+}
+
+fn new_key(gs: &[Group], title: &str) -> String {
+    let mut slug = String::new();
+    for c in title.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    let slug = if slug.is_empty() { "group" } else { slug };
+    let fit = |base: &str, suffix: &str| {
+        let mut base = base[..base.len().min(KEY_MAX - suffix.len())].to_string();
+        while base.ends_with('-') {
+            base.pop();
+        }
+        base + suffix
+    };
+    (1..)
+        .map(|n| {
+            fit(
+                slug,
+                &if n == 1 {
+                    String::new()
+                } else {
+                    format!("-{n}")
+                },
+            )
+        })
+        .find(|k| !gs.iter().any(|g| g.name == *k))
+        .expect("a free key")
+}
+
+fn find(ctx: &Ctx, spec: &str) -> Res<Group> {
+    let title = title_of(spec)?;
+    let mut gs = groups(ctx)?;
+    match position(&gs, &title) {
+        Some(i) => Ok(gs.swap_remove(i)),
+        None => Err(format!(
+            "unknown group {title}; make it with vp group add {} SECRET...",
+            if title.contains(' ') {
+                format!("{title:?}")
+            } else {
+                title.clone()
+            }
+        )),
     }
 }
 
-fn find(ctx: &Ctx, name: &str) -> Res<Group> {
-    let name = group_name(name)?;
-    groups(ctx)?
-        .into_iter()
-        .find(|g| g.name == name)
-        .ok_or(format!(
-            "unknown group {name}; make it with vp group add {name} SECRET..."
-        ))
+fn at(gs: &[Group], spec: &str) -> Res<usize> {
+    let title = title_of(spec)?;
+    position(gs, &title).ok_or(format!("unknown group {title}"))
+}
+
+fn key_of(ctx: &Ctx, spec: &str) -> Res<String> {
+    let title = title_of(spec)?;
+    let gs = groups(ctx)?;
+    Ok(position(&gs, &title).map_or(title, |i| gs[i].name.clone()))
 }
 
 pub fn member_var(ctx: &Ctx, secret: &str) -> String {
@@ -219,7 +300,7 @@ pub fn grant(
     if !problems.is_empty() {
         return Err(format!(
             "group {}: nothing granted to {machine}:\n  {}",
-            g.name,
+            g.label(),
             problems.join("\n  ")
         ));
     }
@@ -320,7 +401,7 @@ fn joined(ctx: &Ctx, g: &Group, added: &[String]) -> Res<Vec<String>> {
                 )?;
                 out.push(format!(
                     "{machine} holds group {}: it gets {secret} once you approve the ask on the owner page",
-                    g.name
+                    g.label()
                 ));
                 continue;
             }
@@ -329,12 +410,12 @@ fn joined(ctx: &Ctx, g: &Group, added: &[String]) -> Res<Vec<String>> {
                     ask::group(ctx, &g.name, &machine, secret, &made.var, Some(&made))?;
                     out.push(format!(
                         "grant {} created: secret {secret} as {} for {} on {machine}, which holds group {}",
-                        made.id, made.var, made.host, g.name
+                        made.id, made.var, made.host, g.label()
                     ));
                 }
                 Err(e) => out.push(format!(
                     "{machine} holds group {} but can't get {secret}: {}",
-                    g.name,
+                    g.label(),
                     e.lines().next().unwrap_or("")
                 )),
             }
@@ -371,7 +452,7 @@ fn revoke_through(
 }
 
 pub fn revoke(ctx: &Ctx, group: &str, machine: &str) -> Res<usize> {
-    let name = group_name(group)?;
+    let name = key_of(ctx, group)?;
     if !holds(ctx)?
         .iter()
         .any(|h| h.group == name && h.machine == machine)
@@ -555,12 +636,12 @@ pub fn cli(ctx: &Ctx, args: &[&str]) -> Res<()> {
                     .map(|h| h.machine.as_str())
                     .collect();
                 println!(
-                    "{}\t{}\t{}\t{}\t{leader}",
+                    "{}\t{}\t{}\t{}\t{leader}\t{}",
                     g.name,
                     if g.follow {
-                        "follows new secrets"
+                        "gives new secrets right away"
                     } else {
-                        "asks before granting new secrets"
+                        "asks before giving new secrets"
                     },
                     if g.members.is_empty() {
                         "-".into()
@@ -571,7 +652,8 @@ pub fn cli(ctx: &Ctx, args: &[&str]) -> Res<()> {
                         "-".into()
                     } else {
                         holders.join(",")
-                    }
+                    },
+                    g.title
                 );
             }
             Ok(())
@@ -611,7 +693,7 @@ pub fn cli(ctx: &Ctx, args: &[&str]) -> Res<()> {
             Ok(())
         }
         ["leader", group, "off"] => {
-            let name = group_name(group)?;
+            let name = key_of(ctx, group)?;
             let mut ls = leaders(ctx)?;
             let before = ls.len();
             ls.retain(|l| l.group != name);
@@ -664,60 +746,52 @@ pub fn edit(ctx: &Ctx, args: &[&str]) -> Res<String> {
             add(ctx, group, &names)
         }
         ["rm", group, secrets @ ..] if !secrets.is_empty() => {
-            let name = group_name(group)?;
             let mut gs = groups(ctx)?;
-            let g = gs
-                .iter_mut()
-                .find(|g| g.name == name)
-                .ok_or(format!("unknown group {name}"))?;
+            let i = at(&gs, group)?;
+            let g = &mut gs[i];
+            let (name, label) = (g.name.clone(), g.label());
             let leaving: Vec<String> = secrets
                 .iter()
                 .filter(|s| g.members.iter().any(|m| m == *s))
                 .map(|s| s.to_string())
                 .collect();
             if let Some(s) = secrets.iter().find(|s| !leaving.iter().any(|l| l == *s)) {
-                return Err(format!("{s} is not in group {name}; nothing changed"));
+                return Err(format!("{s} is not in group {label}; nothing changed"));
             }
             g.members.retain(|m| !leaving.contains(m));
             save_groups(ctx, &gs)?;
             let n = revoke_through(ctx, &name, None, Some(&leaving))?;
             ctx.apply(true)?;
             Ok(format!(
-                "group {name}: removed {}; revoked {n} grant(s) made through the group (grants made directly stay)",
+                "group {label}: removed {}; revoked {n} grant(s) made through the group (grants made directly stay)",
                 leaving.join(", ")
             ))
         }
         ["delete", group] => {
-            let name = group_name(group)?;
             let mut gs = groups(ctx)?;
-            let before = gs.len();
-            gs.retain(|g| g.name != name);
-            if gs.len() == before {
-                return Err(format!("unknown group {name}"));
-            }
+            let g = gs.remove(at(&gs, group)?);
             save_groups(ctx, &gs)?;
-            let n = revoke_through(ctx, &name, None, None)?;
+            let n = revoke_through(ctx, &g.name, None, None)?;
             ctx.apply(true)?;
             Ok(format!(
-                "group {name} deleted; revoked {n} grant(s) made through it (grants made directly stay)"
+                "group {} deleted; revoked {n} grant(s) made through it (grants made directly stay)",
+                g.label()
             ))
         }
         ["follow", group, rest @ ..] if rest.is_empty() || rest == ["off"] => {
-            let name = group_name(group)?;
             let mut gs = groups(ctx)?;
-            let g = gs
-                .iter_mut()
-                .find(|g| g.name == name)
-                .ok_or(format!("unknown group {name}"))?;
+            let i = at(&gs, group)?;
+            let g = &mut gs[i];
+            let name = g.label();
             g.follow = rest.is_empty();
             save_groups(ctx, &gs)?;
             Ok(if rest.is_empty() {
                 format!(
-                    "group {name}: a secret added to it is granted at once to every machine that holds it, each grant audited and notified"
+                    "group {name}: a secret you add to it later goes right away to every machine that has the group, each grant audited and notified"
                 )
             } else {
                 format!(
-                    "group {name}: a secret added to it waits for your approval on each machine that holds it"
+                    "group {name}: a secret you add to it later waits for your approval on each machine that has the group"
                 )
             })
         }
@@ -726,7 +800,7 @@ pub fn edit(ctx: &Ctx, args: &[&str]) -> Res<String> {
 }
 
 fn add(ctx: &Ctx, group: &str, secrets: &[String]) -> Res<String> {
-    let name = group_name(group)?;
+    let title = title_of(group)?;
     let known = ctx.secrets()?;
     if let Some(s) = secrets
         .iter()
@@ -737,14 +811,21 @@ fn add(ctx: &Ctx, group: &str, secrets: &[String]) -> Res<String> {
         ));
     }
     let mut gs = groups(ctx)?;
-    let created = !gs.iter().any(|g| g.name == name);
-    if created {
-        gs.push(Group {
-            name: name.clone(),
-            follow: false,
-            members: vec![],
-        });
-    }
+    let found = position(&gs, &title);
+    let created = found.is_none();
+    let name = match found {
+        Some(i) => gs[i].name.clone(),
+        None => {
+            let name = new_key(&gs, &title);
+            gs.push(Group {
+                name: name.clone(),
+                title,
+                follow: false,
+                members: vec![],
+            });
+            name
+        }
+    };
     let g = gs.iter_mut().find(|g| g.name == name).expect("just added");
     let mut added = vec![];
     for s in secrets {
@@ -760,7 +841,8 @@ fn add(ctx: &Ctx, group: &str, secrets: &[String]) -> Res<String> {
         ctx.apply(true)?;
     }
     let mut out = vec![format!(
-        "group {name}{}: {} secret(s) added ({}), {} in all",
+        "group {}{}: {} secret(s) added ({}), {} in all",
+        g.label(),
         if created { " created" } else { "" },
         added.len(),
         if added.is_empty() {

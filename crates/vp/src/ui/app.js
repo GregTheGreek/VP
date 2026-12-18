@@ -186,10 +186,11 @@ async function revoke(kind, value, button) {
 function problemOf(x) {
   return x.event.startsWith('rejected') || x.event.startsWith('not-swapped');
 }
+const groupTitle = (key) => ((state.groups || []).find((g) => g.name === key) || { title: key }).title;
 const pendingAsks = () => (state.asks || []).filter((a) => a.status === 'pending');
 function askWords(a) {
   if (a.kind === 'group') {
-    const g = (a.from_grant || '').slice(1);
+    const g = groupTitle((a.from_grant || '').slice(1));
     return a.status === 'pending' ? `Group ${g} gained ${a.secret}: give it to ${a.machine} as ${a.var}?` : `${a.machine} got ${a.secret} through group ${g}`;
   }
   const what = a.secret ? `${a.secret} (${a.var})` : a.var;
@@ -358,9 +359,9 @@ const ledGroups = (name) => (state.groups || []).filter((g) => g.leader === name
 const enrolledBy = (name) => (state.groups || []).find((g) => g.led.includes(name));
 function leaderNote(m) {
   const leads = ledGroups(m.name);
-  if (leads.length) return leads.map((g) => `leads ${g.name}: ${g.led.length} of ${g.max}`).join(' · ');
+  if (leads.length) return leads.map((g) => `leads ${g.title}: ${g.led.length} of ${g.max}`).join(' · ');
   const by = enrolledBy(m.name);
-  return by ? `enrolled by ${by.leader} for ${by.name}` : '';
+  return by ? `enrolled by ${by.leader} for ${by.title}` : '';
 }
 function machinesView() {
   const holds = (m) => active().filter((g) => g.machine === m.name);
@@ -544,19 +545,19 @@ function machineView() {
       el('ul', { class: 'losing' },
         el('li', {}, 'Revokes its token'),
         live.length ? el('li', {}, `Revokes ${plural(live.length, 'grant')}`) : null,
-        held.map((g) => el('li', {}, `Removes it from group ${g.name}`)),
-        ledGroups(m.name).map((g) => el('li', {}, `Ends its role as leader of group ${g.name}`)),
-        by ? el('li', {}, `Gives ${by.leader} its slot in group ${by.name} back`) : null,
+        held.map((g) => el('li', {}, `Removes it from group ${g.title}`)),
+        ledGroups(m.name).map((g) => el('li', {}, `Ends its role as leader of group ${g.title}`)),
+        by ? el('li', {}, `Gives ${by.leader} its slot in group ${by.title} back`) : null,
         asks ? el('li', {}, `Drops ${plural(asks, 'pending ask')}`) : null),
       el('div', { class: 'bar gap-top' },
         el('button', { type: 'button', class: 'danger', 'data-key': 'confirm-remove', onclick: (e) => removeMachine(m.name, e.currentTarget) }, `Remove ${m.name}`),
         el('button', { type: 'button', 'data-key': 'cancel-remove', onclick: () => { view.confirm = ''; render(); } }, 'Cancel')));
   };
   const leads = ledGroups(m.name).map((g) => [
-    el('div', { class: 'bar' }, el('h2', { class: 'grow' }, `Leads group ${g.name}`),
+    el('div', { class: 'bar' }, el('h2', { class: 'grow' }, `Leads group ${g.title}`),
       el('span', { class: 'muted small' }, `${g.led.length} of ${g.max} machines at once`)),
     el('div', { class: 'list', 'data-leads': g.name },
-      el('p', { class: 'muted small row' }, `With its own token, ${m.name} enrolls machines that hold ${g.name} (vp group enroll ${g.name}) and removes the ones it enrolled. It can't change the group. On the broker, vp group leader ${g.name} off stops it; the machines below keep working until you remove them.`),
+      el('p', { class: 'muted small row' }, `With its own token, ${m.name} enrolls machines that hold ${g.title} (vp group enroll ${g.name}) and removes the ones it enrolled. It can't change the group. On the broker, vp group leader ${g.name} off stops it; the machines below keep working until you remove them.`),
       g.led.length ? g.led.map((n) => { const x = state.machines.find((y) => y.name === n); const ss = x ? seen(x) : null;
         return el('div', { class: 'row item' }, el('div', { class: 'lines' }, el('span', { class: 'name' }, dot(ss ? ss[0] : null), el('a', { href: '#/machine/' + encodeURIComponent(n) }, n)), el('span', { class: 'muted small' }, ss ? ss[1] : 'no request yet')),
           el('button', { type: 'button', class: 'outline-danger', 'data-key': 'remove-' + n, 'aria-label': `Remove ${n}…`, onclick: () => { view.confirmNext = 'remove:' + n; go('machine', n); } }, 'Remove…')); })
@@ -566,7 +567,7 @@ function machineView() {
     el('div', { class: 'title' },
       el('div', { class: 'bar' }, dot(s ? s[0] : null), el('h1', {}, m.name)),
       el('span', { class: 'muted' }, el('span', { class: 'mono' }, m.ips.join(', ')), s ? ' · ' + s[1] : '',
-        by ? [' · enrolled by ', el('a', { href: '#/machine/' + encodeURIComponent(by.leader) }, by.leader), ` for group ${by.name}`] : '')),
+        by ? [' · enrolled by ', el('a', { href: '#/machine/' + encodeURIComponent(by.leader) }, by.leader), ` for group ${by.title}`] : '')),
     ...leads,
     el('div', { class: 'bar' }, el('h2', { class: 'grow' }, 'Secrets on this machine'),
       el('button', { type: 'button', class: 'primary', 'data-key': 'grant-m', onclick: () => openSheet({ machine: m.name }) }, 'Grant a secret')),
@@ -627,6 +628,7 @@ function secretsView() {
     ...groupsSection(),
   ];
 }
+const followLabel = 'Give new secrets to this group\'s machines right away';
 function groupParams(action, group, secrets = []) {
   const q = new URLSearchParams({ action, group });
   for (const s of secrets) q.append('secret', s);
@@ -649,7 +651,7 @@ async function groupPost(action, group, secrets, button) {
 function groupPanel(g) {
   const members = new Set(g ? g.members : []);
   const err = el('p', { class: 'error', role: 'alert' });
-  const name = g ? null : el('input', { name: 'group', required: true, spellcheck: 'false', placeholder: 'dev', pattern: '[a-z0-9][a-z0-9-]{0,39}', title: 'Lowercase letters, digits and -, such as dev or marketing', 'data-key': 'group-name' });
+  const name = g ? null : el('input', { name: 'group', required: true, maxlength: 60, placeholder: 'Personal assistants', 'data-key': 'group-name' });
   const close = () => { view.groupEdit = ''; groupForm = null; render(); };
   return el('form', { class: 'card panelbox', autocomplete: 'off', 'data-key': 'group-form', onsubmit: async (ev) => {
     ev.preventDefault();
@@ -659,7 +661,7 @@ function groupPanel(g) {
     const add = picked.filter((n) => !members.has(n));
     const rm = [...members].filter((n) => !picked.includes(n));
     if (!picked.length && !g) return (err.textContent = 'Pick at least one secret for the group.');
-    if (!picked.length) return (err.textContent = `To empty ${g.name}, delete the group instead.`);
+    if (!picked.length) return (err.textContent = `To empty ${g.title}, delete the group instead.`);
     const button = ev.submitter || ev.currentTarget.querySelector('button[type=submit]');
     button.disabled = true;
     try {
@@ -676,7 +678,7 @@ function groupPanel(g) {
     }
   } },
   name ? el('label', { class: 'field' }, 'Group name', name) : null,
-  el('p', { class: 'muted small' }, g ? `Tick the secrets in ${g.name}. A secret you add reaches the machines that hold it only once you approve each ask${g.follow ? ', unless the group grants new secrets at once' : ''}. A secret you untick loses the grants it gave through the group; direct grants stay.`
+  el('p', { class: 'muted small' }, g ? `Tick the secrets in ${g.title}. A secret you add reaches the machines that have the group only once you approve each one${g.follow ? ', unless the group gives new secrets right away' : ''}. A secret you untick loses the grants it gave through the group; direct grants stay.`
     : 'Tick the secrets that belong together, such as the keys a project uses. Then grant the group to a machine in one step: each secret goes only to its own provider or the website saved in its item.'),
   el('div', { class: 'picks group-picks' }, state.secrets.length ? state.secrets.map((s) => el('label', { class: 'pick' },
     el('input', { type: 'checkbox', name: 'secret', value: s.name, checked: members.has(s.name), 'data-key': 'group-pick-' + s.name }),
@@ -693,19 +695,20 @@ function groupsSection() {
     const open = editing === g.name;
     const deleting = view.confirm === 'group:' + g.name;
     return [el('div', { class: 'row item' },
-      el('div', { class: 'lines' }, el('strong', {}, g.name),
+      el('div', { class: 'lines' }, el('span', {}, el('strong', {}, g.title), g.title !== g.name ? el('span', { class: 'mono muted small' }, ' @' + g.name) : null),
         el('span', { class: 'chips' }, g.members.length ? g.members.map((m) => el('span', { class: 'chip' }, m)) : el('span', { class: 'muted small' }, 'No secrets')),
         el('span', { class: 'muted small' }, g.holders.length ? `Held by ${g.holders.join(', ')}` : 'No machine holds it'),
         el('label', { class: 'pick small' }, el('input', { type: 'checkbox', 'data-key': 'group-follow-' + g.name, checked: g.follow,
           onchange: (e) => groupPost(e.target.checked ? 'follow' : 'unfollow', g.name, [], e.target) }),
-          el('span', {}, 'Grant secrets added later at once, without asking'))),
+          el('span', {}, followLabel)),
+        el('span', { class: 'muted small' }, 'When you add a secret to this group later, machines that have the group get it at once. Unticked, you approve each one first.')),
       el('div', { class: 'bar' },
         el('button', { type: 'button', class: 'outline-danger', 'data-key': 'group-delete-' + g.name, onclick: () => { view.confirm = deleting ? '' : 'group:' + g.name; render(); } }, 'Delete…'),
         el('button', { type: 'button', 'data-key': 'group-edit-' + g.name, 'aria-expanded': String(open), onclick: () => { view.groupEdit = open ? '' : g.name; groupForm = null; render(); } }, 'Edit'),
         el('button', { type: 'button', 'data-key': 'group-grant-' + g.name, disabled: !g.members.length, onclick: () => openSheet({ secret: 'g:' + g.name }) }, 'Grant…'))),
     open ? el('div', { class: 'row' }, (groupForm ||= groupPanel(g))) : null,
-    deleting ? el('div', { class: 'row' }, el('div', { class: 'callout bad', role: 'alertdialog', 'aria-label': `Delete group ${g.name}` },
-      el('p', {}, `Delete group ${g.name}? ${g.holders.length ? `${g.holders.join(', ')} ${g.holders.length === 1 ? 'loses' : 'lose'} the grants ${g.holders.length === 1 ? 'it' : 'they'} got through the group now. ` : ''}Grants made directly stay, and the secrets stay on the broker.`),
+    deleting ? el('div', { class: 'row' }, el('div', { class: 'callout bad', role: 'alertdialog', 'aria-label': `Delete group ${g.title}` },
+      el('p', {}, `Delete group ${g.title}? ${g.holders.length ? `${g.holders.join(', ')} ${g.holders.length === 1 ? 'loses' : 'lose'} the grants ${g.holders.length === 1 ? 'it' : 'they'} got through the group now. ` : ''}Grants made directly stay, and the secrets stay on the broker.`),
       el('div', { class: 'bar gap-top' },
         el('button', { type: 'button', class: 'danger', 'data-key': 'confirm-group-delete', onclick: (e) => { view.confirm = ''; groupPost('delete', g.name, [], e.currentTarget); } }, 'Delete group'),
         el('button', { type: 'button', 'data-key': 'cancel-group-delete', onclick: () => { view.confirm = ''; render(); } }, 'Cancel')))) : null];
@@ -860,15 +863,15 @@ function askView() {
   }
   if (!a) return [back, el('p', { class: 'empty' }, `There is no ask ${view.ask} any more: it was answered or expired more than a day ago.`)];
   const head = [back, el('div', { class: 'title' }, el('h1', {}, askWords(a)),
-    el('span', { class: 'muted' }, `${a.kind === 'group' ? `${a.machine} holds group ${a.from_grant.slice(1)}` : a.kind === 'not_granted' ? 'Refused: no grant' : 'Refused: outside its grant\'s rules'} · ${ago(a.created)}${a.count > 1 ? ` · ${a.count} tries` : ''}`))];
+    el('span', { class: 'muted' }, `${a.kind === 'group' ? `${a.machine} holds group ${groupTitle(a.from_grant.slice(1))}` : a.kind === 'not_granted' ? 'Refused: no grant' : 'Refused: outside its grant\'s rules'} · ${ago(a.created)}${a.count > 1 ? ` · ${a.count} tries` : ''}`))];
   if (a.status !== 'pending') {
     return [...head, el('p', { class: 'callout' }, a.status === 'approved' ? `Approved ${ago(a.decided)} as grant ${a.grant}.` : a.status === 'declined' ? `Declined ${ago(a.decided)}.` : 'Expired unanswered. The machine asks again if it still needs it.')];
   }
   if (a.kind === 'group') {
-    const g = a.from_grant.slice(1);
+    const g = groupTitle(a.from_grant.slice(1));
     const f = el('form', { class: 'card ask', id: 'ask-form' },
       el('p', {}, `${a.secret} was added to group ${g}. ${a.machine} holds the group, so approving gives it a placeholder in ${a.var}, sent only to ${a.secret}'s provider or website, with the group's expiry and limits.`),
-      el('p', { class: 'muted small' }, `Declining leaves ${a.machine}'s other grants from ${g} as they are. To have new secrets reach every machine that holds ${g} without asking, run vp group follow ${g} on the broker.`),
+      el('p', { class: 'muted small' }, `Declining leaves ${a.machine}'s other grants from ${g} as they are. To skip this step next time, tick “${followLabel}” on the group under Secrets.`),
       el('button', { type: 'submit', class: 'primary wide', 'data-key': 'ask-approve' }, `Give ${a.secret} to ${a.machine}`),
       el('button', { type: 'button', class: 'wide', 'data-key': 'ask-decline', onclick: (e) => answerAsk(a, 'decline', e.currentTarget) }, 'Decline'),
       el('p', { id: 'ask-error', class: 'error', role: 'alert' }));
@@ -1185,7 +1188,7 @@ function fillSheet() {
   const grouped = items();
   fillSelect(f.secret, [
     [null, [['', 'a secret…']]],
-    ['Groups', (state.groups || []).filter((g) => g.members.length).map((g) => ['g:' + g.name, `Group ${g.name} (${g.members.length} ${g.members.length === 1 ? 'secret' : 'secrets'})`])],
+    ['Groups', (state.groups || []).filter((g) => g.members.length).map((g) => ['g:' + g.name, `Group ${g.title} (${g.members.length} ${g.members.length === 1 ? 'secret' : 'secrets'})`])],
     ...grouped.map((i) => [i.title, [['i:' + i.key, `All of ${i.title} (${i.secrets.length} fields)`], ...i.secrets.map((n) => ['s:' + n, n])]]),
     [grouped.length ? 'Other secrets' : 'Secrets', state.secrets.filter((s) => !grouped.some((i) => i.secrets.includes(s.name))).map((s) => ['s:' + s.name, s.name])],
     ...notAddedByStore(notAdded()).map(([heading, fields]) => [heading.replace(/^In /, ''), fields.map((x) => ['r:' + x.ref, x.name])]),
@@ -1195,6 +1198,7 @@ function fillSheet() {
   }
 }
 function openSheet(pick, fromLink = '') {
+  view.sheetFixed = fromLink ? {} : { machine: !!pick.machine, secret: !!pick.secret };
   const gf = $('#grant-form');
   gf.reset();
   for (const k of ['provider', 'secret_name']) delete gf.elements[k].dataset.touched;
@@ -1218,7 +1222,21 @@ function openSheet(pick, fromLink = '') {
 function closeSheet() {
   $('#sheet').hidden = true;
 }
+function sheetHead() {
+  const f = form();
+  const fixed = view.sheetFixed || {};
+  f.machine.closest('label').hidden = !!fixed.machine;
+  f.secret.closest('label').hidden = !!fixed.secret;
+  $('.sentence').hidden = !!(fixed.machine && fixed.secret);
+  const team = teamPicked();
+  const name = team ? team.title : f.secret.value.startsWith('s:') ? f.secret.value.slice(2) : (f.secret.selectedOptions[0] || {}).textContent || 'a secret';
+  const shown = fixed.secret ? name : fixed.machine ? f.machine.value : '';
+  $('#give-word').replaceChildren('Give', shown ? el('strong', {}, ' ' + shown) : '');
+  const what = !fixed.secret ? 'a secret' : team ? `group ${team.title}` : name;
+  $('#sheet-title').textContent = `Grant ${what}${fixed.machine ? ' to ' + f.machine.value : ''}`;
+}
 function syncSheet() {
+  sheetHead();
   const f = form();
   const team = teamPicked();
   $('#rules').hidden = !!team;
@@ -1231,13 +1249,10 @@ function syncSheet() {
     $('#as-name').hidden = true;
     $('#real-warning').hidden = true;
     $('#read-only-field').hidden = false;
-    $('#summary').replaceChildren(
-      el('span', {}, `Programs on ${machine} get a placeholder for each secret in group ${team.name}: `, el('span', { class: 'mono' }, team.members.join(', ')), '.'),
-      el('span', { class: 'muted small' }, 'Each one goes only to its own provider or the website saved in its item. If one has neither, nothing is granted and the error names it.'),
-      el('span', { class: 'muted small' }, team.follow ? `A secret added to ${team.name} later reaches ${machine} at once, and you get a notification.` : `A secret added to ${team.name} later reaches ${machine} only once you approve it.`));
+    $('#summary').replaceChildren();
     const submit = $('#grant-form button[type=submit]');
     submit.className = 'primary wide';
-    submit.textContent = `Grant group ${team.name} to ${machine}`;
+    submit.textContent = `Grant group ${team.title} to ${machine}`;
     return;
   }
   const fromOp = f.secret.value.startsWith('r:');

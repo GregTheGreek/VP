@@ -15,7 +15,7 @@ out=$($vp grant @dev --machine smoke-grp 2>&1)
 check "group grant: one grant per member, each on its item's website" "SMOKE_GRP_ONE SMOKE_GRP_TWO 2" \
   "$(grep -o '^SMOKE_GRP_[A-Z]*=' <<<"$out" | tr -d = | paste -sd' ') $(grep -c 'for httpbin.org$' <<<"$out")"
 check "group grant: a member's placeholder is swapped for its real value" "200 Bearer MOCK-fakea-grp-one" "$(from_other "$(grp_ph SMOKE_GRP_ONE)")"
-check "group list: members and the machines that hold it" "dev|asks before granting new secrets|smoke-grp-one,smoke-grp-two|smoke-grp|-" \
+check "group list: members and the machines that hold it" "dev|asks before giving new secrets|smoke-grp-one,smoke-grp-two|smoke-grp|-|dev" \
   "$($vp group list | grep '^dev' | tr '\t' '|')"
 
 out=$($vp group add dev smoke-grp-three)
@@ -63,6 +63,17 @@ $vp secret rm smoke-grp-four >/dev/null
 check "secret rm: the secret leaves every group" "smoke-grp-three" "$($vp group list | awk -F'\t' '$1 == "dev" {print $3}')"
 check "owner page: creates a group, then deletes it" "1 smoke-grp-one,smoke-grp-three 1 0" \
   "$(uapi -d 'action=add&group=uigrp&secret=smoke-grp-one&secret=smoke-grp-three' $ui/api/group | jq -r .message | grep -c 'group uigrp created: 2 secret(s) added') $($vp group list | awk -F'\t' '$1 == "uigrp" {print $3}') $(uapi -d 'action=delete&group=uigrp' $ui/api/group | jq -r .message | grep -c 'group uigrp deleted') $($vp group list | grep -c '^uigrp')"
+
+check "owner page: a group name with spaces and capitals is shown as typed, keyed by its slug" "1 Personal assistants|smoke-grp-one 1" \
+  "$(uapi -d 'action=add&group=Personal%20assistants&secret=smoke-grp-one' $ui/api/group | jq -r .message | grep -c 'group Personal assistants (personal-assistants) created') $(uapi $ui/api/state | jq -r '.groups[] | select(.name == "personal-assistants") | "\(.title)|\(.members | join(","))"') $($vp group list | awk -F'\t' '$1 == "personal-assistants" && $6 == "Personal assistants"' | wc -l)"
+check "group names: the key and the name, in any case, reach the same group; a different name with the same slug gets its own key" "smoke-grp-one,smoke-grp-three 1 Personal assistants!" \
+  "$($vp group add 'personal ASSISTANTS' smoke-grp-three >/dev/null; $vp group list | awk -F'\t' '$1 == "personal-assistants" {print $3}') $($vp group add 'Personal assistants!' smoke-grp-one | grep -c 'created') $($vp group list | awk -F'\t' '$1 == "personal-assistants-2" {print $6}')"
+check "group names: vp grant and vp revoke take the key or the name" "1 0" \
+  "$($vp grant @personal-assistants --machine smoke-grp 2>&1 | grep -c 'SMOKE_GRP_ONE=') $($vp revoke '@Personal assistants' --machine smoke-grp >/dev/null; active SMOKE_GRP_ONE)"
+$vp group delete 'Personal assistants!' >/dev/null
+$vp group delete personal-assistants >/dev/null
+check "group names: deleting groups drops their names too" "0 0" \
+  "$($vp group list | grep -c personal-assistants) $(uapi $ui/api/state | jq '[.groups[] | select(.title != .name)] | length')"
 
 lead_tok=$($vp machine add smoke-lead any | grep -m1 -oE 'vpe_[0-9a-f]+' |
   { read -r c; curl -s -X POST -H "Authorization: Bearer $c" http://127.0.0.1:9094/v1/enroll | awk -F'\t' '$1 == "token" {print $2}'; })

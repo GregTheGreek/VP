@@ -42,9 +42,11 @@ vp group add marketing --from op:Marketing   # every secret already added from t
 vp grant @dev --machine laptop
 ```
 
+A group name can have spaces and capitals, such as `Personal assistants`. The broker keys it by its slug, `personal-assistants`, and commands take either: `vp grant "@Personal assistants" --machine laptop`.
+
 Each secret gets its own grant, on its provider preset's host or the website saved on its item. If one secret has neither, nothing is granted and the error names it. On the owner page, pick the group in the grant sheet. `vp revoke @dev --machine laptop` takes back what the machine got through the group; grants you made directly stay.
 
-A secret you add to a group later does not reach machines on its own. Each machine that holds the group shows up as an ask on the owner page, and you approve or decline it. To grant new members at once instead, run `vp group follow dev`; you are still notified. Taking a secret out of a group (`vp group rm dev sentry`) revokes the grants it gave through the group.
+A secret you add to a group later does not reach machines on its own. Each machine that holds the group shows up as an ask on the owner page, and you approve or decline it. To grant new members at once instead, tick "Give new secrets to this group's machines right away" on the group, or run `vp group follow dev`; you are still notified. Taking a secret out of a group (`vp group rm dev sentry`) revokes the grants it gave through the group.
 
 ### Let a CI runner manage a group's machines
 

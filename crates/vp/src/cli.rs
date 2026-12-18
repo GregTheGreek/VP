@@ -74,7 +74,7 @@ pub(crate) const USAGE: &str = "usage:
   vp group rm GROUP SECRET... | vp group delete GROUP
                               grants made through the group are revoked
   vp group follow GROUP [off] | vp group list
-                              follow: grant secrets added later at once
+                              follow: give new secrets to the group's machines right away
   vp group leader GROUP --machine NAME --max N | vp group leader GROUP off
                               let that machine (a CI runner) enroll up to N machines holding the group
   vp allow <host>... | vp allow list | vp allow rm <host>

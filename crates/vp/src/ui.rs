@@ -433,8 +433,9 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
             let list = |v: Vec<&str>| v.iter().map(|s| js(s)).collect::<Vec<_>>().join(",");
             let leader = leaders.iter().find(|l| l.group == g.name);
             format!(
-                "{{\"name\":{},\"follow\":{},\"members\":[{}],\"holders\":[{}],\"leader\":{},\"max\":{},\"led\":[{}]}}",
+                "{{\"name\":{},\"title\":{},\"follow\":{},\"members\":[{}],\"holders\":[{}],\"leader\":{},\"max\":{},\"led\":[{}]}}",
                 js(&g.name),
+                js(&g.title),
                 g.follow,
                 list(g.members.iter().map(String::as_str).collect()),
                 list(
