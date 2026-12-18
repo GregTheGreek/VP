@@ -62,8 +62,8 @@ impl Store for OnePassword {
     fn list(&self) -> Res<Vec<(String, String)>> {
         references(&vault().ok_or("VP_OP_VAULT is not set")?, false)
     }
-    fn keys(&self) -> Res<Vec<(String, String)>> {
-        references(&vault().ok_or("VP_OP_VAULT is not set")?, true)
+    fn keys(&self) -> Res<Vec<(String, String, String)>> {
+        fields_in(&items(&vault().ok_or("VP_OP_VAULT is not set")?)?, true)
     }
     fn places(&self) -> Res<Vec<(String, String)>> {
         let out = op(&["vault", "list", "--format", "json"], None)?;
@@ -205,7 +205,7 @@ fn item_template(conn: &str, fields: &[(&str, &str)]) -> String {
     )
 }
 
-fn references(vault: &str, hidden_only: bool) -> Res<Vec<(String, String)>> {
+fn items(vault: &str) -> Res<String> {
     let list = op(
         &["item", "list", "--vault", vault, "--format", "json"],
         None,
@@ -214,18 +214,26 @@ fn references(vault: &str, hidden_only: bool) -> Res<Vec<(String, String)>> {
         .iter()
         .all(|v| matches!(v, Json::Arr(a) if a.is_empty()))
     {
-        return Ok(vec![]);
+        return Ok(String::new());
     }
-    references_in(
-        &op(
-            &["item", "get", "-", "--vault", vault, "--format", "json"],
-            Some(&list),
-        )?,
-        hidden_only,
+    op(
+        &["item", "get", "-", "--vault", vault, "--format", "json"],
+        Some(&list),
     )
 }
 
+fn references(vault: &str, hidden_only: bool) -> Res<Vec<(String, String)>> {
+    references_in(&items(vault)?, hidden_only)
+}
+
 pub(crate) fn references_in(items: &str, hidden_only: bool) -> Res<Vec<(String, String)>> {
+    Ok(fields_in(items, hidden_only)?
+        .into_iter()
+        .map(|(r, readable, _)| (r, readable))
+        .collect())
+}
+
+fn fields_in(items: &str, hidden_only: bool) -> Res<Vec<(String, String, String)>> {
     let mut refs = vec![];
     for item in parse_all(items)?.iter().flat_map(|v| {
         if let Json::Arr(a) = v {
@@ -266,12 +274,24 @@ pub(crate) fn references_in(items: &str, hidden_only: bool) -> Res<Vec<(String, 
                     .iter()
                     .cloned()
                     .chain([section, text(f.get("label"))]);
+                let id = [
+                    item.get("id"),
+                    f.get("section").and_then(|s| s.get("id")),
+                    f.get("id"),
+                ]
+                .map(&text);
+                let id = if id[0].is_empty() || id[2].is_empty() {
+                    r.clone()
+                } else {
+                    id.join("/")
+                };
                 refs.push((
                     r.clone(),
                     parts
                         .filter(|p| !p.is_empty())
                         .collect::<Vec<_>>()
                         .join(" › "),
+                    id,
                 ));
             }
         }

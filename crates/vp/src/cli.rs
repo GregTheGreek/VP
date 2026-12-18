@@ -239,6 +239,7 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
             let n = revoke_matching(&ctx, |g| g.secret == *name)?;
             ctx.save_secrets(&secrets)?;
             groups::forget_secret(&ctx, name)?;
+            store::unmark(&ctx, name)?;
             let applied = ctx.apply(true);
             secret::forget(&ctx, name, signing::credential_source(&gone))?;
             applied?;

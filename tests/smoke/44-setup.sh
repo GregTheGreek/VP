@@ -98,6 +98,32 @@ for _ in $(seq 20); do
 done
 check "setup: a request through vp after a grant arrives with the store's key swapped in, read with no broker.env entry" "MOCK-bao-openai-" \
   "$(jq -r '.received.Authorization | @base64d | @base64d' <<<"$wz_out" 2>/dev/null | cut -c1-16)"
+wz_sync() { (cd "$wz" && "${wz_env[@]}" VAULT_ADDR="$VAULT_ADDR" VAULT_TOKEN="$VAULT_TOKEN" VP_VAULT_MOUNT=secret "$wz_vp" store import vault 2>&1); }
+wz_gone=wizard-gone-$(openssl rand -hex 3) wz_idle=wizard-idle-$(openssl rand -hex 3)
+"$VAULT_CLI" kv put -mount=secret "$wz_gone" token=MOCK-bao-gone >/dev/null
+"$VAULT_CLI" kv put -mount=secret "$wz_idle" token=MOCK-bao-idle >/dev/null
+wz_sync >/dev/null
+wz_gid=$(wapi -d secret="$wz_gone-token" -d machine=wizard-laptop -d host=httpbin.org -d header=Authorization -d var=WIZARD_GONE $wui/api/grant | jq -r .id)
+"$VAULT_CLI" kv metadata delete -mount=secret "$wz_gone" >/dev/null
+"$VAULT_CLI" kv metadata delete -mount=secret "$wz_idle" >/dev/null
+wz_sync >/dev/null
+wz_missing() { wapi $wui/api/state | jq -r --arg n "$wz_gone-token" '.secrets[] | select(.name == $n) | if .missing > 0 then "missing \(.from)" else "ok" end'; }
+check "setup: a key gone from the store while a grant uses it stays, marked missing on the owner page; a key no grant uses is removed" \
+  "1 0 missing Vault" \
+  "$(grep -c "^$wz_gone-token	" "$wz/.state/secrets.tsv") $(grep -c "^$wz_idle-token	" "$wz/.state/secrets.tsv") $(wz_missing)"
+wz_refused=$(wapi -w ' %{http_code}' -d secret="$wz_gone-token" -d machine=wizard-laptop -d host=httpbin.org -d var=WIZARD_GONE2 $wui/api/grant)
+check "setup: a missing secret can't be granted again, and the refusal says why" "1 400" \
+  "$(grep -c 'is gone from Vault' <<<"$wz_refused") ${wz_refused##* }"
+"$VAULT_CLI" kv put -mount=secret "$wz_gone" token=MOCK-bao-gone >/dev/null
+wz_sync >/dev/null
+check "setup: once the key is back in the store, the missing mark clears and nothing is imported twice" "ok 1" \
+  "$(wz_missing) $(grep -c "vault:secret/$wz_gone#token$" "$wz/.state/secrets.tsv")"
+"$VAULT_CLI" kv metadata delete -mount=secret "$wz_gone" >/dev/null
+wz_sync >/dev/null
+(cd "$wz" && "${wz_env[@]}" "$wz_vp" revoke "$wz_gid" >/dev/null 2>&1)
+wz_sync >/dev/null
+check "setup: once its last grant is revoked, the next sync removes the missing secret" "0 " \
+  "$(grep -c "^$wz_gone-token	" "$wz/.state/secrets.tsv") $(wz_missing)"
 check "setup: re-running every step on a set-up broker keeps it set up" "|keys network machine" \
   "$(wapi -X POST $wui/api/setup/network >/dev/null; wnext)|$(wdone)"
 check "setup: an installer-set store can't be changed from the page" "409" \

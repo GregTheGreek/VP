@@ -29,8 +29,12 @@ pub trait Store: Sync {
     }
     fn source_yaml(&self, reference: &str, indent: &str) -> Res<String>;
     fn read(&self, reference: &str) -> Res<String>;
-    fn keys(&self) -> Res<Vec<(String, String)>> {
-        self.list()
+    fn keys(&self) -> Res<Vec<(String, String, String)>> {
+        Ok(self
+            .list()?
+            .into_iter()
+            .map(|(r, readable)| (r.clone(), readable, r))
+            .collect())
     }
     fn switchable(&self) -> bool {
         true
@@ -279,6 +283,8 @@ pub fn cached_list(store: &dyn Store) -> Result<Vec<(String, String)>, String> {
 
 const IMPORTING: &str = "import";
 const IMPORTED: &str = "imported";
+const LISTED: &str = "listed";
+const MISSING: &str = "missing";
 
 fn lines_of(ctx: &Ctx, file: &str) -> Vec<String> {
     std::fs::read_to_string(ctx.state.join(file))
@@ -287,6 +293,16 @@ fn lines_of(ctx: &Ctx, file: &str) -> Vec<String> {
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+fn write_lines(ctx: &Ctx, file: &str, lines: &[String]) -> Res<()> {
+    if lines_of(ctx, file) == lines {
+        return Ok(());
+    }
+    write_private(
+        &ctx.state.join(file),
+        &lines.iter().map(|l| format!("{l}\n")).collect::<String>(),
+    )
 }
 
 pub fn importing(ctx: &Ctx) -> Vec<&'static dyn Store> {
@@ -334,13 +350,198 @@ fn import_name(readable: &str) -> String {
     }
 }
 
-pub fn import(ctx: &Ctx, store: &dyn Store) -> Res<Vec<String>> {
+#[derive(Default)]
+pub struct Synced {
+    pub added: Vec<String>,
+    pub followed: Vec<String>,
+    pub missing: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+impl Synced {
+    fn changes(&self, store: &dyn Store) -> Vec<String> {
+        let name = store.name();
+        let mut out: Vec<String> = self
+            .followed
+            .iter()
+            .map(|f| format!("secret {f}: renamed in {name}, followed"))
+            .collect();
+        out.extend(self.missing.iter().map(|s| {
+            format!("secret {s}: gone from {name}; kept, marked missing, while grants use it")
+        }));
+        out.extend(
+            self.removed
+                .iter()
+                .map(|s| format!("secret {s}: gone from {name}, and no grant uses it; removed")),
+        );
+        out
+    }
+}
+
+pub fn missing(ctx: &Ctx) -> Vec<(String, u64)> {
+    lines_of(ctx, MISSING)
+        .iter()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(n, t)| (n.to_string(), t.parse().unwrap_or(0)))
+        .collect()
+}
+
+pub fn unmark(ctx: &Ctx, secret: &str) -> Res<()> {
+    let marks: Vec<String> = lines_of(ctx, MISSING)
+        .into_iter()
+        .filter(|l| l.split('\t').next() != Some(secret))
+        .collect();
+    write_lines(ctx, MISSING, &marks)
+}
+
+pub fn missing_note(ctx: &Ctx, secret: &str) -> Option<String> {
+    missing(ctx).iter().any(|(n, _)| n == secret).then(|| {
+        let from = ctx
+            .secrets()
+            .ok()
+            .and_then(|all| {
+                let s = all.into_iter().find(|s| s.name == secret)?;
+                let (st, _) = of_source(crate::signing::credential_source(&s.source))?;
+                Some(st.name())
+            })
+            .unwrap_or("its store");
+        format!(
+            "secret {secret} is gone from {from}: its grants fail until it is back there; once no grant uses it, vp removes it"
+        )
+    })
+}
+
+fn sync_removed(
+    ctx: &Ctx,
+    store: &dyn Store,
+    keys: &[(String, String, String)],
+    done: &mut Vec<String>,
+    synced: &mut Synced,
+) -> Res<()> {
+    let label = store.configured().unwrap_or_default().replace('\t', " ");
+    let rows: Vec<Vec<String>> = lines_of(ctx, LISTED)
+        .iter()
+        .map(|l| l.split('\t').map(str::to_string).collect())
+        .filter(|r: &Vec<String>| r.len() == 4)
+        .collect();
+    let before: Vec<(String, String)> = if rows.iter().any(|r| r[0] == store.scheme()) {
+        rows.iter()
+            .filter(|r| r[0] == store.scheme() && r[1] == label)
+            .map(|r| (r[2].clone(), r[3].clone()))
+            .collect()
+    } else {
+        done.iter()
+            .filter(|s| {
+                of_source(s).is_some_and(|(st, r)| {
+                    st.scheme() == store.scheme() && st.elsewhere(r).is_none()
+                })
+            })
+            .map(|s| (s.clone(), s.clone()))
+            .collect()
+    };
+    let now_listed: Vec<(String, &str)> = keys
+        .iter()
+        .map(|(r, _, id)| (source(store, r), id.as_str()))
+        .collect();
+    let listed = |src: &str| now_listed.iter().any(|(s, _)| s == src);
+    let owned = crate::oauth::owned_secrets(ctx)?;
+    let mut secrets = ctx.secrets()?;
+    let mut marks = missing(ctx);
+    let mut followed = vec![];
+    for (src, id) in before.iter().filter(|(s, _)| !listed(s)) {
+        done.retain(|s| s != src);
+        let renamed = now_listed
+            .iter()
+            .find(|(s, i)| i == id && s != src)
+            .map(|(s, _)| s.clone());
+        for s in secrets.iter_mut().filter(|s| {
+            !owned.contains(&s.name) && crate::signing::credential_source(&s.source) == src
+        }) {
+            match &renamed {
+                Some(new) => {
+                    s.source = s.source.replacen(src.as_str(), new, 1);
+                    synced.followed.push(format!(
+                        "{} ({} -> {})",
+                        s.name,
+                        shown_source(src),
+                        shown_source(new)
+                    ));
+                    followed.push(s.name.clone());
+                    marks.retain(|(n, _)| *n != s.name);
+                }
+                None if !marks.iter().any(|(n, _)| *n == s.name) => {
+                    marks.push((s.name.clone(), crate::now()));
+                    synced.missing.push(s.name.clone());
+                }
+                None => {}
+            }
+        }
+    }
+    let now = crate::now();
+    let grants = ctx.grants()?;
+    let mut gone = vec![];
+    marks.retain(|(name, _)| {
+        let Some(s) = secrets.iter().find(|s| s.name == *name) else {
+            return false;
+        };
+        let src = crate::signing::credential_source(&s.source);
+        if !of_source(src).is_some_and(|(st, _)| st.scheme() == store.scheme()) {
+            return true;
+        }
+        if listed(src) {
+            return false;
+        }
+        if grants.iter().any(|g| g.secret == *name && g.active(now)) {
+            return true;
+        }
+        gone.push(name.clone());
+        false
+    });
+    secrets.retain(|s| !gone.contains(&s.name));
+    synced.missing.retain(|n| !gone.contains(n));
+    if !gone.is_empty() || !followed.is_empty() {
+        ctx.save_secrets(&secrets)?;
+    }
+    for name in &gone {
+        crate::groups::forget_secret(ctx, name)?;
+    }
+    synced.removed = gone;
+    let marks: Vec<String> = marks.iter().map(|(n, t)| format!("{n}\t{t}")).collect();
+    write_lines(ctx, MISSING, &marks)?;
+    let mut rows: Vec<String> = rows
+        .into_iter()
+        .filter(|r| r[0] != store.scheme())
+        .map(|r| r.join("\t"))
+        .collect();
+    rows.extend(
+        now_listed
+            .iter()
+            .map(|(s, id)| format!("{}\t{label}\t{s}\t{id}", store.scheme())),
+    );
+    write_lines(ctx, LISTED, &rows)?;
+    if followed
+        .iter()
+        .any(|n| grants.iter().any(|g| g.secret == *n && g.active(now)))
+    {
+        ctx.apply(true)?;
+    }
+    Ok(())
+}
+
+fn shown_source(src: &str) -> String {
+    of_source(src).map_or(src.to_string(), |(st, r)| shown(st, r))
+}
+
+pub fn import(ctx: &Ctx, store: &dyn Store) -> Res<Synced> {
     let keys = store.keys()?;
     let _lock = ctx.lock()?;
     let mut done = lines_of(ctx, IMPORTED);
+    let mut synced = Synced::default();
+    sync_removed(ctx, store, &keys, &mut done, &mut synced)?;
+    let keys: Vec<(String, String)> = keys.into_iter().map(|(r, n, _)| (r, n)).collect();
     let secrets = ctx.secrets()?;
     let mut names: Vec<String> = secrets.iter().map(|s| s.name.clone()).collect();
-    let (mut added, mut fresh) = (vec![], vec![]);
+    let mut added = vec![];
     for (reference, readable) in keys {
         let src = source(store, &reference);
         if done.contains(&src) {
@@ -350,7 +551,6 @@ pub fn import(ctx: &Ctx, store: &dyn Store) -> Res<Vec<String>> {
             .iter()
             .any(|s| crate::signing::credential_source(&s.source) == src)
         {
-            fresh.push(src.clone());
             done.push(src);
             continue;
         }
@@ -369,7 +569,6 @@ pub fn import(ctx: &Ctx, store: &dyn Store) -> Res<Vec<String>> {
             Ok(name) => {
                 names.push(name.clone());
                 added.push(name);
-                fresh.push(src.clone());
                 done.push(src);
             }
             Err(e) => eprintln!(
@@ -379,13 +578,9 @@ pub fn import(ctx: &Ctx, store: &dyn Store) -> Res<Vec<String>> {
             ),
         }
     }
-    if !fresh.is_empty() {
-        write_private(
-            &ctx.state.join(IMPORTED),
-            &done.iter().map(|s| format!("{s}\n")).collect::<String>(),
-        )?;
-    }
-    Ok(added)
+    write_lines(ctx, IMPORTED, &done)?;
+    synced.added = added;
+    Ok(synced)
 }
 
 pub fn import_cli(ctx: &Ctx, args: &[&str]) -> Res<()> {
@@ -411,17 +606,20 @@ pub fn import_cli(ctx: &Ctx, args: &[&str]) -> Res<()> {
         let _lock = ctx.lock()?;
         set_importing(ctx, st, true)?;
     }
-    let added = import(ctx, st)?;
+    let synced = import(ctx, st)?;
     println!(
-        "{}: {} key(s) imported{}; vp serve imports new ones every minute",
+        "{}: {} key(s) imported{}; vp serve syncs it every minute",
         st.name(),
-        added.len(),
-        if added.is_empty() {
+        synced.added.len(),
+        if synced.added.is_empty() {
             String::new()
         } else {
-            format!(" ({})", added.join(", "))
+            format!(" ({})", synced.added.join(", "))
         }
     );
+    for line in synced.changes(st) {
+        println!("{line}");
+    }
     Ok(())
 }
 
@@ -431,10 +629,18 @@ pub fn import_all(ctx: &Ctx) {
             continue;
         }
         match import(ctx, st) {
-            Ok(added) if !added.is_empty() => {
-                eprintln!("vp serve: imported {} from {}", added.join(", "), st.name())
+            Ok(synced) => {
+                if !synced.added.is_empty() {
+                    eprintln!(
+                        "vp serve: imported {} from {}",
+                        synced.added.join(", "),
+                        st.name()
+                    );
+                }
+                for line in synced.changes(st) {
+                    eprintln!("vp serve: {line}");
+                }
             }
-            Ok(_) => {}
             Err(e) => eprintln!("vp serve: importing from {}: {e}", st.name()),
         }
     }

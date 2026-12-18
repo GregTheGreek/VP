@@ -387,14 +387,22 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
             )
         })
         .collect();
+    let marks = crate::store::missing(ctx);
     let secrets: Vec<String> = ctx
         .secrets()?
         .iter()
         .map(|s| {
+            let from = crate::store::of_source(crate::signing::credential_source(&s.source))
+                .map_or("", |(st, _)| st.name());
             format!(
-                "{{\"name\":{},\"active\":{}}}",
+                "{{\"name\":{},\"active\":{},\"missing\":{},\"from\":{}}}",
                 js(&s.name),
-                active(&|g| g.secret == s.name)
+                active(&|g| g.secret == s.name),
+                marks
+                    .iter()
+                    .find(|(n, _)| *n == s.name)
+                    .map_or(0, |(_, t)| *t),
+                js(from)
             )
         })
         .collect();

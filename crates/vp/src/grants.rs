@@ -893,6 +893,7 @@ pub(crate) fn add_secret(ctx: &Ctx, name: &str, source: &str) -> Res<String> {
         source,
     });
     ctx.save_secrets(&secrets)?;
+    store::unmark(ctx, &name)?;
     if let Some(old) = replaced {
         secret::forget(ctx, &name, signing::credential_source(&old))?;
     }
@@ -1012,6 +1013,9 @@ pub(crate) fn add_grant(
             "unknown secret {secret}; add it with `vp secret add`"
         ));
     };
+    if let Some(note) = crate::store::missing_note(ctx, secret) {
+        return Err(note);
+    }
     oauth::refuse_owned_field(ctx, secret, signing::credential_source(&found.source))?;
     let mut machine = None;
     let (mut host, mut var, mut header, mut ttl, mut placeholder) = (None, None, None, None, None);

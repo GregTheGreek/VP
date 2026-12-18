@@ -80,14 +80,15 @@ impl Store for Vault {
         out.sort();
         Ok(out)
     }
-    fn keys(&self) -> Res<Vec<(String, String)>> {
+    fn keys(&self) -> Res<Vec<(String, String, String)>> {
         let mut out = vec![];
         for (path, readable) in self.list()? {
             let r = parse(&path)?;
             if let (Json::Obj(fields), _) = read_data(&r.mount, &r.path)? {
                 for (field, value) in fields {
                     if matches!(value, Json::Str(_)) && !field.contains(['\t', '\n', '\r', '#']) {
-                        out.push((format!("{path}#{field}"), format!("{readable} › {field}")));
+                        let key = format!("{path}#{field}");
+                        out.push((key.clone(), format!("{readable} › {field}"), key));
                     }
                 }
             }

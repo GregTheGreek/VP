@@ -360,7 +360,7 @@ pub fn save_store(ctx: &Ctx, body: &str) -> Answer {
         "vp serve: owner page: {} connected from the setup page",
         st.name()
     );
-    let imported = store::import(ctx, st).map_err(|e| {
+    let imported = store::import(ctx, st).map(|s| s.added).map_err(|e| {
         (
             500,
             format!(

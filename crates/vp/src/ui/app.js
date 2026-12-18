@@ -217,6 +217,7 @@ function attention() {
     for (const o of h.oauth || []) if (o.error) out.push(['bad', `${o.name}: ${o.error}`, 'broker']);
     for (const n of h.oauth_waiting || []) out.push(['warn', `vp connect oauth2 ${n} waits for its sign-in.`, 'broker']);
   }
+  for (const s of state.secrets.filter((s) => s.missing && s.active)) out.push(['bad', `${s.name} is gone from ${s.from || 'its store'}, and ${plural(s.active, 'grant')} still ${s.active === 1 ? 'uses' : 'use'} it.`, 'secrets']);
   const recent = audit.rows.filter((x) => problemOf(x) && state.now - x.time < 86400);
   if (recent.length) {
     const s = sentence(recent[0]);
@@ -602,6 +603,7 @@ function secretsView() {
     const open = view.secretRevoke === s.name && gs.length > 0;
     return [el('div', { class: 'row item' },
       el('div', { class: 'lines' }, el('strong', {}, s.name),
+        s.missing ? el('span', { class: 'small' }, dot('bad'), ` Gone from ${s.from || 'its store'} since ${when(s.missing)}. Its grants fail until it is back there; revoke them and vp removes it.`) : null,
         gs.length ? el('span', { class: 'chips' }, gs.map((g) => el('a', { class: 'chip', href: '#/machine/' + encodeURIComponent(g.machine), title: grantWords(g) }, g.machine, g.mode === 'passthrough' ? dot('warn') : null)))
           : el('span', { class: 'muted small' }, 'No machine holds it')),
       el('div', { class: 'bar' },
@@ -611,7 +613,7 @@ function secretsView() {
           render();
           document.querySelector('[data-key="confirm-revoke"]')?.focus();
         } }, 'Revoke…') : null,
-        el('button', { type: 'button', 'data-key': 'grant-s-' + s.name, onclick: () => openSheet({ secret: 's:' + s.name }) }, 'Grant…'))),
+        s.missing ? null : el('button', { type: 'button', 'data-key': 'grant-s-' + s.name, onclick: () => openSheet({ secret: 's:' + s.name }) }, 'Grant…'))),
     open ? el('div', { class: 'row' }, secretRevokeBox(s, gs)) : null];
   });
   return [
@@ -1190,7 +1192,7 @@ function fillSheet() {
     [null, [['', 'a secret…']]],
     ['Groups', (state.groups || []).filter((g) => g.members.length).map((g) => ['g:' + g.name, `Group ${g.title} (${g.members.length} ${g.members.length === 1 ? 'secret' : 'secrets'})`])],
     ...grouped.map((i) => [i.title, [['i:' + i.key, `All of ${i.title} (${i.secrets.length} fields)`], ...i.secrets.map((n) => ['s:' + n, n])]]),
-    [grouped.length ? 'Other secrets' : 'Secrets', state.secrets.filter((s) => !grouped.some((i) => i.secrets.includes(s.name))).map((s) => ['s:' + s.name, s.name])],
+    [grouped.length ? 'Other secrets' : 'Secrets', state.secrets.filter((s) => !s.missing && !grouped.some((i) => i.secrets.includes(s.name))).map((s) => ['s:' + s.name, s.name])],
     ...notAddedByStore(notAdded()).map(([heading, fields]) => [heading.replace(/^In /, ''), fields.map((x) => ['r:' + x.ref, x.name])]),
   ]);
   if (!f.provider.options.length) {
