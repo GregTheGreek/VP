@@ -132,7 +132,7 @@ check "wrapper: vp --help needs no sudo (as nobody, without a terminal)" "1" "$(
 check "wrapper: a command's --help shows only that command's forms" "1 0" \
   "$(sudo -u nobody /usr/local/bin/vp connect --help </dev/null 2>&1 | grep -c '^  vp connect list') $(sudo -u nobody /usr/local/bin/vp connect --help </dev/null 2>&1 | grep -c '^  vp grant')"
 check "wrapper: admins run vp check, vp version and vp update status without a password" "1" \
-  "$(sudo /usr/sbin/visudo -cqf /etc/sudoers.d/vp && sudo grep -c '^%admin ALL=(root) NOPASSWD: /usr/local/lib/vp/launch cli check, /usr/local/lib/vp/launch cli check --json, /usr/local/lib/vp/launch cli version, /usr/local/lib/vp/launch cli --version, /usr/local/lib/vp/launch cli update, /usr/local/lib/vp/launch cli update status$' /etc/sudoers.d/vp)"
+  "$(sudo /usr/sbin/visudo -cqf /etc/sudoers.d/vp && sudo grep -c '^%admin ALL=(root) NOPASSWD: /usr/local/lib/vp/launch cli check, /usr/local/lib/vp/launch cli check --json, /usr/local/lib/vp/launch cli version, /usr/local/lib/vp/launch cli --version, /usr/local/lib/vp/launch cli update status$' /etc/sudoers.d/vp)"
 for b in /usr/local/lib/vp/vp /usr/local/lib/vp/iron-proxy; do sudo $fwc --remove $b >/dev/null; done
 out=$(vp restart 2>&1)
 has "firewall: without vp's rule vp check names the held endpoint" "fail  endpoint: $ip:9094 accepts connections but never answers them" "$out"
