@@ -245,30 +245,53 @@ fn read_input(src: Option<&str>) -> Res<String> {
         }
         Some(path) => std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}")),
         None => {
-            let bin = std::env::var("VP_TAILSCALE").unwrap_or_else(|_| "tailscale".into());
-            let missing = |e: &str| {
-                format!(
-                    "could not run `tailscale status --json` ({e}); is Tailscale installed on the broker?"
-                )
-            };
-            let out = std::process::Command::new(&bin)
-                .args(["status", "--json"])
-                .output()
-                .map_err(|e| missing(&e.to_string()))?;
-            if out.status.code() == Some(127) {
-                return Err(missing("command not found"));
+            let me = std::env::var("USER").unwrap_or_else(|_| "the vp user".into());
+            let set = std::env::var("VP_TAILSCALE").unwrap_or_else(|_| "tailscale".into());
+            let mut clis = vec![set.as_str()];
+            if cfg!(target_os = "macos") && set != MAC_APP_CLI {
+                clis.push(MAC_APP_CLI);
             }
-            if !out.status.success() {
-                let err = String::from_utf8_lossy(&out.stderr);
-                return Err(format!(
-                    "`tailscale status --json` failed ({}): {}; is tailscaled running and logged in?",
-                    out.status,
-                    err.trim()
-                ));
+            let mut tried = vec![];
+            for bin in clis {
+                match running(
+                    std::process::Command::new(bin)
+                        .args(["status", "--json"])
+                        .stdin(std::process::Stdio::null())
+                        .output(),
+                ) {
+                    Ok(json) => return Ok(json),
+                    Err(why) => tried.push(format!("`{bin} status --json`: {why}")),
+                }
             }
-            String::from_utf8(out.stdout)
-                .map_err(|_| "`tailscale status --json`: output is not UTF-8".into())
+            Err(format!(
+                "tailscale status --json: Tailscale is not running for vp (ran as {me}: {}); start Tailscale and log in, or set VP_TAILSCALE to the tailscale CLI this broker uses",
+                tried.join("; ")
+            ))
         }
+    }
+}
+
+const MAC_APP_CLI: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+
+fn running(out: std::io::Result<std::process::Output>) -> Result<String, String> {
+    let out = out.map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "no such file".to_string(),
+        _ => e.to_string(),
+    })?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stderr = stderr.split_whitespace().collect::<Vec<_>>().join(" ");
+    match out.status.code() {
+        Some(0) => {}
+        Some(127) => return Err("command not found".into()),
+        _ => return Err(format!("{}: {stderr}", out.status)),
+    }
+    let text = String::from_utf8(out.stdout).map_err(|_| "output is not UTF-8".to_string())?;
+    let state = parse(&text)
+        .ok()
+        .and_then(|j| j.get("BackendState").and_then(Json::str).map(String::from));
+    match state {
+        Some(state) if state != "Running" => Err(format!("BackendState {state}")),
+        _ => Ok(text),
     }
 }
 
@@ -448,8 +471,8 @@ pub fn import(ctx: &Ctx, args: &[&str]) -> Res<()> {
         if s == "-" { "stdin" } else { s }
     });
     let nodes = nodes(src, label).map_err(|e| {
-        if e.starts_with("could not run") {
-            format!("{e} Or pass a file: `vp machine import status.json`")
+        if src.is_none() && e.contains("Tailscale is not running for vp") {
+            format!("{e}. Or pass its output: `tailscale status --json | vp machine import -`")
         } else {
             e
         }

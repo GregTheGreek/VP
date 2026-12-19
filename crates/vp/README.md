@@ -757,7 +757,7 @@ The document is untrusted: a stranger can publish one for an API you use. So the
 
 ## Tailscale (src/tailscale.rs)
 
-`vp machine import [--tag TAG] [--name NODE]... [--prune] [--yes] [--dry-run] [FILE | -]` registers machines from `tailscale status --json` (from FILE, from stdin with `-`, or by running the CLI named by `VP_TAILSCALE`, default `tailscale`).
+`vp machine import [--tag TAG] [--name NODE]... [--prune] [--yes] [--dry-run] [FILE | -]` registers machines from `tailscale status --json` (from FILE, from stdin with `-`, or by running the CLI named by `VP_TAILSCALE`, default `tailscale`). On macOS, when that CLI does not report a running Tailscale, it also tries the Tailscale app's own CLI, `/Applications/Tailscale.app/Contents/MacOS/Tailscale`. The broker runs as `_vp`, and a Homebrew or open-source `tailscale` CLI reaches the Tailscale app's daemon only from the user logged in to the app, so as `_vp` it falls back to the socket of any other `tailscaled` on the Mac (and reports its state, often `NeedsLogin`) or reaches none. The app's CLI reaches the app from `_vp` too. When neither reports a running Tailscale, the error names each command it ran, as which user, and what came back.
 
 It reads ipnstate.Status (tailscale/ipn/ipnstate): `Self` and every value of `Peer` (keyed by node key) are PeerStatus objects with `HostName`, `DNSName`, `Tags` and `TailscaleIPs`. Nodes without a Tailscale IP are ignored.
 
