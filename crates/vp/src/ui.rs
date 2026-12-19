@@ -8,9 +8,8 @@ const HTML: &str = include_str!("ui/index.html");
 const JS: &str = include_str!("ui/app.js");
 const CSS: &str = include_str!("ui/app.css");
 const SETUP_JS: &str = include_str!("ui/setup.js");
-const ARCHIVO: &[u8] = include_bytes!("ui/fonts/archivo.woff2");
-const DM_MONO_400: &[u8] = include_bytes!("ui/fonts/dm-mono-400.woff2");
-const DM_MONO_500: &[u8] = include_bytes!("ui/fonts/dm-mono-500.woff2");
+const GEIST: &[u8] = include_bytes!("ui/fonts/geist.woff2");
+const GEIST_MONO: &[u8] = include_bytes!("ui/fonts/geist-mono.woff2");
 const AUDIT_MAX: usize = 2000;
 
 pub fn start(addr: &str, listen: Option<String>) -> Res<()> {
@@ -221,9 +220,8 @@ fn handle(
         ("GET", "/app.js") => page("text/javascript; charset=utf-8", JS.as_bytes()),
         ("GET", "/setup.js") => page("text/javascript; charset=utf-8", SETUP_JS.as_bytes()),
         ("GET", "/app.css") => page("text/css; charset=utf-8", CSS.as_bytes()),
-        ("GET", "/fonts/archivo.woff2") => page("font/woff2", ARCHIVO),
-        ("GET", "/fonts/dm-mono-400.woff2") => page("font/woff2", DM_MONO_400),
-        ("GET", "/fonts/dm-mono-500.woff2") => page("font/woff2", DM_MONO_500),
+        ("GET", "/fonts/geist.woff2") => page("font/woff2", GEIST),
+        ("GET", "/fonts/geist-mono.woff2") => page("font/woff2", GEIST_MONO),
         ("GET", p) if p.starts_with("/oauth/") && p.ends_with("/callback") => {
             let name = &p["/oauth/".len()..p.len() - "/callback".len()];
             let (status, msg) = crate::oauth::deliver(ctx, Some(name), query);

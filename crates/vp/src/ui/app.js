@@ -3,6 +3,7 @@
 const $ = (s) => document.querySelector(s);
 const KEY = 'vp-owner-token';
 const SORT_KEY = 'vp-machine-sort';
+const THEME_KEY = 'vp-theme';
 let token = '';
 let state = null;
 let audit = { rows: [], total: 0 };
@@ -24,6 +25,9 @@ function el(tag, attrs = {}, ...kids) {
   return e;
 }
 const dot = (tone) => el('span', { class: 'dot' + (tone ? ' ' + tone : '') });
+const pageHead = (title, sub, ...actions) => el('div', { class: 'page-head' },
+  el('div', { class: 'titles' }, title, sub ? el('p', { class: 'muted' }, sub) : null),
+  el('div', { class: 'actions' }, actions));
 
 async function api(path, init = {}) {
   const headers = { ...(init.headers || {}) };
@@ -231,9 +235,11 @@ function renderHealth() {
   h.hidden = false;
   h.replaceChildren(dot(bad ? 'bad' : items.length ? 'warn' : 'ok'), bad ? plural(bad, 'problem') : items.length ? plural(items.length, 'thing') + ' to check' : 'Healthy');
   h.onclick = () => go(items.length ? (items.some((i) => i[2] === 'broker') ? 'broker' : 'activity') : 'broker');
-  const who = $('#who');
-  who.hidden = !(state.owner && state.owner.login);
-  if (!who.hidden) who.textContent = state.owner.login;
+  $('#who').textContent = (state.owner && state.owner.login) || 'Owner';
+  $('#sign-out').hidden = !token;
+  const open = pendingAsks().length + audit.rows.filter((x) => problemOf(x) && state.now - x.time < 86400).length;
+  $('#nav-count').hidden = !open;
+  $('#nav-count').textContent = open;
 }
 
 function sentence(x) {
@@ -243,14 +249,14 @@ function sentence(x) {
   const req = x.detail;
   const [kind, reason] = x.event.split(':');
   switch (kind) {
-    case 'swapped': return { tone: 'ok', title: `${m} used ${secret}`, detail: `${req} → ${x.status}` };
-    case 'released': return { tone: 'warn', title: `${m} received the real ${secret}`, detail: 'Handed to vp run (real value grant)' };
-    case 'issued': return { tone: '', title: `${secret} granted to ${m}`, detail: g ? grantWords(g) + (g.expires ? ', ' + (g.expires > state.now ? 'expires in ' + dur(g.expires - state.now) : 'expired') : '') : x.detail };
-    case 'revoked': return { tone: '', title: `${secret} revoked on ${m}`, detail: '' };
-    case 'expired': return { tone: '', title: `${secret} expired on ${m}`, detail: '' };
-    case 'restarted': return { tone: '', title: 'Broker restarted', detail: x.detail };
-    case 'widened': return { tone: 'warn', title: `${secret} on ${m} allowed one more request by an ask`, detail: x.detail };
-    case 'not-swapped': return { tone: 'warn', title: `${m} sent ${secret} outside its rules`, detail: `${req}. The grant doesn't allow this request, so the placeholder went out unswapped and the API saw no real key.` };
+    case 'swapped': return { tone: 'ok', label: 'Swapped', title: `${m} used ${secret}`, detail: `${req} → ${x.status}` };
+    case 'released': return { tone: 'warn', label: 'Real value', title: `${m} received the real ${secret}`, detail: 'Handed to vp run (real value grant)' };
+    case 'issued': return { tone: '', label: 'Granted', title: `${secret} granted to ${m}`, detail: g ? grantWords(g) + (g.expires ? ', ' + (g.expires > state.now ? 'expires in ' + dur(g.expires - state.now) : 'expired') : '') : x.detail };
+    case 'revoked': return { tone: '', label: 'Revoked', title: `${secret} revoked on ${m}`, detail: '' };
+    case 'expired': return { tone: '', label: 'Expired', title: `${secret} expired on ${m}`, detail: '' };
+    case 'restarted': return { tone: '', label: 'Restarted', title: 'Broker restarted', detail: x.detail };
+    case 'widened': return { tone: 'warn', label: 'Widened', title: `${secret} on ${m} allowed one more request by an ask`, detail: x.detail };
+    case 'not-swapped': return { tone: 'warn', label: 'Outside rules', title: `${m} sent ${secret} outside its rules`, detail: `${req}. The grant doesn't allow this request, so the placeholder went out unswapped and the API saw no real key.` };
     case 'rejected': {
       const owner = g ? g.machine : '';
       const why = {
@@ -269,16 +275,16 @@ function sentence(x) {
         max_requests: [`${m} used ${secret}'s total request allowance`, 'Ask the owner for a new grant if more requests are needed.'],
         budget_unavailable: [`${m} could not use ${secret}'s request budget`, 'The proxy refused the request before reading the credential. Ask the owner to run vp apply.'],
       }[reason] || [`${m}'s request with ${secret} was blocked`, `Reason: ${reason || 'unknown'}.`];
-      return { tone: 'bad', title: why[0], detail: `${req ? req + '. ' : ''}${why[1]}` };
+      return { tone: 'bad', label: reason === 'outside_rules' ? 'Outside rules' : 'Refused', title: why[0], detail: `${req ? req + '. ' : ''}${why[1]}` };
     }
-    default: return { tone: '', title: `${x.event}: ${secret} on ${m}`, detail: req };
+    default: return { tone: '', label: kind, title: `${x.event}: ${secret} on ${m}`, detail: req };
   }
 }
 function eventRow(x) {
   const s = sentence(x);
-  return el('div', { class: 'row' }, dot(s.tone), el('span', {}, s.title),
-    el('span', { class: 'muted small', title: when(x.time) }, ago(x.time)),
-    s.detail ? el('span', { class: 'detail' }, s.detail) : null);
+  return el('div', { class: 'row' }, el('span', { class: 'ev-time muted small', title: when(x.time) }, ago(x.time)),
+    el('span', {}, el('span', { class: 'badge' + (s.tone ? ' ' + s.tone : '') }, s.label)),
+    el('div', { class: 'ev-body' }, el('span', { class: 'ev-title' }, s.title), s.detail ? el('span', { class: 'detail' }, s.detail) : null));
 }
 
 function go(tab, machine = '') {
@@ -319,14 +325,14 @@ function render() {
 
 const active = () => state.grants.filter((g) => g.state === 'active');
 function grantChip(g) {
-  return el('span', { class: 'chip', title: `${g.var} · ${grantWords(g)}` }, g.secret, g.mode === 'passthrough' ? dot('warn') : null);
+  return el('span', { class: 'chip ' + (g.mode === 'passthrough' ? 'real' : 'secret'), title: `${g.var} · ${grantWords(g)}` }, g.secret, g.mode === 'passthrough' ? dot('warn') : null);
 }
 
 function attentionBox() {
   const items = attention();
   if (!items.length) return null;
-  return el('div', { class: 'card attn' }, items.map(([tone, text, to]) =>
-    el('div', { class: 'line' }, dot(tone), el('span', { class: 'grow' }, text),
+  return el('div', { class: 'alerts' }, items.map(([tone, text, to]) =>
+    el('div', { class: 'alert ' + tone }, dot(tone), el('span', {}, text),
       el('button', { type: 'button', 'data-key': 'attn-' + to + text.length, onclick: () => { if (to === 'setup') { location.href = '/setup'; return; } if (to === 'activity') view.filter = 'problems'; if (to.startsWith('ask/')) location.hash = '#/' + to; else go(to); } }, to === 'setup' ? 'Continue setup' : to === 'broker' ? 'Fix' : to.startsWith('ask/') ? 'Review' : 'See why'))));
 }
 
@@ -370,8 +376,8 @@ function machinesView() {
     const gs = holds(m);
     const s = seen(m);
     return el('div', { class: 'row', role: 'row' },
-      el('span', { class: 'name', role: 'cell' }, dot(s ? s[0] : null), el('a', { href: '#/machine/' + encodeURIComponent(m.name) }, m.name),
-        leaderNote(m) ? el('span', { class: 'muted small leader-note', 'data-leader': m.name }, leaderNote(m)) : null),
+      el('span', { class: 'name', role: 'cell' }, dot(s ? s[0] : null), el('span', { class: 'lines' }, el('a', { href: '#/machine/' + encodeURIComponent(m.name) }, m.name),
+        leaderNote(m) ? el('span', { class: 'muted small leader-note', 'data-leader': m.name }, leaderNote(m)) : null)),
       el('span', { class: 'c-ip mono muted', role: 'cell' }, m.ips.join(', ')),
       el('span', { class: 'c-holds chips', role: 'cell' }, gs.length ? gs.map(grantChip) : el('span', { class: 'muted' }, 'No secrets')),
       el('span', { class: 'c-seen muted small', role: 'cell' }, s ? s[1] : ''),
@@ -379,11 +385,10 @@ function machinesView() {
   });
   const labels = [...MACHINE_COLUMNS.slice(0, 3).map((c) => c.label), ms.some((m) => m.seen !== undefined) ? 'Last request' : ''];
   return [
-    attentionBox(),
-    el('div', { class: 'bar' },
-      el('span', { class: 'grow muted' }, `${plural(ms.length, 'machine')} · ${plural(active().length, 'active grant')}`),
+    pageHead(el('h1', {}, 'Machines'), `${plural(ms.length, 'machine')} · ${plural(active().length, 'active grant')}`,
       el('button', { type: 'button', 'data-key': 'add-machine', 'aria-expanded': String(view.adding), onclick: () => { view.adding = !view.adding; if (view.adding) loadTailnet(); render(); } }, '+ Add machine'),
       el('button', { type: 'button', class: 'primary', 'data-key': 'grant-top', onclick: () => openSheet({}) }, 'Grant a secret')),
+    attentionBox(),
     view.adding ? addMachinePanel() : null,
     rows.length ? el('div', { class: 'list machines', role: 'table', 'aria-label': 'Machines' },
       el('div', { class: 'row head', role: 'row' }, MACHINE_COLUMNS.map((c, i) => sortHeader(c, labels[i])), el('span', { role: 'columnheader' }, el('span', { class: 'sr' }, 'Actions'))),
@@ -471,7 +476,7 @@ async function newCode(name) {
 
 function machineView() {
   const m = state.machines.find((x) => x.name === view.machine);
-  const back = el('div', { class: 'bar' }, el('a', { href: '#/machines' }, '← Machines'));
+  const back = el('a', { class: 'back', href: '#/machines' }, '← Machines');
   if (!m) return [back, el('p', { class: 'muted' }, `No machine named ${view.machine}.`)];
   const gs = state.grants.filter((g) => g.machine === m.name);
   const live = gs.filter((g) => g.state === 'active');
@@ -525,7 +530,7 @@ function machineView() {
   const confirmGrants = () => {
     const one = going.length === 1;
     const real = going.filter((g) => g.mode === 'passthrough');
-    return el('div', { class: 'callout bad', role: 'alertdialog', 'aria-label': 'Confirm revoke' },
+    return el('div', { class: 'dialog', role: 'alertdialog', 'aria-label': 'Confirm revoke' },
       el('p', {}, one
         ? [`Revoke ${going[0].secret} on ${m.name}? Programs there lose `, el('span', { class: 'mono' }, going[0].var), ' now, and the grant can\'t be brought back.']
         : `Revoke ${going.length} grants on ${m.name}? Programs there lose these now, and these grants can't be brought back:`),
@@ -540,7 +545,7 @@ function machineView() {
   const confirmRemove = () => {
     const held = (state.groups || []).filter((g) => g.holders.includes(m.name));
     const asks = pendingAsks().filter((a) => a.machine === m.name).length;
-    return el('div', { class: 'callout bad', role: 'alertdialog', 'aria-label': 'Confirm remove' },
+    return el('div', { class: 'dialog', role: 'alertdialog', 'aria-label': 'Confirm remove' },
       el('p', {}, el('strong', {}, `Remove ${m.name}`)),
       el('ul', { class: 'losing' },
         el('li', {}, 'Revokes its token'),
@@ -554,7 +559,7 @@ function machineView() {
         el('button', { type: 'button', 'data-key': 'cancel-remove', onclick: () => { view.confirm = ''; render(); } }, 'Cancel')));
   };
   const leads = ledGroups(m.name).map((g) => [
-    el('div', { class: 'bar' }, el('h2', { class: 'grow' }, `Leads group ${g.title}`),
+    el('div', { class: 'section-head' }, el('h2', {}, `Leads group ${g.title}`),
       el('span', { class: 'muted small' }, `${g.led.length} of ${g.max} machines at once`)),
     el('div', { class: 'list', 'data-leads': g.name },
       el('p', { class: 'muted small row' }, `With its own token, ${m.name} enrolls machines that hold ${g.title} (vp group enroll ${g.name}) and removes the ones it enrolled. It can't change the group. On the broker, vp group leader ${g.name} off stops it; the machines below keep working until you remove them.`),
@@ -564,32 +569,33 @@ function machineView() {
         : el('p', { class: 'empty' }, 'No machines enrolled right now.'))]).flat();
   return [
     back,
-    el('div', { class: 'title' },
-      el('div', { class: 'bar' }, dot(s ? s[0] : null), el('h1', {}, m.name)),
-      el('span', { class: 'muted' }, el('span', { class: 'mono' }, m.ips.join(', ')), s ? ' · ' + s[1] : '',
-        by ? [' · enrolled by ', el('a', { href: '#/machine/' + encodeURIComponent(by.leader) }, by.leader), ` for group ${by.title}`] : '')),
+    pageHead(el('div', { class: 'title-line' }, dot(s ? s[0] : null), el('h1', {}, m.name)),
+      [el('span', { class: 'mono' }, m.ips.join(', ')), s ? ' · ' + s[1] : '',
+        by ? [' · enrolled by ', el('a', { href: '#/machine/' + encodeURIComponent(by.leader) }, by.leader), ` for group ${by.title}`] : '']),
     ...leads,
-    el('div', { class: 'bar' }, el('h2', { class: 'grow' }, 'Secrets on this machine'),
+    el('div', { class: 'section-head' }, el('h2', {}, 'Secrets on this machine'),
       el('button', { type: 'button', class: 'primary', 'data-key': 'grant-m', onclick: () => openSheet({ machine: m.name }) }, 'Grant a secret')),
     el('div', { class: 'list' }, pickHead,
       live.length ? live.map(item) : el('p', { class: 'empty' }, 'Holds no secrets. Programs here get nothing from vp run.'),
       ended.length ? el('div', { class: 'row' }, el('button', { type: 'button', class: 'link', 'data-key': 'ended', onclick: () => { view.ended = !view.ended; render(); } },
         (view.ended ? 'Hide ' : 'Show ') + plural(ended.length, 'ended grant'))) : null,
       view.ended ? ended.map(item) : null),
+    el('div', { class: 'section-head' }, el('h2', {}, 'Recent activity'),
+      el('button', { type: 'button', class: 'link', onclick: () => { view.filter = 'all'; view.fmachine = m.name; view.fgrant = ''; go('activity'); } }, 'All activity')),
+    el('div', { class: 'list events' }, recent.length ? recent.map(eventRow) : el('p', { class: 'empty' }, 'Nothing yet.')),
+    el('div', { class: 'list danger-zone gap-top' },
+      el('div', { class: 'row' }, el('span', { class: 'muted' }, 'Lost this machine, or think it is compromised?'),
+        el('button', { type: 'button', class: 'outline-danger', 'data-key': 'revoke-all', disabled: !live.length, onclick: () => { view.revoking = null; view.confirm = m.name; render(); document.querySelector('[data-key="confirm-all"]')?.focus(); } },
+          live.length ? `Revoke ${allGrants(live.length)}…` : 'Nothing to revoke')),
+      el('div', { class: 'row' }, el('span', { class: 'muted' }, 'Done with this machine?'),
+        el('button', { type: 'button', class: 'outline-danger', 'data-key': 'remove-machine', onclick: () => { view.revoking = null; view.confirm = 'remove:' + m.name; render(); document.querySelector('[data-key="confirm-remove"]')?.focus(); } }, 'Remove machine…'))),
     going.length ? confirmGrants() : view.confirm === m.name
-      ? el('div', { class: 'callout bad' }, el('p', {}, `Revoke ${allGrants(live.length)} on ${m.name}? Programs there lose every secret now, and these grants can't be brought back.`),
+      ? el('div', { class: 'dialog', role: 'alertdialog', 'aria-label': 'Confirm revoke all' }, el('p', {}, `Revoke ${allGrants(live.length)} on ${m.name}? Programs there lose every secret now, and these grants can't be brought back.`),
         el('div', { class: 'bar gap-top' },
           el('button', { type: 'button', class: 'danger', 'data-key': 'confirm-all', onclick: (e) => revoke('machine', m.name, e.currentTarget) }, live.length === 1 ? 'Revoke it' : 'Revoke all'),
           el('button', { type: 'button', 'data-key': 'cancel-all', onclick: () => { view.confirm = ''; render(); } }, 'Cancel')))
-      : el('div', { class: 'bar' }, el('span', { class: 'grow muted small' }, 'Lost this machine, or think it is compromised?'),
-        el('button', { type: 'button', class: 'outline-danger', 'data-key': 'revoke-all', disabled: !live.length, onclick: () => { view.revoking = null; view.confirm = m.name; render(); } },
-          live.length ? `Revoke ${allGrants(live.length)}…` : 'Nothing to revoke')),
-    view.confirm === 'remove:' + m.name ? confirmRemove()
-      : el('div', { class: 'bar' }, el('span', { class: 'grow muted small' }, 'Done with this machine?'),
-        el('button', { type: 'button', class: 'outline-danger', 'data-key': 'remove-machine', onclick: () => { view.revoking = null; view.confirm = 'remove:' + m.name; render(); document.querySelector('[data-key="confirm-remove"]')?.focus(); } }, 'Remove machine…')),
-    el('div', { class: 'bar' }, el('h2', { class: 'grow' }, 'Recent activity'),
-      el('button', { type: 'button', class: 'link', onclick: () => { view.filter = 'all'; view.fmachine = m.name; view.fgrant = ''; go('activity'); } }, 'All activity')),
-    el('div', { class: 'list events' }, recent.length ? recent.map(eventRow) : el('p', { class: 'empty' }, 'Nothing yet.')),
+      : null,
+    view.confirm === 'remove:' + m.name ? confirmRemove() : null,
   ];
 }
 
@@ -626,12 +632,11 @@ function secretsView() {
           document.querySelector('[data-key="confirm-revoke"]')?.focus();
         } }, 'Revoke…') : null,
         grantable(e).length ? el('button', { type: 'button', 'data-key': 'grant-e-' + e.key, onclick: () => openSheet({ secret: 'i:' + e.key }) }, 'Grant…') : null)),
-    open ? el('div', { class: 'row' }, secretRevokeBox({ name: e.title }, gs)) : null];
+    open ? secretRevokeBox({ name: e.title }, gs) : null];
   });
   return [
-    el('div', { class: 'bar' },
-      el('span', { class: 'grow' }, live.length ? `${live.length - real} of ${plural(live.length, 'active grant')} hand out placeholders.` : 'No active grants.',
-        real ? el('span', { class: 'muted' }, ` ${real} ${real === 1 ? 'hands' : 'hand'} out a real value.`) : null)),
+    pageHead(el('h1', {}, 'Secrets'), [live.length ? `${live.length - real} of ${plural(live.length, 'active grant')} hand out placeholders.` : 'No active grants.',
+      real ? ` ${real} ${real === 1 ? 'hands' : 'hand'} out a real value.` : null]),
     el('div', { class: 'list' }, rows.length ? rows.flat() : el('p', { class: 'empty' }, `Nothing yet. Connect ${storesWord()} on the setup page, and its entries appear here within a minute.`)),
     ...groupsSection(),
   ];
@@ -705,25 +710,25 @@ function groupsSection() {
     const deleting = view.confirm === 'group:' + g.name;
     return [el('div', { class: 'row item' },
       el('div', { class: 'lines' }, el('span', {}, el('strong', {}, g.title), g.title !== g.name ? el('span', { class: 'mono muted small' }, ' @' + g.name) : null),
-        el('span', { class: 'chips' }, g.members.length ? [...new Set(g.members.map((m) => (entryOf(m) || { title: m }).title))].map((t) => el('span', { class: 'chip' }, t)) : el('span', { class: 'muted small' }, 'No entries')),
+        el('span', { class: 'chips' }, g.members.length ? [...new Set(g.members.map((m) => (entryOf(m) || { title: m }).title))].map((t) => el('span', { class: 'chip secret' }, t)) : el('span', { class: 'muted small' }, 'No entries')),
         el('span', { class: 'muted small' }, g.holders.length ? `Held by ${g.holders.join(', ')}` : 'No machine holds it'),
         el('label', { class: 'pick small' }, el('input', { type: 'checkbox', 'data-key': 'group-follow-' + g.name, checked: g.follow,
           onchange: (e) => groupPost(e.target.checked ? 'follow' : 'unfollow', g.name, [], e.target) }),
           el('span', {}, followLabel)),
         el('span', { class: 'muted small' }, 'When you add a secret to this group later, machines that have the group get it at once. Unticked, you approve each one first.')),
       el('div', { class: 'bar' },
-        el('button', { type: 'button', class: 'outline-danger', 'data-key': 'group-delete-' + g.name, onclick: () => { view.confirm = deleting ? '' : 'group:' + g.name; render(); } }, 'Delete…'),
+        el('button', { type: 'button', class: 'outline-danger', 'data-key': 'group-delete-' + g.name, onclick: () => { view.confirm = deleting ? '' : 'group:' + g.name; render(); document.querySelector('[data-key="confirm-group-delete"]')?.focus(); } }, 'Delete…'),
         el('button', { type: 'button', 'data-key': 'group-edit-' + g.name, 'aria-expanded': String(open), onclick: () => { view.groupEdit = open ? '' : g.name; groupForm = null; render(); } }, 'Edit'),
         el('button', { type: 'button', 'data-key': 'group-grant-' + g.name, disabled: !g.members.length, onclick: () => openSheet({ secret: 'g:' + g.name }) }, 'Grant…'))),
     open ? el('div', { class: 'row' }, (groupForm ||= groupPanel(g))) : null,
-    deleting ? el('div', { class: 'row' }, el('div', { class: 'callout bad', role: 'alertdialog', 'aria-label': `Delete group ${g.title}` },
+    deleting ? el('div', { class: 'dialog', role: 'alertdialog', 'aria-label': `Delete group ${g.title}` },
       el('p', {}, `Delete group ${g.title}? ${g.holders.length ? `${g.holders.join(', ')} ${g.holders.length === 1 ? 'loses' : 'lose'} the grants ${g.holders.length === 1 ? 'it' : 'they'} got through the group now. ` : ''}Grants made directly stay, and the secrets stay on the broker.`),
       el('div', { class: 'bar gap-top' },
         el('button', { type: 'button', class: 'danger', 'data-key': 'confirm-group-delete', onclick: (e) => { view.confirm = ''; groupPost('delete', g.name, [], e.currentTarget); } }, 'Delete group'),
-        el('button', { type: 'button', 'data-key': 'cancel-group-delete', onclick: () => { view.confirm = ''; render(); } }, 'Cancel')))) : null];
+        el('button', { type: 'button', 'data-key': 'cancel-group-delete', onclick: () => { view.confirm = ''; render(); } }, 'Cancel'))) : null];
   });
   return [
-    el('div', { class: 'bar gap-top' }, el('h2', { class: 'grow' }, 'Groups'),
+    el('div', { class: 'section-head' }, el('h2', {}, 'Groups'),
       el('button', { type: 'button', 'data-key': 'group-new', 'aria-expanded': String(editing === '+new'), onclick: () => { view.groupEdit = editing === '+new' ? '' : '+new'; groupForm = null; render(); } }, '+ New group')),
     editing === '+new' ? (groupForm ||= groupPanel(null)) : null,
     el('div', { class: 'list' }, rows.length ? rows.flat() : el('p', { class: 'empty' }, 'No groups yet. A group names secrets that go together, so a machine gets them all in one grant.')),
@@ -733,7 +738,7 @@ function secretRevokeBox(s, gs) {
   const picked = gs.filter((g) => view.selected.has(g.id));
   const real = picked.filter((g) => g.mode === 'passthrough');
   const close = () => { view.secretRevoke = ''; view.selected.clear(); render(); };
-  return el('div', { class: 'callout bad', role: 'alertdialog', 'aria-label': `Revoke ${s.name}` },
+  return el('div', { class: 'dialog', role: 'alertdialog', 'aria-label': `Revoke ${s.name}` },
     el('p', {}, `Revoke ${s.name} on these machines? Programs there lose it now, and these grants can't be brought back. Untick any that should keep it.`),
     el('ul', { class: 'losing picks' }, gs.map((g) => el('li', {}, el('label', { class: 'pick' },
       el('input', { type: 'checkbox', 'data-key': 'pick-' + g.id, checked: view.selected.has(g.id),
@@ -820,7 +825,7 @@ function askMethods(asked) {
 }
 function askView() {
   const a = (state.asks || []).find((x) => x.id === view.ask);
-  const back = el('p', {}, el('a', { href: '#/machines' }, '← Machines'));
+  const back = el('a', { class: 'back', href: '#/machines' }, '← Machines');
   if (view.answered) {
     const r = view.answered;
     return [back, el('div', { class: 'card ask granted' },
@@ -831,8 +836,8 @@ function askView() {
       el('button', { type: 'button', class: 'primary wide', onclick: () => go('machines') }, 'Done'))];
   }
   if (!a) return [back, el('p', { class: 'empty' }, `There is no ask ${view.ask} any more: it was answered or expired more than a day ago.`)];
-  const head = [back, el('div', { class: 'title' }, el('h1', {}, askWords(a)),
-    el('span', { class: 'muted' }, `${a.kind === 'group' ? `${a.machine} holds group ${groupTitle(a.from_grant.slice(1))}` : a.kind === 'not_granted' ? 'Refused: no grant' : 'Refused: outside its grant\'s rules'} · ${ago(a.created)}${a.count > 1 ? ` · ${a.count} tries` : ''}`))];
+  const head = [back, pageHead(el('h1', {}, askWords(a)),
+    `${a.kind === 'group' ? `${a.machine} holds group ${groupTitle(a.from_grant.slice(1))}` : a.kind === 'not_granted' ? 'Refused: no grant' : 'Refused: outside its grant\'s rules'} · ${ago(a.created)}${a.count > 1 ? ` · ${a.count} tries` : ''}`)];
   if (a.status !== 'pending') {
     return [...head, el('p', { class: 'callout' }, a.status === 'approved' ? `Approved ${ago(a.decided)} as grant ${a.grant}.` : a.status === 'declined' ? `Declined ${ago(a.decided)}.` : 'Expired unanswered. The machine asks again if it still needs it.')];
   }
@@ -841,9 +846,10 @@ function askView() {
     const f = el('form', { class: 'card ask', id: 'ask-form' },
       el('p', {}, `${a.secret} was added to group ${g}. ${a.machine} holds the group, so approving gives it a placeholder in ${a.var}, sent only to ${a.secret}'s provider or website, with the group's expiry and limits.`),
       el('p', { class: 'muted small' }, `Declining leaves ${a.machine}'s other grants from ${g} as they are. To skip this step next time, tick “${followLabel}” on the group under Secrets.`),
-      el('button', { type: 'submit', class: 'primary wide', 'data-key': 'ask-approve' }, `Give ${a.secret} to ${a.machine}`),
-      el('button', { type: 'button', class: 'wide', 'data-key': 'ask-decline', onclick: (e) => answerAsk(a, 'decline', e.currentTarget) }, 'Decline'),
-      el('p', { id: 'ask-error', class: 'error', role: 'alert' }));
+      el('p', { id: 'ask-error', class: 'error', role: 'alert' }),
+      el('div', { class: 'ask-actions' },
+        el('button', { type: 'submit', class: 'primary wide', 'data-key': 'ask-approve' }, `Give ${a.secret} to ${a.machine}`),
+        el('button', { type: 'button', class: 'wide', 'data-key': 'ask-decline', onclick: (e) => answerAsk(a, 'decline', e.currentTarget) }, 'Decline')));
     f.addEventListener('submit', (e) => { e.preventDefault(); answerAsk(a, 'approve', f.querySelector('button[type=submit]')); });
     return [...head, f];
   }
@@ -867,9 +873,10 @@ function askView() {
       el('div', { class: 'chips-choice', role: 'radiogroup', 'aria-label': 'For' },
         ttls.map(([v, t]) => el('label', {}, el('input', { type: 'radio', name: 'ttl', value: v, checked: v === state.ask_ttl }), el('span', {}, t))))),
     el('p', { class: 'muted small' }, `A placeholder grant: ${a.machine} never gets the real value, and the grant ends by itself.`),
-    el('button', { type: 'submit', class: 'primary wide', 'data-key': 'ask-approve' }, `Approve for ${a.machine}`),
-    el('button', { type: 'button', class: 'wide', 'data-key': 'ask-decline', onclick: (e) => answerAsk(a, 'decline', e.currentTarget) }, 'Decline'),
-    el('p', { id: 'ask-error', class: 'error', role: 'alert' })].filter(Boolean));
+    el('p', { id: 'ask-error', class: 'error', role: 'alert' }),
+    el('div', { class: 'ask-actions' },
+      el('button', { type: 'submit', class: 'primary wide', 'data-key': 'ask-approve' }, `Approve for ${a.machine}`),
+      el('button', { type: 'button', class: 'wide', 'data-key': 'ask-decline', onclick: (e) => answerAsk(a, 'decline', e.currentTarget) }, 'Decline'))].filter(Boolean));
   f.addEventListener('submit', (e) => { e.preventDefault(); answerAsk(a, 'approve', f.querySelector('button[type=submit]')); });
   return [...head, f];
 }
@@ -892,14 +899,14 @@ async function answerAsk(a, action, button) {
 
 function usageView() {
   const u = audit.usage;
-  const out = [el('h1', {}, 'Request usage')];
+  const out = [pageHead(el('h1', {}, 'Request usage'))];
   if (!u?.available) return [...out, el('p', { class: 'callout warn' }, 'Usage unknown. No readable proxy history is available; missing history is not zero use.')];
   const utc = (t) => new Date(t * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const since = view.usageDays === 1 ? Math.floor(u.as_of / 86400) * 86400 : u.since;
   const names = [...new Set([...u.machines.map((r) => r.machine), ...(view.usageMachine ? [view.usageMachine] : [])])].sort();
   const ids = [...new Set([...u.grants.filter((r) => !view.usageMachine || r.machine === view.usageMachine).map((r) => r.grant), ...(view.usageGrant ? [view.usageGrant] : [])])].sort();
   const select = (key, label, values, change) => el('select', { 'aria-label': label, 'data-key': key, onchange: change }, values);
-  out.push(el('div', { class: 'bar usage-filters' },
+  out[0].lastChild.append(el('div', { class: 'bar usage-filters' },
     select('usage-days', 'Usage period', [el('option', { value: '1', selected: view.usageDays === 1 }, 'Today (UTC)'), el('option', { value: '7', selected: view.usageDays === 7 }, 'Last 7 UTC days')], (e) => { view.usageDays = Number(e.target.value); render(); }),
     select('usage-machine', 'Usage machine', [el('option', { value: '' }, 'All machines'), ...names.map((n) => el('option', { value: n, selected: n === view.usageMachine }, n))], (e) => { view.usageMachine = e.target.value; view.usageGrant = ''; render(); }),
     select('usage-grant', 'Usage grant', [el('option', { value: '' }, 'All grants'), ...ids.map((id) => el('option', { value: id, selected: id === view.usageGrant }, id))], (e) => { view.usageGrant = e.target.value; render(); })));
@@ -922,19 +929,20 @@ function usageView() {
     }
     return [...grouped.entries()].map(([key, r]) => {
       const g = grant && state.grants.find((g) => g.id === r.grant);
-      return el('div', { class: 'card usage-group' },
-        el('h3', {}, grant ? `${g?.secret || 'Historical grant'} · ${r.grant}` : r.machine),
-        el('p', { 'data-usage-counts': key }, words(r)),
-        g ? el('p', { class: 'muted small' }, `Granted to ${g.machine}`) : null,
-        !grant && state.machines.find((m) => m.name === r.machine)?.seen ? el('p', { class: 'muted small' }, `Last seen ${when(state.machines.find((m) => m.name === r.machine).seen)}`) : null,
-        g?.used ? el('p', { class: 'muted small' }, `Last used ${when(g.used)}`) : null,
+      return el('div', { class: 'row usage-group' },
+        el('div', { class: 'lines' }, el('h3', {}, grant ? `${g?.secret || 'Historical grant'} · ${r.grant}` : r.machine),
+          g ? el('p', { class: 'muted small' }, `Granted to ${g.machine}`) : null,
+          !grant && state.machines.find((m) => m.name === r.machine)?.seen ? el('p', { class: 'muted small' }, `Last seen ${when(state.machines.find((m) => m.name === r.machine).seen)}`) : null,
+          g?.used ? el('p', { class: 'muted small' }, `Last used ${when(g.used)}`) : null),
+        el('p', { class: 'counts', 'data-usage-counts': key }, words(r)),
         el('details', { 'data-usage-key': (grant ? 'grant-' : 'machine-') + key },
           el('summary', { 'data-key': 'hours-' + key }, grant ? 'Hourly requests by caller (UTC)' : 'Hours with retained requests (UTC)'),
           r.hours.map((h) => el('p', { class: 'small' }, `${utc(h.hour)} · ${grant ? h.machine + ' · ' : ''}${words(h)}`))));
     });
   };
   if (!grantRows.length) out.push(el('p', { class: 'muted' }, 'No matching grant-related requests in retained history for this window.'));
-  else out.push(el('h2', {}, 'By machine'), ...groups(machineRows, false), el('h2', {}, 'By grant'), ...groups(grantRows, true));
+  else out.push(el('div', { class: 'section-head' }, el('h2', {}, 'By machine')), el('div', { class: 'list usage' }, groups(machineRows, false)),
+    el('div', { class: 'section-head' }, el('h2', {}, 'By grant')), el('div', { class: 'list usage' }, groups(grantRows, true)));
   return out;
 }
 
@@ -949,10 +957,10 @@ function activityView() {
   const names = [...new Set([...state.machines.map((m) => m.name), ...audit.rows.map((x) => x.machine)])].filter(Boolean).sort();
   const pick = el('select', { 'aria-label': 'Machine', 'data-key': 'f-machine', onchange: (e) => { view.fmachine = e.target.value; render(); } },
     el('option', { value: '' }, 'All machines'), names.map((n) => el('option', { value: n, selected: n === view.fmachine }, n)));
-  const out = [el('div', { class: 'bar' }, seg, el('span', { class: 'grow' }), pick,
+  const out = [pageHead(el('h1', {}, 'Activity'), null, seg, pick,
     view.fgrant ? el('button', { type: 'button', onclick: () => { view.fgrant = ''; render(); } }, `Grant ${view.fgrant} ✕`) : null)];
   const problems = view.filter === 'all' && !view.fgrant ? rows.filter((x) => problemOf(x) && state.now - x.time < 86400).slice(0, 5) : [];
-  if (problems.length) out.push(el('h2', {}, 'Needs a look'), el('div', { class: 'list events' }, problems.map(eventRow)));
+  if (problems.length) out.push(el('div', { class: 'section-head' }, el('h2', {}, 'Needs a look')), el('div', { class: 'list events' }, problems.map(eventRow)));
   if (!rows.length) out.push(el('p', { class: 'muted' }, view.filter === 'problems' ? 'No problems. Every request a grant covered went through.' : 'Nothing here yet.'));
   let day = '';
   let list = null;
@@ -972,8 +980,10 @@ function activityView() {
 
 function brokerView() {
   const b = state.backup;
-  const rows = [];
-  const row = (tone, title, ...detail) => rows.push(el('div', { class: 'row' }, dot(tone), el('span', {}, title), el('span'), el('span', { class: 'detail' }, ...detail)));
+  const cards = { backup: [], stores: [], oauth: [], broker: [] };
+  let rows = cards.backup;
+  const row = (tone, title, ...detail) => rows.push(el('div', { class: 'row' }, dot(tone), el('span', { class: 'ev-title' }, title), el('span', { class: 'detail' }, ...detail)));
+  const panel = (box) => rows.push(el('div', { class: 'row panel-row' }, box));
   const last = b.ok ? `Last good backup ${ago(b.ok)}` : 'No backup has worked yet';
   if (b.state === 'failed') row('bad', 'Backup failed', `${ago(b.finished)}: `, el('span', { class: 'mono' }, b.error), `. ${last}.`);
   else if (b.state === 'stale') row('bad', 'Backups have stopped', `${last}. Check vp-backup.timer on the broker.`);
@@ -994,28 +1004,33 @@ function brokerView() {
     else row(u.error ? null : 'ok', u.checked ? 'vp is up to date' : 'Version not checked yet', u.error ? `Last check failed: ${u.error}. ` : '', auto, cmd, last);
   }
   const h = state.health;
+  rows = cards.broker;
   if (h && h.proxy) row(h.proxy.ok ? 'ok' : 'bad', h.proxy.state === 'paused' ? 'Every grant is paused' : h.proxy.state === 'saved_not_live' ? 'Changes saved but not live' : h.proxy.ok ? 'Proxy running' : 'Proxy not up to date', h.proxy.error || (h.proxy.reloaded ? `Config reloaded ${ago(h.proxy.reloaded)}` : ''), ` · ${plural(active().length, 'active grant')}`);
+  rows = cards.stores;
   const opc = h && h.op ? h.op : { connected: op.connected, error: op.error };
   row(opc.error ? 'bad' : opc.connected ? 'ok' : null, opc.connected ? '1Password connected' : '1Password not connected',
     opc.error || (opc.connected ? `${opc.vault ? 'Vault ' + opc.vault + ' · ' : ''}${plural(op.fields.length, 'field')}, ${op.fields.filter((f) => f.secret).length} added as secrets` : 'Set OP_SERVICE_ACCOUNT_TOKEN and VP_OP_VAULT in /etc/vp/broker.env.'));
   for (const s of stores().filter((s) => s.scheme !== 'op')) row(s.error ? 'bad' : 'ok', `${s.name} connected`, s.error || `${s.label}${s.active ? ' · active: new OAuth connections go here' : ''}`);
   if (stores().length > 1 && stores().some((s) => s.scheme === 'op' && s.active)) row(null, '1Password is the active store', 'New OAuth connections go there.');
-  if (stores().length) rows.push(storeSwitch());
+  if (stores().length) panel(storeSwitch());
+  rows = cards.oauth;
   for (const o of (h && h.oauth) || []) row(o.error ? 'bad' : 'ok', `${o.name}: signed in${o.login ? ' as ' + o.login : ''}`, o.error || (o.expires ? `Renews by itself; current token valid for ${dur(o.expires - state.now)}` : ''));
   const waiting = (h && h.oauth_waiting) || [];
-  if (waiting.length) rows.push(oauthPaste(waiting));
+  if (waiting.length) panel(oauthPaste(waiting));
+  rows = cards.broker;
   if (state.broker && state.broker.settings_changed) row('warn', 'Settings changed since the broker started', '/etc/vp/broker.env is newer than the running broker, which reads it only when it starts. Restart the broker to use them.');
   row(null, 'This page', state.owner && state.owner.via === 'tailnet' ? `Signed in as ${state.owner.login} through the tailnet. ` : 'Signed in with the owner token. ', 'Machines never reach it.');
-  return [el('div', { class: 'list events' }, rows),
-    view.restarting ? el('div', { class: 'callout' }, el('p', {}, 'Restarting… this page comes back by itself once the broker answers again.'))
-      : view.confirm === 'restart' ? el('div', { class: 'callout' }, el('p', {}, 'Restart the broker? It reads /etc/vp/broker.env again. Machines\' requests fail for a few seconds while the proxy restarts.'),
-        el('div', { class: 'bar gap-top' },
-          el('button', { type: 'button', class: 'primary', 'data-key': 'confirm-restart', onclick: (e) => restartBroker(e.currentTarget) }, 'Restart'),
-          el('button', { type: 'button', 'data-key': 'cancel-restart', onclick: () => { view.confirm = ''; render(); } }, 'Cancel')))
-      : null,
-    el('div', { class: 'bar' }, el('span', { class: 'grow' }),
-      el('button', { type: 'button', 'data-key': 'restart', disabled: !!view.restarting, onclick: () => { view.confirm = 'restart'; render(); } }, 'Restart broker…'),
-      token ? el('button', { type: 'button', onclick: () => { localStorage.removeItem(KEY); token = ''; showLogin('Signed out.'); } }, 'Sign out') : null)];
+  const card = (title, list) => list.length ? [el('div', { class: 'section-head' }, el('h2', {}, title)), el('div', { class: 'list status-list' }, list)] : [];
+  return [
+    pageHead(el('h1', {}, 'Broker'), null,
+      el('button', { type: 'button', 'data-key': 'restart', disabled: !!view.restarting, onclick: () => { view.confirm = 'restart'; render(); document.querySelector('[data-key="confirm-restart"]')?.focus(); } }, 'Restart broker…')),
+    view.restarting ? el('div', { class: 'callout' }, el('p', {}, 'Restarting… this page comes back by itself once the broker answers again.')) : null,
+    ...card('Backups and updates', cards.backup), ...card('Secret stores', cards.stores), ...card('OAuth connections', cards.oauth), ...card('This broker', cards.broker),
+    !view.restarting && view.confirm === 'restart' ? el('div', { class: 'dialog', role: 'alertdialog', 'aria-label': 'Restart the broker' }, el('p', {}, 'Restart the broker? It reads /etc/vp/broker.env again. Machines\' requests fail for a few seconds while the proxy restarts.'),
+      el('div', { class: 'bar gap-top' },
+        el('button', { type: 'button', class: 'primary', 'data-key': 'confirm-restart', onclick: (e) => restartBroker(e.currentTarget) }, 'Restart'),
+        el('button', { type: 'button', 'data-key': 'cancel-restart', onclick: () => { view.confirm = ''; render(); } }, 'Cancel')))
+      : null];
 }
 
 async function restartBroker(button) {
@@ -1352,6 +1367,28 @@ async function start() {
   }
 }
 
+function applyTheme(theme) {
+  document.documentElement.classList.toggle('dark', theme === 'dark');
+  document.documentElement.classList.toggle('light', theme === 'light');
+  for (const b of document.querySelectorAll('[data-theme]')) b.setAttribute('aria-pressed', String(b.dataset.theme === theme));
+}
+function shellControls() {
+  applyTheme(localStorage.getItem(THEME_KEY) || '');
+  const side = $('#side'), toggle = $('#side-toggle'), owner = $('#owner'), menu = $('#owner-menu');
+  const drawer = (open) => { side.classList.toggle('open', open); toggle.setAttribute('aria-expanded', String(open)); };
+  const ownerMenu = (open) => { menu.hidden = !open; owner.setAttribute('aria-expanded', String(open)); };
+  toggle.addEventListener('click', () => drawer(!side.classList.contains('open')));
+  owner.addEventListener('click', () => ownerMenu(menu.hidden));
+  for (const b of document.querySelectorAll('[data-theme]')) b.addEventListener('click', () => { localStorage.setItem(THEME_KEY, b.dataset.theme); applyTheme(b.dataset.theme); });
+  $('#sign-out').addEventListener('click', () => { ownerMenu(false); drawer(false); localStorage.removeItem(KEY); token = ''; showLogin('Signed out.'); });
+  document.addEventListener('click', (e) => {
+    if (!menu.hidden && !e.target.closest('.owner-wrap')) ownerMenu(false);
+    if (side.classList.contains('open') && !e.target.closest('#side')) drawer(false);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { ownerMenu(false); drawer(false); } });
+  window.addEventListener('hashchange', () => drawer(false));
+}
+
 function takeToken() {
   const m = location.hash.match(/token=([0-9a-fA-F]+)/);
   if (!m) return false;
@@ -1362,6 +1399,7 @@ function takeToken() {
 
 document.addEventListener('DOMContentLoaded', () => {
   $('#host').textContent = location.host;
+  shellControls();
   takeToken();
   if (location.pathname === '/grant') {
     const q = new URLSearchParams(location.search);
