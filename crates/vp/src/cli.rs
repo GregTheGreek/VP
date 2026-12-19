@@ -50,15 +50,17 @@ pub(crate) const USAGE: &str = "usage:
   vp grant <secret>... --machine NAME [--host HOST] [--var ENV_VAR] [--method M]...
            [--path GLOB]... [--header NAME] [--ttl 30s|15m|4h|2d] [--placeholder VALUE]
            [--rate N/min] [--max-requests N]
-           give the machine a placeholder that the proxy swaps for the real value on requests to
-           HOST (default: the item's website) over HTTPS, or plain HTTP for http://HOST; --var
-           defaults to the secret's name in capitals and replaces an earlier grant of it
+                              give the machine a placeholder that the proxy swaps for the real value
+                              on requests to HOST (default: the item's website) over HTTPS, or plain
+                              HTTP for http://HOST; --var defaults to the secret's name in capitals
+                              and replaces an earlier grant of it
   vp grant <secret> --machine NAME --provider NAME [--read-only] [any flag above]
-           a built-in preset sets host, header, variable and method/path rules; --read-only
-           allows only GET and HEAD
+                              a built-in preset sets host, header, variable and method/path rules;
+                              --read-only allows only GET and HEAD
   vp grant <secret> --machine NAME --mode passthrough [--var ENV_VAR] [--ttl ...] [--unsafe-passthrough-name]
-           the real value, only to `vp run`; the variable must end in _KEY, _TOKEN, _SECRET or
-           _PASSWORD, or be a package index URL, unless --unsafe-passthrough-name
+                              the real value, only to `vp run`; the variable must end in _KEY,
+                              _TOKEN, _SECRET or _PASSWORD, or be a package index URL, unless
+                              --unsafe-passthrough-name
   vp grant @GROUP --machine NAME [--ttl D] [--read-only]
                               one grant per secret in the group; all or nothing
   vp revoke <grant-id | placeholder> | vp revoke [@GROUP] --machine NAME
