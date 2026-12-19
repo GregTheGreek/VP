@@ -154,6 +154,69 @@ wait $dot_pid; dot_code=$?; wait $dotv2_pid; dotv2_code=$?; exec 7>&-
 check "oauth2 dotted names: both flows complete and leave no claim behind" "0 0 0" \
   "$dot_code $dotv2_code $(ls .state/oauth-flows 2>/dev/null | grep -c '^oa-dot')"
 $vp connect rm oa-dot >/dev/null; $vp connect rm oa-dot.v2 >/dev/null
+pg_start() { uapi -X POST --data-urlencode "origin=$ui" "$@" $ui/api/oauth/start; }
+pg_q() { python3 -c 'import sys, urllib.parse as u; q = dict(u.parse_qsl(u.urlsplit(sys.argv[1]).query)); print(*[q.get(k) for k in sys.argv[2:]])' "$@"; }
+pg_waiting() { uapi $ui/api/state | jq --arg n "$1" '.health.oauth_waiting | index($n) != null'; }
+pg_app() { awk -F'\t' -v n="$1" '$1 == n' .state/oauth-apps.tsv 2>/dev/null | cut -f2- | tr '\t' '|'; }
+r=$(pg_start -d name=oa-page --data-urlencode "issuer=$oa" -d client_id=post-page --data-urlencode "client_secret=$oa_secret" --data-urlencode 'scope=read write')
+open=$(jq -r .url <<<"$r")
+check "oauth2 page: the owner page starts a sign-in with S256 PKCE, its scopes and the broker callback, and lists it as waiting" \
+  "code S256 post-page read write $ui/oauth/oa-page/callback false true" \
+  "$(pg_q "$open" response_type code_challenge_method client_id scope redirect_uri) $(jq -r .loopback <<<"$r") $(pg_waiting oa-page)"
+cb=$(curl -s -o /dev/null -w '%{redirect_url}' "$open")
+check "oauth2 page: the callback refuses a wrong or missing state, and the sign-in keeps waiting" "400 400 true" \
+  "$(curl -s -o /dev/null -w '%{http_code}' "$(oa_forged "$cb")") $(curl -s -o /dev/null -w '%{http_code}' "$(oa_stateless "$cb")") $(pg_waiting oa-page)"
+check "oauth2 page: vp serve finishes the sign-in itself, without the owner token, and sends the browser to the grant sheet" \
+  "303 /grant?connected=oa-page" "$(curl -s -o /dev/null -D - "$cb" | tr -d '\r' | awk 'NR == 1 {c = $2} tolower($1) == "location:" {l = $2} END {print c, l}')"
+pg_store=$(store_of oa-page)
+check "oauth2 page: the item holds the tokens and the client secret, and the sign-in no longer waits" "oa_mock_ or_mock_ $oa_secret false" \
+  "$(opread "$pg_store/credential" | grep -o '^oa_mock_') $(opread "$pg_store/refresh_token" | grep -o '^or_mock_') $(opread "$pg_store/client_secret") $(pg_waiting oa-page)"
+check "oauth2 page: the connection keeps its sign-in settings, and connections from the page and the terminal both offer Reconnect" \
+  "$oa/authorize|read write|$ui/oauth/oa-page/callback| true true" \
+  "$(pg_app oa-page) $(oa_health oa-page | jq -r .reconnect) $(oa_health oa-loop | jq -r .reconnect)"
+$vp grant oa-page --machine local --host httpbin.org --path '/anything/oa-page/*' >/dev/null 2>&1
+r=$(pg_start -d name=oa-page -d reconnect=1)
+open=$(jq -r .url <<<"$r")
+check "oauth2 page reconnect: one click starts the same sign-in from the saved client ID, scopes and broker callback" \
+  "post-page read write $ui/oauth/oa-page/callback false" "$(pg_q "$open" client_id scope redirect_uri) $(jq -r .loopback <<<"$r")"
+cb=$(curl -s -o /dev/null -w '%{redirect_url}' "$open")
+twice=(); for i in 1 2; do curl -s -o /dev/null -w '%{http_code}\n' "$cb" >"$oa_tmp/twice.$i" & twice+=($!); done; wait "${twice[@]}"
+check "oauth2 page reconnect: the same callback twice at once finishes one sign-in and refuses the other, without a hand-off" "303 refused 0" \
+  "$(sort "$oa_tmp"/twice.* | sed 's/^40[049]$/refused/' | xargs) $(ls -a .state/oauth-flows 2>/dev/null | grep -c '\.query$')"
+pg_new=$(store_of oa-page)
+check "oauth2 page reconnect: a new item with the client secret replaces the old one, which is deleted; the secret keeps its name and renews" \
+  "new gone $oa_secret oa-page	op:$pg_new/credential refreshed" \
+  "$([[ $pg_new != "$pg_store" ]] && echo new || echo same) $(opread "$pg_store/credential" >/dev/null 2>&1 && echo kept || echo gone) $(opread "$pg_new/client_secret") $($vp secret list | grep '^oa-page	') $(oa_refresh oa-page | grep -o refreshed)"
+check "oauth2 page reconnect: the grant made before it stays active and now reads the new item" "active 1 0" \
+  "$(uapi $ui/api/state | jq -r '[.grants[] | select(.secret == "oa-page")] | if length == 1 then .[0].state else length end') $(grep -cF "secret_ref: \"$pg_new/credential\"" .state/iron-proxy.yaml) $(grep -cF "secret_ref: \"$pg_store/credential\"" .state/iron-proxy.yaml)"
+revoke_smoke_local
+r=$(pg_start -d name=oa-page2 --data-urlencode "issuer=$oa" -d client_id=pub-page2)
+cb=$(curl -s -o /dev/null -w '%{redirect_url}' "$(jq -r .url <<<"$r")")
+check "oauth2 page paste: the owner page finishes its own sign-in from a pasted address and names the connection" "oa-page2 oa_mock_" \
+  "$(uapi -H 'Content-Type: application/json' -d "$(jq -cn --arg u "$cb" '{url: $u}')" $ui/api/oauth/paste | jq -r .connected) $(opread "$(store_of oa-page2)/credential" | grep -o '^oa_mock_')"
+r=$(pg_start -d name=oa-deny --data-urlencode "issuer=$oa" -d client_id=pub-deny)
+cb=$(curl -s -o /dev/null -w '%{redirect_url}' "$(jq -r .url <<<"$r")&deny=1")
+check "oauth2 page: a sign-in the provider refuses says why, saves nothing and stops waiting" "400 1 0 false" \
+  "$(curl -s -o "$oa_tmp/deny.html" -w '%{http_code}' "$cb") $(grep -c access_denied "$oa_tmp/deny.html") $(store_of oa-deny | wc -l) $(pg_waiting oa-deny)"
+r=$(pg_start -d name=oa-pslack -d preset=slack -d client_id=pub-pslack)
+check "oauth2 page slack: a loopback-only preset gets the localhost redirect, to paste, and without scopes asks for the manifest's user scopes, comma-joined" \
+  "true http://localhost:8790/callback $($vp connect oauth2 --preset slack --manifest | jq -r '.oauth_config.scopes.user | join(",")') slack.com" \
+  "$(jq -r '"\(.loopback) \(.redirect)"' <<<"$r") $(pg_q "$(jq -r .url <<<"$r")" user_scope) $(jq -r .url <<<"$r" | cut -d/ -f3)"
+oa_begin oa-clin --preset linear --auth-url $oa/authorize --token-url $oa/token --client-id pub-clin --redirect-uri http://127.0.0.1:18798/callback
+check "oauth2 presets: without scopes, Linear asks for read and write and Google for read-only Drive, on the page and in vp connect" \
+  "read,write https://www.googleapis.com/auth/drive.readonly read,write" \
+  "$(pg_q "$(pg_start -d name=oa-plin -d preset=linear -d client_id=pub-plin | jq -r .url)" scope) $(pg_q "$(pg_start -d name=oa-pgoo -d preset=google -d client_id=pub-pgoo | jq -r .url)" scope) $(pg_q "$(oa_open)" scope)"
+kill -INT $oa_pid 2>/dev/null; wait $oa_pid 2>/dev/null; exec 7>&-
+printf 'MOCK-plain' >.state/vault/oa-plain
+$vp secret add oa-plain fixture:vault/oa-plain >/dev/null
+oa_begin oa-term --client-id pub-term
+oa_open >/dev/null
+check "oauth2 page refusals: no owner token, an ordinary secret's name, a name a terminal sign-in holds, and reconnecting a name that is no connection" "401 400 409 400" \
+  "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d name=oa-x --data-urlencode "issuer=$oa" $ui/api/oauth/start) $(pg_start -o /dev/null -w '%{http_code}' -d name=oa-plain --data-urlencode "issuer=$oa" -d client_id=pub-x) $(pg_start -o /dev/null -w '%{http_code}' -d name=oa-term --data-urlencode "issuer=$oa" -d client_id=pub-x) $(pg_start -o /dev/null -w '%{http_code}' -d name=oa-plain -d reconnect=1)"
+kill -INT $oa_pid 2>/dev/null; wait $oa_pid 2>/dev/null; exec 7>&-
+$vp secret rm oa-plain >/dev/null; rm -f .state/vault/oa-plain
+$vp connect rm oa-page >/dev/null; $vp connect rm oa-page2 >/dev/null
+check "oauth2 page: vp connect rm drops the connection's sign-in settings" "" "$(pg_app oa-page)$(pg_app oa-page2)"
 
 oa_begin oa-race --client-id pub-race
 race_cb=$(oa_redirect)

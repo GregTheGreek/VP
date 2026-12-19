@@ -18,6 +18,8 @@ Use the simplest credential that works:
 - **Loopback** (the default, except with `--preset linear` when `VP_UI_URL` is HTTPS; then the broker callback is the default): the redirect is `http://127.0.0.1:8790/callback` (Slack and Microsoft 365 use `http://localhost:8790/callback`, see their recipes). If the browser runs on the broker, VP's listener catches it. If not, the page fails to load. Copy that page's whole address and paste it into the waiting `vp connect`, or into the owner page. The code is useless without the PKCE secret that only the waiting `vp connect` holds.
 - **Broker:** the redirect is `$VP_UI_URL/oauth/NAME/callback`, the owner page's `ts.net` HTTPS address. The browser has to reach the broker over your tailnet, and the provider never does. It only works for providers that accept an HTTPS redirect for your kind of app. The `slack` and `google` presets refuse it. Whether any provider accepts a `ts.net` host is still untested. With `--no-tailnet`, use loopback.
 
+**From the owner page:** Secrets, **+ Connect an account**, does the same without the broker's terminal. Pick the provider, or give an OAuth server's issuer URL, then the client ID and, if the app has one, the client secret. The scopes come filled in for each preset (Linear: `read` and `write`; Slack: the manifest's; Google: read-only Drive); remove any your app doesn't have, or add more. For an issuer URL, most servers need none. The form shows the redirect URI to register. With the Linear preset or an issuer URL and an HTTPS owner page, the browser comes back to the owner page by itself. With Slack and Google, it ends on the loopback page that doesn't load: paste its address into the box the form shows. Either way, the grant sheet opens on the new connection. When renewal fails for good, the connection's row has **Reconnect**, which signs in again with the same app and scopes; machines keep their grants.
+
 Register exactly the redirect URI the recipe names. Most providers compare it character by character, including the host and the port.
 
 The redirected URL contains a short-lived authorization code. Paste it only into the waiting `vp connect` process or the authenticated owner page, never into chat or logs.
@@ -100,7 +102,7 @@ Limits to know:
 
    The redirect is `localhost`, not `127.0.0.1`. Slack's docs count only `localhost` as a desktop redirect, which needs no client secret. Slack also treats the two as different hosts, so the URI must match exactly.
 2. Don't click **Install to Workspace**. That makes a token you don't need. Copy the client ID from **Basic Information**.
-3. On the broker, with the same scopes as the manifest:
+3. On the broker. Without `--scope`, VP asks for every user scope in the manifest it prints; if you removed some from the app, pass the ones you kept:
 
    ```sh
    vp connect oauth2 slack --preset slack --client-id <CLIENT_ID> \

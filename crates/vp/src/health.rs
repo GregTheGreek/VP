@@ -188,8 +188,8 @@ fn collect(ctx: &Ctx) -> (String, BTreeMap<String, (String, bool)>) {
             let identity = crate::sha256_hex(h.name.as_bytes());
             checks.insert(format!("oauth:{}", h.name), (format!("OAuth connection {}", &identity[..12]), !h.error.is_empty()));
             format!(
-                "{{\"name\":{},\"login\":{},\"expires\":{},\"error\":{},\"code\":{},\"dead\":{},\"since\":{}}}",
-                js(&h.name), js(&h.login), h.expires, js(&h.error), js(&h.code), h.dead, h.since
+                "{{\"name\":{},\"login\":{},\"expires\":{},\"error\":{},\"code\":{},\"dead\":{},\"since\":{},\"reconnect\":{}}}",
+                js(&h.name), js(&h.login), h.expires, js(&h.error), js(&h.code), h.dead, h.since, h.reconnect
             )
         }).collect(),
         Err(_) => {

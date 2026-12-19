@@ -9,6 +9,7 @@ let state = null;
 let audit = { rows: [], total: 0 };
 let op = { connected: false, error: '', fields: [] };
 let groupForm = null;
+let connectForm = null;
 let tailnet = null;
 const view = { tab: 'machines', machine: '', menu: '', confirm: '', selected: new Set(), revoking: null, secretRevoke: '', adding: false, installs: {}, ended: false, filter: 'all', fmachine: '', fgrant: '', usageMachine: '', usageGrant: '', usageDays: 1, machineSort: JSON.parse(sessionStorage.getItem(SORT_KEY)) };
 let pendingGrant = null;
@@ -217,8 +218,8 @@ function attention() {
   if (h) {
     if (h.proxy && !h.proxy.ok) out.push(['bad', 'The proxy is not running the latest grants' + (h.proxy.error ? ': ' + h.proxy.error : '.'), 'broker']);
     for (const st of h.stores || []) if (st.error) out.push(['bad', st.name + ': ' + st.error, 'broker']);
-    for (const o of h.oauth || []) if (o.error) out.push(['bad', `${o.name}: ${o.error}`, 'broker']);
-    for (const n of h.oauth_waiting || []) out.push(['warn', `vp connect oauth2 ${n} waits for its sign-in.`, 'broker']);
+    for (const o of h.oauth || []) if (o.error) out.push(['bad', `${o.name}: ${o.error}`, 'secrets']);
+    for (const n of h.oauth_waiting || []) out.push(['warn', `${n} waits for its sign-in.`, 'broker']);
   }
   for (const s of state.secrets.filter((s) => s.missing && s.active)) out.push(['bad', `${s.name} is gone from ${s.from || 'its store'}, and ${plural(s.active, 'grant')} still ${s.active === 1 ? 'uses' : 'use'} it.`, 'secrets']);
   const recent = audit.rows.filter((x) => problemOf(x) && state.now - x.time < 86400);
@@ -599,10 +600,13 @@ function machineView() {
   ];
 }
 
+const connections = () => (state.health && state.health.oauth) || [];
+const connectionOf = (e) => connections().find((o) => e.fields.includes(o.name));
 function entries() {
   const by = new Map();
+  const named = new Set(connections().map((o) => o.name));
   for (const s of state.secrets) {
-    if (!by.has(s.entry)) by.set(s.entry, { key: s.entry, title: s.title, fields: [], missing: [] });
+    if (!by.has(s.entry)) by.set(s.entry, { key: s.entry, title: named.has(s.name) ? s.name : s.title, fields: [], missing: [] });
     const e = by.get(s.entry);
     e.fields.push(s.name);
     if (s.missing) e.missing.push(s);
@@ -619,12 +623,16 @@ function secretsView() {
     const machines = [...new Set(gs.map((g) => g.machine))];
     const open = view.secretRevoke === e.key && gs.length > 0;
     const gone = e.missing[0];
+    const o = connectionOf(e);
     return [el('div', { class: 'row item' },
       el('div', { class: 'lines' }, el('strong', {}, e.title),
+        o ? el('span', { class: 'muted small' }, dot(o.error ? 'bad' : 'ok'), ' ', o.dead && o.reconnect ? `Signed out: the provider no longer accepts its refresh token (${o.code}). Reconnect signs in again with the same app; machines keep their grants.`
+          : o.error || `Signed in${o.login ? ' as ' + o.login : ''}. The broker renews its token by itself.`) : null,
         gone ? el('span', { class: 'small' }, dot('bad'), ` ${e.missing.length === e.fields.length ? 'Gone' : plural(e.missing.length, 'field') + ' gone'} from ${gone.from || 'its store'} since ${when(gone.missing)}. Its grants fail until it is back there; revoke them and vp removes it.`) : null,
         machines.length ? el('span', { class: 'chips' }, machines.map((m) => el('a', { class: 'chip', href: '#/machine/' + encodeURIComponent(m), title: gs.filter((g) => g.machine === m).map(grantWords).join('\n') }, m, gs.some((g) => g.machine === m && g.mode === 'passthrough') ? dot('warn') : null)))
           : el('span', { class: 'muted small' }, 'No machine holds it')),
       el('div', { class: 'bar' },
+        o && o.reconnect ? el('button', { type: 'button', class: o.error ? 'primary' : '', 'data-key': 'reconnect-' + o.name, onclick: (ev) => reconnect(o.name, ev.currentTarget) }, 'Reconnect') : null,
         gs.length ? el('button', { type: 'button', class: 'outline-danger', 'data-key': 'revoke-e-' + e.key, 'aria-expanded': String(open), onclick: () => {
           view.secretRevoke = open ? '' : e.key;
           view.selected = new Set(open ? [] : gs.map((g) => g.id));
@@ -634,9 +642,12 @@ function secretsView() {
         grantable(e).length ? el('button', { type: 'button', 'data-key': 'grant-e-' + e.key, onclick: () => openSheet({ secret: 'i:' + e.key }) }, 'Grant…') : null)),
     open ? secretRevokeBox({ name: e.title }, gs) : null];
   });
+  const connecting = view.connect;
   return [
     pageHead(el('h1', {}, 'Secrets'), [live.length ? `${live.length - real} of ${plural(live.length, 'active grant')} hand out placeholders.` : 'No active grants.',
-      real ? ` ${real} ${real === 1 ? 'hands' : 'hand'} out a real value.` : null]),
+      real ? ` ${real} ${real === 1 ? 'hands' : 'hand'} out a real value.` : null],
+      el('button', { type: 'button', 'data-key': 'connect-new', 'aria-expanded': String(!!connecting), onclick: () => { view.connect = connecting ? null : {}; connectForm = null; render(); document.querySelector('[data-key="connect-name"]')?.focus(); } }, '+ Connect an account')),
+    connecting ? (connecting.url ? connectWait(connecting) : (connectForm ||= connectPanel())) : null,
     el('div', { class: 'list' }, rows.length ? rows.flat() : el('p', { class: 'empty' }, `Nothing yet. Connect ${storesWord()} on the setup page, and its entries appear here within a minute.`)),
     ...groupsSection(),
   ];
@@ -757,22 +768,122 @@ function realWarning(real) {
   const secrets = [...new Set(real.map((g) => g.secret))];
   return el('p', { class: 'gap-top' }, `${secrets.join(', ')} ${secrets.length === 1 ? 'hands' : 'hand'} out the real value. Revoking stops new copies but doesn't take back ${where.length === 1 ? `one ${where[0]} already has` : 'copies those machines already have'}; rotate it in ${stores().length > 1 ? 'its store' : storesWord()} if that matters.`);
 }
-function oauthPaste(waiting) {
-  const url = el('input', { name: 'url', spellcheck: 'false', placeholder: 'http://127.0.0.1:8790/callback?code=…&state=…', 'data-key': 'oauth-url' });
+function connectPanel() {
+  const c = state.connect || { ui: '', loopback: '', presets: [] };
   const err = el('p', { class: 'error', role: 'alert' });
-  return el('form', { class: 'card panelbox', autocomplete: 'off', onsubmit: async (ev) => {
+  const preset = el('select', { name: 'preset', 'data-key': 'connect-preset' },
+    c.presets.map((p) => el('option', { value: p.name }, cap(p.name))), el('option', { value: '' }, 'Other OAuth server'));
+  const name = el('input', { name: 'name', required: true, maxlength: 64, spellcheck: 'false', autocomplete: 'off', pattern: '[A-Za-z0-9_][A-Za-z0-9._\\-]*', title: 'Letters, digits, . _ and -', 'data-key': 'connect-name' });
+  const issuer = el('input', { name: 'issuer', type: 'url', spellcheck: 'false', autocomplete: 'off', placeholder: 'https://mcp.example.com', 'data-key': 'connect-issuer' });
+  const clientId = el('input', { name: 'client_id', spellcheck: 'false', autocomplete: 'off', 'data-key': 'connect-client-id' });
+  const secret = el('input', { name: 'client_secret', type: 'password', autocomplete: 'new-password', placeholder: 'leave empty for a public app', 'data-key': 'connect-secret' });
+  const scope = el('input', { name: 'scope', spellcheck: 'false', autocomplete: 'off', 'data-key': 'connect-scope' });
+  const issuerField = el('label', { class: 'field' }, 'Issuer URL', issuer);
+  const idHint = el('small', { class: 'muted' });
+  const redirect = el('p', { class: 'small' });
+  const submit = el('button', { type: 'submit', class: 'primary', 'data-key': 'connect-start' });
+  const scopeHint = el('small', { class: 'muted' });
+  let shown = null;
+  const sync = () => {
+    const p = c.presets.find((x) => x.name === preset.value);
+    const base = c.ui || location.origin;
+    const broker = (!p || p.broker) && (base.startsWith('https://') || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(base));
+    issuerField.hidden = !!p;
+    issuer.required = !p;
+    name.placeholder = p ? p.name : 'mcp';
+    if (preset.value !== shown) {
+      shown = preset.value;
+      scope.value = p ? p.scopes : '';
+    }
+    scope.placeholder = p ? '' : 'most servers need none';
+    scopeHint.textContent = p ? `vp's defaults for ${cap(p.name)}; remove any your app doesn't have` : 'separated by spaces';
+    clientId.required = !!p && !p.shared;
+    idHint.textContent = !p ? 'optional when the server registers apps itself' : p.shared ? 'optional: vp has a shared app' : 'from the app you registered';
+    const uri = broker ? `${base}/oauth/${name.value.trim() || name.placeholder}/callback` : p ? p.redirect : c.loopback;
+    redirect.replaceChildren('The app must have this redirect URI registered, exactly: ', el('code', {}, uri),
+      broker ? '. After you sign in, the browser comes straight back here.' : `. ${p ? cap(p.name) + ' takes only a loopback redirect, so' : 'Without an HTTPS address for this page,'} the browser ends on a page that doesn't load; you paste its address here.`);
+    submit.textContent = `Sign in at ${p ? p.site : 'the server'}`;
+  };
+  for (const e of [preset, name]) for (const t of ['input', 'change']) e.addEventListener(t, sync);
+  sync();
+  const close = () => { view.connect = null; connectForm = null; render(); };
+  return el('form', { class: 'card panelbox', autocomplete: 'off', 'data-key': 'connect-form', onsubmit: async (ev) => {
+    ev.preventDefault();
+    err.textContent = '';
+    const q = new URLSearchParams(new FormData(ev.currentTarget));
+    q.set('origin', location.origin);
+    submit.disabled = true;
+    try {
+      signIn(await post('/api/oauth/start', q), name.value.trim());
+    } catch (e) {
+      submit.disabled = false;
+      if (e.message !== 'unauthorized') err.textContent = e.message;
+    }
+  } },
+  el('h2', {}, 'Connect an account'),
+  el('p', { class: 'muted small' }, 'Sign in once with an OAuth app you registered at the provider. The broker keeps the tokens in your password manager and renews them; machines you grant it to get a placeholder.'),
+  el('div', { class: 'form-row' },
+    el('label', { class: 'field' }, 'Provider', preset),
+    el('label', { class: 'field grow' }, 'Name', name)),
+  issuerField,
+  el('div', { class: 'form-row' },
+    el('label', { class: 'field grow' }, el('span', {}, 'Client ID ', idHint), clientId),
+    el('label', { class: 'field grow' }, el('span', {}, 'Client secret ', el('small', { class: 'muted' }, 'optional')), secret)),
+  el('label', { class: 'field' }, el('span', {}, 'Scopes ', scopeHint), scope),
+  redirect,
+  err,
+  el('div', { class: 'bar' }, el('span', { class: 'grow' }),
+    el('button', { type: 'button', 'data-key': 'connect-cancel', onclick: close }, 'Cancel'),
+    submit));
+}
+function signIn(r, name) {
+  if (!r.loopback) return location.assign(r.url);
+  view.connect = { name, url: r.url, redirect: r.redirect };
+  connectForm = null;
+  render();
+  document.querySelector('[data-key="connect-open"]')?.focus();
+}
+async function reconnect(name, button) {
+  button.disabled = true;
+  try {
+    signIn(await post('/api/oauth/start', new URLSearchParams({ name, reconnect: '1', origin: location.origin })), name);
+  } catch (e) {
+    button.disabled = false;
+    if (e.message !== 'unauthorized') toast(e.message, { bad: true });
+  }
+}
+function connectWait(w) {
+  const site = new URL(w.url).host;
+  return el('div', { class: 'card panelbox', 'data-key': 'connect-wait' },
+    el('h2', {}, `Sign in to connect ${w.name}`),
+    el('ol', { class: 'howto' },
+      el('li', {}, el('a', { class: 'button primary', href: w.url, target: '_blank', rel: 'noopener noreferrer', 'data-key': 'connect-open' }, `Open ${site} ↗`)),
+      el('li', {}, 'Approve there. The browser then ends on ', el('code', {}, w.redirect), ', a page that doesn\'t load. Copy that page\'s whole address.'),
+      el('li', {}, 'Paste it here. It works only with this sign-in, for 10 minutes.', oauthPaste('', w.redirect))),
+    el('div', { class: 'bar' }, el('span', { class: 'grow' }),
+      el('button', { type: 'button', 'data-key': 'connect-cancel', onclick: () => { view.connect = null; render(); } }, 'Cancel')));
+}
+function openConnected(name) {
+  openSheet({ secret: 's:' + name }, `Signed in: ${name} is connected, and the broker renews its token by itself. Give it to a machine now, or close this and grant it later.`);
+}
+function oauthPaste(note, redirect = 'http://127.0.0.1:8790/callback') {
+  const url = el('input', { name: 'url', spellcheck: 'false', placeholder: redirect + '?code=…&state=…', 'data-key': 'oauth-url' });
+  const err = el('p', { class: 'error', role: 'alert' });
+  return el('form', { class: note ? 'card panelbox' : 'lines', autocomplete: 'off', onsubmit: async (ev) => {
     ev.preventDefault();
     err.textContent = '';
     try {
       const r = await api('/api/oauth/paste', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url.value.trim() }) });
       url.value = '';
-      toast(r.message);
+      if (r.connected) view.connect = null;
+      else toast(r.message);
       await load();
+      if (r.connected) openConnected(r.connected);
     } catch (e) {
       if (e.message !== 'unauthorized') err.textContent = e.message;
     }
   } },
-  el('p', { class: 'muted small' }, `vp connect oauth2 ${waiting.join(', ')} waits for its sign-in. If the browser ended on a page that doesn't load, paste that page's address here.`),
+  note ? el('p', { class: 'muted small' }, note) : null,
   el('div', { class: 'form-row' },
     el('label', { class: 'field grow' }, 'Address the sign-in ended on', url),
     el('button', { type: 'submit', class: 'primary' }, 'Finish sign-in')),
@@ -1016,7 +1127,7 @@ function brokerView() {
   rows = cards.oauth;
   for (const o of (h && h.oauth) || []) row(o.error ? 'bad' : 'ok', `${o.name}: signed in${o.login ? ' as ' + o.login : ''}`, o.error || (o.expires ? `Renews by itself; current token valid for ${dur(o.expires - state.now)}` : ''));
   const waiting = (h && h.oauth_waiting) || [];
-  if (waiting.length) panel(oauthPaste(waiting));
+  if (waiting.length) panel(oauthPaste(`${waiting.join(', ')} ${waiting.length === 1 ? 'waits' : 'wait'} for its sign-in. If the browser ended on a page that doesn't load, paste that page's address here.`));
   rows = cards.broker;
   if (state.broker && state.broker.settings_changed) row('warn', 'Settings changed since the broker started', '/etc/vp/broker.env is newer than the running broker, which reads it only when it starts. Restart the broker to use them.');
   row(null, 'This page', state.owner && state.owner.via === 'tailnet' ? `Signed in as ${state.owner.login} through the tailnet. ` : 'Signed in with the owner token. ', 'Machines never reach it.');
@@ -1357,7 +1468,11 @@ async function start() {
   } catch (e) {
     return report(e);
   }
-  if (pendingGrant) {
+  if (pendingGrant && pendingGrant.connected) {
+    const name = pendingGrant.connected;
+    pendingGrant = null;
+    if (state.secrets.some((s) => s.name === name)) openConnected(name);
+  } else if (pendingGrant) {
     const { machine, secret } = pendingGrant;
     pendingGrant = null;
     const known = state.secrets.some((s) => s.name === secret);
@@ -1403,8 +1518,8 @@ document.addEventListener('DOMContentLoaded', () => {
   takeToken();
   if (location.pathname === '/grant') {
     const q = new URLSearchParams(location.search);
-    pendingGrant = { machine: q.get('machine') || '', secret: q.get('secret') || '' };
-    history.replaceState(null, '', '/#/machines');
+    pendingGrant = { machine: q.get('machine') || '', secret: q.get('secret') || '', connected: q.get('connected') || '' };
+    history.replaceState(null, '', pendingGrant.connected ? '/#/secrets' : '/#/machines');
   }
   if (location.pathname === '/ask') {
     const id = new URLSearchParams(location.search).get('id') || '';

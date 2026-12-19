@@ -173,6 +173,7 @@ pub fn connect(ctx: &Ctx, args: &[&str]) -> Res<()> {
             };
             let revoked = crate::revoke_matching(ctx, |g| g.secret == *name)?;
             save_conns(ctx, &all)?;
+            save_app(ctx, name, None)?;
             let _ = fs::remove_file(vault_path(ctx, name));
             clear_pending(ctx, name);
             let mut secrets = ctx.secrets()?;
@@ -354,7 +355,7 @@ fn connect_github(ctx: &Ctx, name: &str, rest: &[&str]) -> Res<()> {
             )
         })?;
     c.store = handle(to, &item);
-    install(ctx, c)?;
+    install(ctx, c, None)?;
     if refresh.is_empty() {
         eprintln!("Note: this token doesn't expire. Revoke it at GitHub to cut it off everywhere.");
     }
@@ -365,7 +366,7 @@ fn connect_github(ctx: &Ctx, name: &str, rest: &[&str]) -> Res<()> {
     Ok(())
 }
 
-fn install(ctx: &Ctx, c: Conn) -> Res<()> {
+fn install(ctx: &Ctx, c: Conn, app: Option<[String; 4]>) -> Res<()> {
     let name = c.name.clone();
     let _lock = ctx.lock()?;
     let mut all = conns(ctx)?;
@@ -383,6 +384,7 @@ fn install(ctx: &Ctx, c: Conn) -> Res<()> {
     }
     all.push(c);
     save_conns(ctx, &all)?;
+    save_app(ctx, &name, app)?;
     point_secret(ctx, all.last().expect("just pushed"))?;
     let _ = fs::remove_file(vault_path(ctx, &name));
     clear_pending(ctx, &name);
@@ -412,6 +414,18 @@ struct Preset {
     redirect: &'static str,
     hosts: &'static str,
     manifest: &'static str,
+    scopes: &'static [&'static str],
+}
+
+fn default_scopes(p: &Preset) -> Vec<String> {
+    use vp_machine::json::Json;
+    let listed = Json::parse(p.manifest).and_then(|m| {
+        match m.get("oauth_config")?.get("scopes")?.get("user")? {
+            Json::Arr(a) => Some(a.iter().filter_map(|s| s.str().map(String::from)).collect()),
+            _ => None,
+        }
+    });
+    listed.unwrap_or_else(|| p.scopes.iter().map(|s| s.to_string()).collect())
 }
 
 const PRESETS: &[Preset] = &[
@@ -427,6 +441,7 @@ const PRESETS: &[Preset] = &[
         redirect: LOOPBACK_REDIRECT,
         hosts: "api.linear.app",
         manifest: "",
+        scopes: &["read", "write"],
     },
     Preset {
         name: "slack",
@@ -440,6 +455,7 @@ const PRESETS: &[Preset] = &[
         redirect: "http://localhost:8790/callback",
         hosts: "slack.com",
         manifest: SLACK_MANIFEST,
+        scopes: &[],
     },
     Preset {
         name: "google",
@@ -453,6 +469,7 @@ const PRESETS: &[Preset] = &[
         redirect: LOOPBACK_REDIRECT,
         hosts: "gmail.googleapis.com, www.googleapis.com",
         manifest: "",
+        scopes: &["https://www.googleapis.com/auth/drive.readonly"],
     },
 ];
 
@@ -570,7 +587,20 @@ fn flow_state(ctx: &Ctx, name: &str) -> Option<String> {
     let text = fs::read_to_string(flows_dir(ctx).join(name)).ok()?;
     let mut lines = text.lines();
     let state = lines.next()?.trim().to_string();
-    if alive(lines.next()?.trim()) {
+    let pid = lines.next()?.trim();
+    let live = if pid == std::process::id().to_string() {
+        let mut flows = page_flows();
+        let live = flows
+            .get(name)
+            .is_some_and(|f| f.state == state && now() < f.started + SIGN_IN_WAIT_SECS);
+        if !live {
+            flows.remove(name);
+        }
+        live
+    } else {
+        alive(pid)
+    };
+    if live {
         Some(state)
     } else {
         let _ = fs::remove_file(flows_dir(ctx).join(name));
@@ -592,7 +622,7 @@ pub fn waiting(ctx: &Ctx) -> Vec<String> {
     out
 }
 
-pub fn deliver(ctx: &Ctx, name: Option<&str>, url: &str) -> (u16, String) {
+pub fn deliver(ctx: &Ctx, name: Option<&str>, url: &str) -> (u16, String, Option<String>) {
     let query = query_of(url);
     let given = parse_query(query).remove("state").unwrap_or_default();
     let dir = flows_dir(ctx);
@@ -603,23 +633,70 @@ pub fn deliver(ctx: &Ctx, name: Option<&str>, url: &str) -> (u16, String) {
     if candidates.is_empty() {
         return (
             404,
-            "No sign-in is waiting on this broker: run vp connect oauth2 first.".into(),
+            "No sign-in is waiting on this broker: start one with + Connect under Secrets, or vp connect oauth2.".into(),
+            None,
         );
     }
     let found = candidates
         .iter()
         .find(|n| !given.is_empty() && flow_state(ctx, n).as_deref() == Some(given.as_str()));
     let Some(n) = found else {
-        return (400, "Wrong or missing state: this is not the sign-in vp started. Open the link vp connect printed.".into());
+        return (
+            400,
+            "Wrong or missing state: this is not the sign-in vp started. Open the link vp gave you."
+                .into(),
+            None,
+        );
     };
+    let mine = {
+        let mut flows = page_flows();
+        match flows.get(n.as_str()) {
+            Some(f) if f.state == given => flows.remove(n.as_str()),
+            _ => None,
+        }
+    };
+    if let Some(f) = mine {
+        let _ = fs::remove_file(dir.join(n));
+        let _ = fs::remove_dir(&dir);
+        return match callback(url, &f.state) {
+            Err(why) => (400, why.into(), None),
+            Ok(Err(e)) => (400, format!("{e}. Start the sign-in again."), None),
+            Ok(Ok(code)) => {
+                match exchange(&f.plan, &code, &f.verifier).and_then(|r| finish(ctx, &f.plan, &r)) {
+                    Ok(line) => {
+                        eprintln!("vp serve: owner page {line}");
+                        (
+                            200,
+                            format!("Signed in: {n} is connected."),
+                            Some(n.clone()),
+                        )
+                    }
+                    Err(e) => (502, format!("Signing in {n} failed: {e}"), None),
+                }
+            }
+        };
+    }
+    let cli_owned = fs::read_to_string(dir.join(n)).is_ok_and(|t| {
+        t.lines()
+            .nth(1)
+            .is_some_and(|pid| pid.trim() != std::process::id().to_string())
+    });
+    if !cli_owned {
+        return (
+            409,
+            format!("The sign-in for {n} was already used. Check its row under Secrets."),
+            None,
+        );
+    }
     match write_private(&query_path(&dir.join(n)), query) {
         Ok(()) => (
             200,
             format!(
                 "Handed to vp connect oauth2 {n}, which finishes the sign-in in its terminal. You can close this page."
             ),
+            None,
         ),
-        Err(e) => (500, format!("saving the sign-in failed: {e}")),
+        Err(e) => (500, format!("saving the sign-in failed: {e}"), None),
     }
 }
 
@@ -702,12 +779,80 @@ fn serve_callback(
     });
 }
 
+struct Ask {
+    client_id: Option<String>,
+    preset: Option<&'static Preset>,
+    issuer: Option<String>,
+    auth_url: Option<String>,
+    token_url: Option<String>,
+    device_url: Option<String>,
+    resource: Option<String>,
+    device: bool,
+    scopes: Vec<String>,
+    secret: String,
+    client_auth: Option<String>,
+    mode: Option<String>,
+    redirect: Option<String>,
+    ui: Option<String>,
+    vault: Option<String>,
+    to: &'static dyn Store,
+}
+
+struct Plan {
+    name: String,
+    preset: Option<&'static Preset>,
+    auth_url: String,
+    token_url: String,
+    device_url: Option<String>,
+    client_id: String,
+    auth: String,
+    secret: String,
+    scopes: Vec<String>,
+    resource: Option<String>,
+    redirect: String,
+    mode: String,
+    vault: Option<String>,
+    to: &'static dyn Store,
+}
+
+fn find_preset(val: &str) -> Res<&'static Preset> {
+    let names = PRESETS
+        .iter()
+        .map(|p| p.name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    PRESETS.iter().find(|p| p.name == val).ok_or(format!(
+        "unknown preset {val}: use one of {names}, or --auth-url and --token-url"
+    ))
+}
+
+fn ui_url() -> Option<String> {
+    std::env::var("VP_UI_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+        .map(|u| u.trim_end_matches('/').to_string())
+}
+
 fn connect_oauth2(ctx: &Ctx, name: &str, rest: &[&str]) -> Res<()> {
-    let (mut client_id, mut preset, mut auth_url, mut token_url, mut scopes) =
-        (None, None, None, None, vec![]);
-    let (mut issuer, mut device_url, mut resource, mut device) = (None, None, None, false);
-    let (mut secret_stdin, mut client_auth, mut mode, mut redirect, mut vault, mut to) =
-        (false, None, None, None, None, store::active(ctx));
+    let mut a = Ask {
+        client_id: None,
+        preset: None,
+        issuer: None,
+        auth_url: None,
+        token_url: None,
+        device_url: None,
+        resource: None,
+        device: false,
+        scopes: vec![],
+        secret: String::new(),
+        client_auth: None,
+        mode: None,
+        redirect: None,
+        ui: ui_url(),
+        vault: None,
+        to: store::active(ctx),
+    };
+    let mut secret_stdin = false;
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
         if *flag == "--client-secret-stdin" {
@@ -715,90 +860,37 @@ fn connect_oauth2(ctx: &Ctx, name: &str, rest: &[&str]) -> Res<()> {
             continue;
         }
         if *flag == "--device" {
-            device = true;
+            a.device = true;
             continue;
         }
         let val = it.next().ok_or(format!("{flag} needs a value"))?;
         match *flag {
-            "--client-id" => client_id = Some(clean("client-id", val)?),
-            "--issuer" => issuer = Some(endpoint("issuer", val)?.trim_end_matches('/').to_string()),
-            "--device-url" => device_url = Some(endpoint("device-url", val)?),
-            "--resource" => resource = Some(endpoint("resource", val)?),
-            "--preset" => {
-                let names = PRESETS
-                    .iter()
-                    .map(|p| p.name)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                preset = Some(PRESETS.iter().find(|p| p.name == *val).ok_or(format!(
-                    "unknown preset {val}: use one of {names}, or --auth-url and --token-url"
-                ))?);
+            "--client-id" => a.client_id = Some(clean("client-id", val)?),
+            "--issuer" => {
+                a.issuer = Some(endpoint("issuer", val)?.trim_end_matches('/').to_string())
             }
-            "--auth-url" => auth_url = Some(endpoint("auth-url", val)?),
-            "--token-url" => token_url = Some(endpoint("token-url", val)?),
-            "--scope" => scopes.push(clean("scope", val)?),
+            "--device-url" => a.device_url = Some(endpoint("device-url", val)?),
+            "--resource" => a.resource = Some(endpoint("resource", val)?),
+            "--preset" => a.preset = Some(find_preset(val)?),
+            "--auth-url" => a.auth_url = Some(endpoint("auth-url", val)?),
+            "--token-url" => a.token_url = Some(endpoint("token-url", val)?),
+            "--scope" => a.scopes.push(clean("scope", val)?),
             "--client-auth" => match *val {
-                "basic" | "post" => client_auth = Some(val.to_string()),
+                "basic" | "post" => a.client_auth = Some(val.to_string()),
                 _ => return Err(format!("invalid client-auth {val:?}: use basic or post")),
             },
             "--callback" => match *val {
-                "loopback" | "broker" => mode = Some(val.to_string()),
+                "loopback" | "broker" => a.mode = Some(val.to_string()),
                 _ => return Err(format!("invalid callback {val:?}: use loopback or broker")),
             },
-            "--redirect-uri" => redirect = Some(endpoint("redirect-uri", val)?),
-            "--vault" => vault = Some(clean("vault", val)?),
-            "--store" => to = store::by_scheme(val).ok_or(format!("unknown store {val}"))?,
+            "--redirect-uri" => a.redirect = Some(endpoint("redirect-uri", val)?),
+            "--vault" => a.vault = Some(clean("vault", val)?),
+            "--store" => a.to = store::by_scheme(val).ok_or(format!("unknown store {val}"))?,
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
-    let preset: Option<&Preset> = preset;
-    let found = match &issuer {
-        Some(i) => discover(i)?,
-        None => HashMap::new(),
-    };
-    let from =
-        |given: Option<String>, key: &str, preset_url: Option<&str>| -> Res<Option<String>> {
-            match given.or_else(|| preset_url.map(String::from)) {
-                Some(u) => Ok(Some(u)),
-                None => found.get(key).map(|u| endpoint(key, u)).transpose(),
-            }
-        };
-    let auth_url = from(
-        auth_url,
-        "authorization_endpoint",
-        preset.map(|p| p.auth_url),
-    )?;
-    let token_url = from(token_url, "token_endpoint", preset.map(|p| p.token_url))?
-        .ok_or("--token-url is required without --preset or --issuer")?;
-    let device_url = from(device_url, "device_authorization_endpoint", None)?;
-    let device = device || (auth_url.is_none() && device_url.is_some());
-    let auth_url = if device {
-        auth_url.unwrap_or_default()
-    } else {
-        auth_url.ok_or("--auth-url is required without --preset or --issuer")?
-    };
-    if device && device_url.is_none() {
-        return Err("--device needs --device-url, or an --issuer that lists a device_authorization_endpoint".into());
-    }
-    if vault.is_none() && to.configured().is_none() {
-        return Err(format!(
-            "vp keeps OAuth tokens in {0}, which is not connected on this broker: connect it, or pick another store with --store",
-            to.name()
-        ));
-    }
-    if vault.as_ref().is_some_and(|v| v.contains('/')) {
-        return Err(format!("invalid vault {vault:?}: name it without '/'"));
-    }
-    if ctx.secrets()?.iter().any(|s| s.name == name) && !conns(ctx)?.iter().any(|c| c.name == name)
-    {
-        return Err(format!(
-            "a secret named {name} already exists; pick another name"
-        ));
-    }
     if secret_stdin {
-        no_secret_in(to)?;
-    }
-    let secret = if secret_stdin {
+        no_secret_in(a.to)?;
         let mut s = String::new();
         std::io::stdin()
             .read_line(&mut s)
@@ -809,128 +901,27 @@ fn connect_oauth2(ctx: &Ctx, name: &str, rest: &[&str]) -> Res<()> {
                 "--client-secret-stdin: the first line on stdin must be the client secret".into(),
             );
         }
-        s
-    } else {
-        String::new()
-    };
-    let client_id = client_id.or_else(|| preset.and_then(|p| shared_client_id(p.name)));
-    let (client_id, secret) = match client_id {
-        Some(id) => (id, secret),
-        None => {
-            let reg = found.get("registration_endpoint").ok_or(
-                "--client-id is required: the client ID of the OAuth app you registered at the provider (this server offers no dynamic registration)",
-            )?;
-            if device {
-                return Err("--device needs --client-id: vp registers itself only for the authorization code flow".into());
-            }
-            let ui = std::env::var("VP_UI_URL").ok().filter(|u| !u.is_empty());
-            let redirect = match (mode.as_deref(), &redirect, ui) {
-                (Some("broker"), _, Some(ui)) => {
-                    format!("{}/oauth/{name}/callback", ui.trim_end_matches('/'))
-                }
-                (_, Some(r), _) => r.clone(),
-                _ => LOOPBACK_REDIRECT.into(),
-            };
-            register(&endpoint("registration_endpoint", reg)?, &redirect)?
-        }
-    };
-    if !secret.is_empty() {
-        no_secret_in(to)?;
+        a.secret = s;
     }
-    let auth = match (client_auth, secret.is_empty()) {
-        (Some(a), false) => a,
-        (Some(a), true) => {
-            return Err(format!(
-                "--client-auth {a} needs the client secret: pass --client-secret-stdin"
-            ));
-        }
-        (None, false) => preset.map_or("post", |p| p.client_auth).to_string(),
-        (None, true) => String::new(),
-    };
-    let resource_params: Vec<(&str, &str)> = resource
-        .as_deref()
-        .map(|r| vec![("resource", r)])
-        .unwrap_or_default();
-    if device {
-        let mut body = vec![("scope", scopes.join(" "))];
-        body.extend(resource_params.iter().map(|(k, v)| (*k, v.to_string())));
+    let plan = plan(ctx, name, a)?;
+    if let Some(device_url) = &plan.device_url {
+        let mut body = vec![("scope", plan.scopes.join(" "))];
+        body.extend(plan.resource.iter().map(|r| ("resource", r.clone())));
         let tok = device_sign_in(
-            &device_url.expect("checked"),
-            &token_url,
-            &client_id,
-            &auth,
-            &secret,
+            device_url,
+            &plan.token_url,
+            &plan.client_id,
+            &plan.auth,
+            &plan.secret,
             &body,
         )?;
-        return finish(
-            ctx,
-            name,
-            preset,
-            token_url,
-            client_id,
-            auth,
-            &secret,
-            &tok,
-            vault.as_deref(),
-            to,
-            resource.as_deref(),
-        );
+        println!("{}", finish(ctx, &plan, &tok)?);
+        return Ok(());
     }
-    let ui = std::env::var("VP_UI_URL")
-        .ok()
-        .filter(|u| !u.is_empty())
-        .map(|u| u.trim_end_matches('/').to_string());
-    let mode = mode.unwrap_or_else(|| {
-        if preset.is_some_and(|p| p.broker)
-            && ui.as_ref().is_some_and(|u| u.starts_with("https://"))
-        {
-            "broker".into()
-        } else {
-            "loopback".into()
-        }
-    });
-    let redirect = match (mode.as_str(), redirect) {
-        ("broker", Some(_)) => return Err("--redirect-uri goes with --callback loopback; the broker callback is VP_UI_URL/oauth/NAME/callback".into()),
-        ("broker", None) if preset.is_some_and(|p| !p.broker) => {
-            return Err(format!("the {} preset needs a loopback redirect: the provider gives a public client no refresh without one. Leave out --callback broker", preset.map_or("", |p| p.name)));
-        }
-        ("broker", None) => format!("{}/oauth/{name}/callback", ui.ok_or("--callback broker needs VP_UI_URL, the owner page's address")?),
-        (_, Some(r)) if !r.starts_with("http://") || !loopback(&r) => return Err(format!("--redirect-uri {r}: a loopback callback is http://127.0.0.1:PORT/PATH or http://localhost:PORT/PATH")),
-        (_, r) => r.unwrap_or_else(|| preset.map_or(LOOPBACK_REDIRECT, |p| p.redirect).into()),
-    };
-
+    let (redirect, mode) = (&plan.redirect, plan.mode.as_str());
     let state = crate::random_hex(16)?;
     let verifier = crate::random_hex(32)?;
-    let mut params = vec![
-        ("response_type", "code".to_string()),
-        ("client_id", client_id.clone()),
-        ("redirect_uri", redirect.clone()),
-        ("state", state.clone()),
-        ("code_challenge", pkce_challenge(&verifier)),
-        ("code_challenge_method", "S256".into()),
-    ];
-    if !scopes.is_empty() {
-        params.push((
-            preset.map_or("scope", |p| p.scope_param),
-            scopes.join(preset.map_or(" ", |p| p.scope_sep)),
-        ));
-    }
-    params.extend(
-        preset
-            .map_or(&[][..], |p| p.extra)
-            .iter()
-            .map(|(k, v)| (*k, v.to_string())),
-    );
-    params.extend(resource_params.iter().map(|(k, v)| (*k, v.to_string())));
-    let sep = if auth_url.contains('?') { '&' } else { '?' };
-    let link = format!(
-        "{auth_url}{sep}{}",
-        params
-            .iter()
-            .map(|(k, v)| format!("{k}={}", enc(v)))
-            .collect::<Vec<_>>()
-            .join("&")
-    );
+    let link = link(&plan, &state, &verifier);
 
     let dir = flows_dir(ctx);
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -956,7 +947,7 @@ fn connect_oauth2(ctx: &Ctx, name: &str, rest: &[&str]) -> Res<()> {
     drop(claim);
     let (tx, rx) = std::sync::mpsc::channel::<Res<String>>();
     if mode == "loopback" {
-        listen_loopback(&redirect, state.clone(), tx.clone());
+        listen_loopback(redirect, state.clone(), tx.clone());
     }
     let paste_state = state.clone();
     thread::spawn(move || {
@@ -975,11 +966,11 @@ fn connect_oauth2(ctx: &Ctx, name: &str, rest: &[&str]) -> Res<()> {
     });
     eprintln!(
         "The app at {} must have this redirect URI registered, exactly: {redirect}",
-        host_of(&auth_url)
+        host_of(&plan.auth_url)
     );
     eprintln!(
         "Open this link in a browser signed in to {}:\n\n  {link}\n",
-        host_of(&auth_url)
+        host_of(&plan.auth_url)
     );
     if mode == "broker" {
         eprintln!("The browser comes back to {redirect} and vp finishes here.");
@@ -1007,88 +998,485 @@ fn connect_oauth2(ctx: &Ctx, name: &str, rest: &[&str]) -> Res<()> {
             );
         }
     };
-
-    let mut form = vec![
-        ("grant_type", "authorization_code"),
-        ("code", code.as_str()),
-        ("redirect_uri", redirect.as_str()),
-        ("code_verifier", verifier.as_str()),
-    ];
-    form.extend(resource_params.iter().copied());
-    let r = token_request(&token_url, &client_id, &auth, &secret, &form)?;
+    let r = exchange(&plan, &code, &verifier)?;
     drop(flow);
-    finish(
-        ctx,
-        name,
+    println!("{}", finish(ctx, &plan, &r)?);
+    Ok(())
+}
+
+fn plan(ctx: &Ctx, name: &str, a: Ask) -> Res<Plan> {
+    let preset = a.preset;
+    let found = match &a.issuer {
+        Some(i) => discover(i)?,
+        None => HashMap::new(),
+    };
+    let from =
+        |given: Option<String>, key: &str, preset_url: Option<&str>| -> Res<Option<String>> {
+            match given.or_else(|| preset_url.map(String::from)) {
+                Some(u) => Ok(Some(u)),
+                None => found.get(key).map(|u| endpoint(key, u)).transpose(),
+            }
+        };
+    let auth_url = from(
+        a.auth_url,
+        "authorization_endpoint",
+        preset.map(|p| p.auth_url),
+    )?;
+    let token_url = from(a.token_url, "token_endpoint", preset.map(|p| p.token_url))?
+        .ok_or("--token-url is required without --preset or --issuer")?;
+    let device_url = from(a.device_url, "device_authorization_endpoint", None)?;
+    let device = a.device || (auth_url.is_none() && device_url.is_some());
+    let auth_url = if device {
+        auth_url.unwrap_or_default()
+    } else {
+        auth_url.ok_or("--auth-url is required without --preset or --issuer")?
+    };
+    if device && device_url.is_none() {
+        return Err("--device needs --device-url, or an --issuer that lists a device_authorization_endpoint".into());
+    }
+    if a.vault.is_none() && a.to.configured().is_none() {
+        return Err(format!(
+            "vp keeps OAuth tokens in {0}, which is not connected on this broker: connect it, or pick another store with --store",
+            a.to.name()
+        ));
+    }
+    if a.vault.as_ref().is_some_and(|v| v.contains('/')) {
+        return Err(format!("invalid vault {:?}: name it without '/'", a.vault));
+    }
+    if ctx.secrets()?.iter().any(|s| s.name == name) && !conns(ctx)?.iter().any(|c| c.name == name)
+    {
+        return Err(format!(
+            "a secret named {name} already exists; pick another name"
+        ));
+    }
+    let (mode, redirect) = if device {
+        (String::new(), String::new())
+    } else {
+        callback_for(name, preset, a.mode, a.redirect, a.ui)?
+    };
+    let client_id = a
+        .client_id
+        .or_else(|| preset.and_then(|p| shared_client_id(p.name)));
+    let (client_id, secret) = match client_id {
+        Some(id) => (id, a.secret),
+        None => {
+            let reg = found.get("registration_endpoint").ok_or(
+                "--client-id is required: the client ID of the OAuth app you registered at the provider (this server offers no dynamic registration)",
+            )?;
+            if device {
+                return Err("--device needs --client-id: vp registers itself only for the authorization code flow".into());
+            }
+            register(&endpoint("registration_endpoint", reg)?, &redirect)?
+        }
+    };
+    if !secret.is_empty() {
+        no_secret_in(a.to)?;
+    }
+    let auth = match (a.client_auth, secret.is_empty()) {
+        (Some(a), false) => a,
+        (Some(a), true) => {
+            return Err(format!(
+                "--client-auth {a} needs the client secret: pass --client-secret-stdin"
+            ));
+        }
+        (None, false) => preset.map_or("post", |p| p.client_auth).to_string(),
+        (None, true) => String::new(),
+    };
+    Ok(Plan {
+        name: name.to_string(),
         preset,
+        auth_url,
         token_url,
+        device_url: if device { device_url } else { None },
         client_id,
         auth,
-        &secret,
-        &r,
-        vault.as_deref(),
-        to,
-        resource.as_deref(),
+        secret,
+        scopes: match (a.scopes.is_empty(), preset) {
+            (true, Some(p)) => default_scopes(p),
+            _ => a.scopes,
+        },
+        resource: a.resource,
+        redirect,
+        mode,
+        vault: a.vault,
+        to: a.to,
+    })
+}
+
+fn callback_for(
+    name: &str,
+    preset: Option<&Preset>,
+    mode: Option<String>,
+    redirect: Option<String>,
+    ui: Option<String>,
+) -> Res<(String, String)> {
+    let mode = mode.unwrap_or_else(|| {
+        if preset.is_some_and(|p| p.broker)
+            && ui.as_ref().is_some_and(|u| u.starts_with("https://"))
+        {
+            "broker".into()
+        } else {
+            "loopback".into()
+        }
+    });
+    let redirect = match (mode.as_str(), redirect) {
+        ("broker", Some(_)) => return Err("--redirect-uri goes with --callback loopback; the broker callback is VP_UI_URL/oauth/NAME/callback".into()),
+        ("broker", None) if preset.is_some_and(|p| !p.broker) => {
+            return Err(format!("the {} preset needs a loopback redirect: the provider gives a public client no refresh without one. Leave out --callback broker", preset.map_or("", |p| p.name)));
+        }
+        ("broker", None) => format!("{}/oauth/{name}/callback", ui.ok_or("--callback broker needs VP_UI_URL, the owner page's address")?),
+        (_, Some(r)) if !r.starts_with("http://") || !loopback(&r) => return Err(format!("--redirect-uri {r}: a loopback callback is http://127.0.0.1:PORT/PATH or http://localhost:PORT/PATH")),
+        (_, r) => r.unwrap_or_else(|| preset.map_or(LOOPBACK_REDIRECT, |p| p.redirect).into()),
+    };
+    Ok((mode, redirect))
+}
+
+fn link(p: &Plan, state: &str, verifier: &str) -> String {
+    let mut params = vec![
+        ("response_type", "code".to_string()),
+        ("client_id", p.client_id.clone()),
+        ("redirect_uri", p.redirect.clone()),
+        ("state", state.to_string()),
+        ("code_challenge", pkce_challenge(verifier)),
+        ("code_challenge_method", "S256".into()),
+    ];
+    if !p.scopes.is_empty() {
+        params.push((
+            p.preset.map_or("scope", |p| p.scope_param),
+            p.scopes.join(p.preset.map_or(" ", |p| p.scope_sep)),
+        ));
+    }
+    params.extend(
+        p.preset
+            .map_or(&[][..], |p| p.extra)
+            .iter()
+            .map(|(k, v)| (*k, v.to_string())),
+    );
+    params.extend(p.resource.iter().map(|r| ("resource", r.clone())));
+    let sep = if p.auth_url.contains('?') { '&' } else { '?' };
+    format!(
+        "{}{sep}{}",
+        p.auth_url,
+        params
+            .iter()
+            .map(|(k, v)| format!("{k}={}", enc(v)))
+            .collect::<Vec<_>>()
+            .join("&")
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn finish(
-    ctx: &Ctx,
-    name: &str,
-    preset: Option<&Preset>,
-    token_url: String,
-    client_id: String,
-    auth: String,
-    secret: &str,
-    r: &HashMap<String, String>,
-    vault: Option<&str>,
-    to: &'static dyn Store,
-    resource: Option<&str>,
-) -> Res<()> {
+fn exchange(p: &Plan, code: &str, verifier: &str) -> Res<HashMap<String, String>> {
+    let mut form = vec![
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("redirect_uri", p.redirect.as_str()),
+        ("code_verifier", verifier),
+    ];
+    form.extend(p.resource.iter().map(|r| ("resource", r.as_str())));
+    token_request(&p.token_url, &p.client_id, &p.auth, &p.secret, &form)
+}
+
+fn finish(ctx: &Ctx, p: &Plan, r: &HashMap<String, String>) -> Res<String> {
     let mut c = Conn {
-        name: name.to_string(),
-        provider: preset.map_or("oauth2".into(), |p| format!("oauth2:{}", p.name)),
-        base: token_url,
-        client_id,
+        name: p.name.clone(),
+        provider: p
+            .preset
+            .map_or("oauth2".into(), |p| format!("oauth2:{}", p.name)),
+        base: p.token_url.clone(),
+        client_id: p.client_id.clone(),
         store: String::new(),
         access_expires: 0,
         access_lifetime: 0,
         refresh_expires: 0,
         login: String::new(),
-        auth,
+        auth: p.auth.clone(),
         since: 0,
-        resource: resource.unwrap_or_default().to_string(),
+        resource: p.resource.clone().unwrap_or_default(),
     };
     if let Some(e) = provider_error(r) {
         return Err(format!("{} refused the sign-in: {e}", c.label()));
     }
     let (access, refresh) = store_tokens(&mut c, r, "")?;
-    let item = to
-        .create_owned(vault, name, &fields(&access, &refresh, secret))
+    let item =
+        p.to.create_owned(
+            p.vault.as_deref(),
+            &p.name,
+            &fields(&access, &refresh, &p.secret),
+        )
         .map_err(|e| {
             format!(
-                "saving the tokens to {} failed, nothing was saved; run vp connect again: {e}",
-                to.name()
+                "saving the tokens to {} failed, nothing was saved; sign in again: {e}",
+                p.to.name()
             )
         })?;
-    c.store = handle(to, &item);
+    c.store = handle(p.to, &item);
     let label = c.label();
-    install(ctx, c)?;
+    let app = p.device_url.is_none().then(|| {
+        [
+            p.auth_url.clone(),
+            p.scopes.join(" "),
+            p.redirect.clone(),
+            p.vault.clone().unwrap_or_default(),
+        ]
+    });
+    install(ctx, c, app)?;
     if refresh.is_empty() {
         eprintln!(
             "Note: {label} sent no refresh token, so vp can't renew this one. Revoke it at {label} to cut it off everywhere."
         );
     }
-    let host = resource
+    let host = p
+        .resource
+        .as_deref()
         .map(host_of)
-        .or(preset.map(|p| p.hosts))
+        .or(p.preset.map(|p| p.hosts))
         .unwrap_or("<api host>");
-    println!(
-        "connected {name}; its tokens are in {}. Grant it with: vp grant {name} --machine <m> --host {host}",
-        to.describe_owned(&item)
+    Ok(format!(
+        "connected {}; its tokens are in {}. Grant it with: vp grant {} --machine <m> --host {host}",
+        p.name,
+        p.to.describe_owned(&item),
+        p.name
+    ))
+}
+
+struct PageFlow {
+    plan: Plan,
+    state: String,
+    verifier: String,
+    started: u64,
+}
+
+fn page_flows() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, PageFlow>> {
+    static FLOWS: std::sync::Mutex<std::collections::BTreeMap<String, PageFlow>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    FLOWS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub struct Started {
+    pub url: String,
+    pub redirect: String,
+    pub loopback: bool,
+}
+
+pub fn begin(ctx: &Ctx, f: &[(String, String)]) -> Res<Started> {
+    let field = |k: &str| {
+        f.iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.trim().to_string())
+            .unwrap_or_default()
+    };
+    let name = conn_name(&field("name"))?;
+    let ui = ui_url().or_else(|| {
+        endpoint("origin", &field("origin"))
+            .ok()
+            .map(|o| o.trim_end_matches('/').to_string())
+    });
+    let plan = if field("reconnect") == "1" {
+        replan(ctx, &name)?
+    } else {
+        let preset = match field("preset").as_str() {
+            "" => None,
+            p => Some(find_preset(p)?),
+        };
+        let issuer = match (preset, field("issuer")) {
+            (Some(_), _) => None,
+            (None, i) if i.is_empty() => {
+                return Err("pick a provider, or name its issuer URL".into());
+            }
+            (None, i) => Some(endpoint("issuer", &i)?.trim_end_matches('/').to_string()),
+        };
+        let scopes = field("scope")
+            .split([' ', ','])
+            .filter(|s| !s.is_empty())
+            .map(|s| clean("scope", s))
+            .collect::<Res<Vec<_>>>()?;
+        let secret = field("client_secret");
+        if secret.contains(char::is_control) {
+            return Err("invalid client secret".into());
+        }
+        let client_id = Some(field("client_id"))
+            .filter(|s| !s.is_empty())
+            .map(|s| clean("client ID", &s))
+            .transpose()?;
+        let broker = preset.is_none_or(|p| p.broker)
+            && ui
+                .as_deref()
+                .is_some_and(|u| u.starts_with("https://") || loopback(u));
+        plan(
+            ctx,
+            &name,
+            Ask {
+                client_id,
+                preset,
+                issuer,
+                auth_url: None,
+                token_url: None,
+                device_url: None,
+                resource: None,
+                device: false,
+                scopes,
+                secret,
+                client_auth: None,
+                mode: Some(if broker { "broker" } else { "loopback" }.into()),
+                redirect: None,
+                ui,
+                vault: None,
+                to: store::active(ctx),
+            },
+        )?
+    };
+    if plan.device_url.is_some() {
+        return Err(
+            "this issuer offers only the device flow: sign in on the broker with vp connect oauth2"
+                .into(),
+        );
+    }
+    let state = crate::random_hex(16)?;
+    let verifier = crate::random_hex(32)?;
+    let dir = flows_dir(ctx);
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let _ = flow_state(ctx, &name);
+    let path = dir.join(&name);
+    let mut flows = page_flows();
+    if flows.remove(&name).is_some() {
+        let _ = fs::remove_file(&path);
+    }
+    let mut claim = match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(format!(
+                "vp connect oauth2 {name} is waiting for its sign-in on the broker; finish or stop it first"
+            ));
+        }
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    claim
+        .write_all(format!("{state}\n{}\n", std::process::id()).as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let started = Started {
+        url: link(&plan, &state, &verifier),
+        redirect: plan.redirect.clone(),
+        loopback: plan.mode == "loopback",
+    };
+    flows.insert(
+        name.clone(),
+        PageFlow {
+            plan,
+            state,
+            verifier,
+            started: now(),
+        },
     );
-    Ok(())
+    eprintln!("vp serve: owner page started the sign-in for {name}");
+    Ok(started)
+}
+
+fn replan(ctx: &Ctx, name: &str) -> Res<Plan> {
+    let c = conns(ctx)?
+        .into_iter()
+        .find(|c| c.name == name)
+        .ok_or(format!("unknown connection {name}"))?;
+    if c.provider == "github" {
+        return Err(format!(
+            "GitHub signs in with a code on the broker: run vp connect oauth2 {name} --preset github"
+        ));
+    }
+    let app = app_of(ctx, name)?.filter(|a| a.len() == 5).ok_or(format!(
+        "vp has no sign-in settings saved for {name}, which was connected before it kept them: connect it again with + Connect, or run vp connect oauth2 {name} on the broker"
+    ))?;
+    let (to, secret) = match c.item() {
+        Some((st, item)) => (st, client_secret(&c, st, item)?),
+        None => {
+            return Err(format!(
+                "{name}'s tokens are on the broker's disk, from before 1Password; vp serve moves them into a store first"
+            ));
+        }
+    };
+    let redirect = app[3].clone();
+    Ok(Plan {
+        name: name.to_string(),
+        preset: c
+            .provider
+            .strip_prefix("oauth2:")
+            .and_then(|p| PRESETS.iter().find(|x| x.name == p)),
+        auth_url: app[1].clone(),
+        token_url: c.base,
+        device_url: None,
+        client_id: c.client_id,
+        auth: c.auth,
+        secret,
+        scopes: app[2].split_whitespace().map(String::from).collect(),
+        resource: Some(c.resource).filter(|r| !r.is_empty()),
+        mode: if redirect.ends_with(&format!("/oauth/{name}/callback")) {
+            "broker"
+        } else {
+            "loopback"
+        }
+        .into(),
+        redirect,
+        vault: Some(app[4].clone()).filter(|v| !v.is_empty()),
+        to,
+    })
+}
+
+const APPS: &str = "oauth-apps.tsv";
+
+fn app_of(ctx: &Ctx, name: &str) -> Res<Option<Vec<String>>> {
+    Ok(ctx
+        .read_rows(APPS)?
+        .into_iter()
+        .find(|r| r.first().is_some_and(|n| n == name)))
+}
+
+fn save_app(ctx: &Ctx, name: &str, app: Option<[String; 4]>) -> Res<()> {
+    let mut rows: Vec<Vec<String>> = ctx
+        .read_rows(APPS)?
+        .into_iter()
+        .filter(|r| r.first().is_none_or(|n| n != name))
+        .collect();
+    rows.extend(app.map(|a| std::iter::once(name.to_string()).chain(a).collect()));
+    let path = ctx.state.join(APPS);
+    if rows.is_empty() {
+        return fs::remove_file(&path).or_else(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(format!("{}: {e}", path.display()))
+            }
+        });
+    }
+    write_private(
+        &path,
+        &rows.iter().map(|r| r.join("\t") + "\n").collect::<String>(),
+    )
+}
+
+pub fn page_json() -> String {
+    let presets: Vec<String> = PRESETS
+        .iter()
+        .map(|p| {
+            format!(
+                "{{\"name\":{},\"site\":{},\"broker\":{},\"redirect\":{},\"shared\":{},\"scopes\":{}}}",
+                json_str(p.name),
+                json_str(host_of(p.auth_url)),
+                p.broker,
+                json_str(p.redirect),
+                shared_client_id(p.name).is_some(),
+                json_str(&default_scopes(p).join(" "))
+            )
+        })
+        .collect();
+    format!(
+        "{{\"ui\":{},\"loopback\":{},\"presets\":[{}]}}",
+        json_str(&ui_url().unwrap_or_default()),
+        json_str(LOOPBACK_REDIRECT),
+        presets.join(",")
+    )
 }
 
 fn discover(issuer: &str) -> Res<HashMap<String, String>> {
@@ -1340,10 +1728,12 @@ pub struct Health {
     pub code: String,
     pub dead: bool,
     pub since: u64,
+    pub reconnect: bool,
 }
 
 pub fn health(ctx: &Ctx) -> Res<Vec<Health>> {
     let (now, errors, codes) = (now(), errors().clone(), codes().clone());
+    let apps = ctx.read_rows(APPS).unwrap_or_default();
     Ok(conns(ctx)?
         .into_iter()
         .map(|c| {
@@ -1361,7 +1751,10 @@ pub fn health(ctx: &Ctx) -> Res<Vec<Health>> {
             };
             let code = codes.get(&c.name).cloned().unwrap_or_default();
             let dead = DEAD_CODES.contains(&code.as_str());
+            let reconnect =
+                c.provider != "github" && apps.iter().any(|a| a.len() == 5 && a[0] == c.name);
             Health {
+                reconnect,
                 name: c.name,
                 login: c.login,
                 expires: c.access_expires,

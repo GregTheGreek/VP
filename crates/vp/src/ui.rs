@@ -78,6 +78,7 @@ struct Resp {
     status: u16,
     kind: &'static str,
     body: Vec<u8>,
+    location: Option<String>,
 }
 
 fn json(status: u16, body: String) -> Resp {
@@ -85,6 +86,7 @@ fn json(status: u16, body: String) -> Resp {
         status,
         kind: "application/json",
         body: body.into_bytes(),
+        location: None,
     }
 }
 
@@ -209,12 +211,14 @@ fn handle(
         status: 200,
         kind,
         body: body.to_vec(),
+        location: None,
     };
     let resp = match (method, path) {
         _ if registered.is_some() => Resp {
             status: 403,
             kind: "text/plain; charset=utf-8",
             body: format!("{peer} is registered machine {}; the owner page is not served to registered machines.\n", registered.as_ref().unwrap().name).into_bytes(),
+            location: None,
         },
         ("GET", "/" | "/grant" | "/ask" | "/setup") => page("text/html; charset=utf-8", HTML.as_bytes()),
         ("GET", "/app.js") => page("text/javascript; charset=utf-8", JS.as_bytes()),
@@ -224,9 +228,13 @@ fn handle(
         ("GET", "/fonts/geist-mono.woff2") => page("font/woff2", GEIST_MONO),
         ("GET", p) if p.starts_with("/oauth/") && p.ends_with("/callback") => {
             let name = &p["/oauth/".len()..p.len() - "/callback".len()];
-            let (status, msg) = crate::oauth::deliver(ctx, Some(name), query);
+            let (status, msg, connected) = crate::oauth::deliver(ctx, Some(name), query);
             let title = if status == 200 { "Signed in" } else { "Not signed in" };
-            Resp { status, kind: "text/html; charset=utf-8", body: crate::oauth::page(title, &crate::oauth::html(&msg)).into_bytes() }
+            let body = crate::oauth::page(title, &format!("{} <a href=\"/#/secrets\">Back to the owner page</a>", crate::oauth::html(&msg))).into_bytes();
+            match connected {
+                Some(n) => Resp { status: 303, kind: "text/html; charset=utf-8", body, location: Some(format!("/grant?connected={n}")) },
+                None => Resp { status, kind: "text/html; charset=utf-8", body, location: None },
+            }
         }
         (_, p) if p.starts_with("/api/") && via.is_empty() => err(401, tailnet_refusal.unwrap_or("owner token required")),
         ("POST", _) if !by_token && !same_origin => err(403, "cross-site request refused: send it from the owner page, or with the owner token"),
@@ -241,6 +249,7 @@ fn handle(
         ("POST", "/api/secret") => secret_from(ctx, &String::from_utf8_lossy(&body)),
         ("POST", "/api/group") => group_from(ctx, &String::from_utf8_lossy(&body)),
         ("POST", "/api/oauth/paste") => oauth_paste(ctx, &String::from_utf8_lossy(&body)),
+        ("POST", "/api/oauth/start") => oauth_start(ctx, &String::from_utf8_lossy(&body)),
         ("GET", "/api/tailnet") => tailnet(ctx),
         ("POST", "/api/machine") => machine_from(ctx, &String::from_utf8_lossy(&body), listen),
         ("POST", "/api/machine/remove") => remove_from(ctx, &String::from_utf8_lossy(&body)),
@@ -251,21 +260,27 @@ fn handle(
         ("POST", "/api/setup/network") => answer(crate::setup::network_seen(ctx)),
         ("POST", "/api/setup/machine") => answer(crate::setup::machine(ctx, &String::from_utf8_lossy(&body), listen)),
         ("POST", "/api/restart") => restart(ctx, if via == "tailnet" { owner } else { "the owner token" }).unwrap_or_else(|e| err(500, &e)),
-        _ => Resp { status: 404, kind: "text/plain; charset=utf-8", body: "not found\n".into() },
+        _ => Resp { status: 404, kind: "text/plain; charset=utf-8", body: "not found\n".into(), location: None },
     };
     let reason = match resp.status {
         200 => "OK",
+        303 => "See Other",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         409 => "Conflict",
         410 => "Gone",
+        502 => "Bad Gateway",
         _ => "Error",
     };
     let csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
+    let location = resp
+        .location
+        .as_deref()
+        .map_or(String::new(), |l| format!("Location: {l}\r\n"));
     let head = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {csp}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {reason}\r\n{location}Content-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {csp}\r\nConnection: close\r\n\r\n",
         resp.status,
         resp.kind,
         resp.body.len()
@@ -507,7 +522,7 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
     Ok(json(
         200,
         format!(
-            "{{\"now\":{now},\"broker\":{},\"owner\":{{\"login\":{},\"via\":\"{via}\"}},\"setup\":{},\"install\":{},\"backup\":{backup},\"update\":{},\"health\":{},\"machines\":[{}],\"grants\":[{}],\"secrets\":[{}],\"providers\":[{}],\"groups\":[{}],\"asks\":[{}],\"ask_ttl\":\"{}\",\"budgets\":{}}}",
+            "{{\"now\":{now},\"broker\":{},\"owner\":{{\"login\":{},\"via\":\"{via}\"}},\"setup\":{},\"install\":{},\"backup\":{backup},\"update\":{},\"health\":{},\"machines\":[{}],\"grants\":[{}],\"secrets\":[{}],\"providers\":[{}],\"groups\":[{}],\"asks\":[{}],\"ask_ttl\":\"{}\",\"budgets\":{},\"connect\":{}}}",
             broker_json(),
             js(owner),
             crate::setup::summary(ctx)?,
@@ -521,7 +536,8 @@ fn state(ctx: &Ctx, owner: &str, via: &str, listen: Option<&str>) -> Res<Resp> {
             groups.join(","),
             asks.join(","),
             crate::ask::DEFAULT_TTL,
-            allowances(ctx).unwrap_or_else(|_| "null".into())
+            allowances(ctx).unwrap_or_else(|_| "null".into()),
+            crate::oauth::page_json()
         ),
     ))
 }
@@ -856,8 +872,31 @@ fn oauth_paste(ctx: &Ctx, body: &str) -> Resp {
             .unwrap_or_default(),
     };
     match crate::oauth::deliver(ctx, None, &url) {
-        (200, msg) => json(200, format!("{{\"ok\":true,\"message\":{}}}", js(&msg))),
-        (status, msg) => err(status, &msg),
+        (200, msg, connected) => json(
+            200,
+            format!(
+                "{{\"ok\":true,\"message\":{},\"connected\":{}}}",
+                js(&msg),
+                js(connected.as_deref().unwrap_or_default())
+            ),
+        ),
+        (status, msg, _) => err(status, &msg),
+    }
+}
+
+fn oauth_start(ctx: &Ctx, body: &str) -> Resp {
+    match crate::oauth::begin(ctx, &form(body)) {
+        Ok(s) => json(
+            200,
+            format!(
+                "{{\"url\":{},\"redirect\":{},\"loopback\":{}}}",
+                js(&s.url),
+                js(&s.redirect),
+                s.loopback
+            ),
+        ),
+        Err(e) if e.contains("is waiting for its sign-in") => err(409, &e),
+        Err(e) => err(400, &e),
     }
 }
 
