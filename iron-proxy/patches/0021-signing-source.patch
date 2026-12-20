@@ -1,10 +1,10 @@
 diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
-index c4c49bb..b721960 100644
+index 279de76..ef46dc4 100644
 --- a/internal/transform/secrets/secrets.go
 +++ b/internal/transform/secrets/secrets.go
-@@ -168,6 +168,7 @@ func defaultRegistry(logger *slog.Logger) sourceBuilderRegistry {
- 		"1password":         newOPBuilder(logger),
+@@ -170,6 +170,7 @@ func defaultRegistry(logger *slog.Logger) sourceBuilderRegistry {
  		"1password_connect": newOPConnectBuilder(logger),
+ 		"tenant_token":      newTenantTokenBuilder(logger),
  		"bitwarden":         newBitwardenBuilder(logger),
 +		"signing":           &signingBuilder{logger: logger},
  	}
@@ -12,7 +12,7 @@ index c4c49bb..b721960 100644
  
 diff --git a/internal/transform/secrets/signing_resolver.go b/internal/transform/secrets/signing_resolver.go
 new file mode 100644
-index 0000000..74bf08a
+index 0000000..a009c6d
 --- /dev/null
 +++ b/internal/transform/secrets/signing_resolver.go
 @@ -0,0 +1,226 @@

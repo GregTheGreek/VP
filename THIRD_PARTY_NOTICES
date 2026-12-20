@@ -15,12 +15,12 @@ Contents
 1. iron-proxy
 ==============================================================================
 
-iron-proxy v0.57.0, https://github.com/paradigmxyz/iron-proxy
+iron-proxy v0.65.0, https://github.com/paradigmxyz/iron-proxy
 Copyright 2025 The iron-proxy Authors
 Licensed under the Apache License, Version 2.0 (section 4 below).
 
 The iron-proxy in these releases is modified. The changes are the patches in
-iron-proxy/patches of this repository, applied in order to tag v0.57.0:
+iron-proxy/patches of this repository, applied in order to tag v0.65.0:
   0001-deny_tokens-transform.patch
   0002-deny_tokens-allow_from.patch
   0003-secrets-entry-id.patch
@@ -32,7 +32,6 @@ iron-proxy/patches of this repository, applied in order to tag v0.57.0:
   0009-deny_tokens-basic-and-expires_at.patch
   0010-require-approval.patch
   0011-store-unavailable-denial.patch
-  0012-rule-ports.patch
   0013-path-glob-segments.patch
   0014-secrets-swap_back.patch
   0015-tunnel-tls-listener.patch
@@ -46,14 +45,15 @@ iron-proxy/patches of this repository, applied in order to tag v0.57.0:
   0023-request-allowances.patch
   0024-release-refused-charges.patch
   0025-empty-body-no-chunking.patch
+  0026-go-modules.patch
 
 ==============================================================================
 2. Go modules inside iron-proxy
 ==============================================================================
 
-Built with Go 1.27.3.
+Built with Go 1.27.5.
 
---- The Go standard library (go1.27.3): LICENSE
+--- The Go standard library (go1.27.5): LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -83,7 +83,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- The Go standard library (go1.27.3): PATENTS
+--- The Go standard library (go1.27.5): PATENTS
 
 Additional IP Rights Grant (Patents)
 
@@ -111,43 +111,43 @@ shall terminate as of the date such litigation is filed.
 --- Modules under the Apache License, Version 2.0 (text in section 4)
 
   cloud.google.com/go/compute/metadata v0.9.0
-  github.com/aws/aws-sdk-go-v2 v1.47.8
-  github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.26
-  github.com/aws/aws-sdk-go-v2/config v1.33.16
-  github.com/aws/aws-sdk-go-v2/credentials v1.20.16
-  github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.8
-  github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.11
-  github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.11
-  github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.11
-  github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.24
-  github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.12
-  github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.11
-  github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.11
-  github.com/aws/aws-sdk-go-v2/service/s3 v1.114.9
-  github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.50.11
-  github.com/aws/aws-sdk-go-v2/service/signin v1.12.4
-  github.com/aws/aws-sdk-go-v2/service/ssm v1.82.0
-  github.com/aws/aws-sdk-go-v2/service/sso v1.39.4
-  github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.4
-  github.com/aws/aws-sdk-go-v2/service/sts v1.51.9
+  github.com/aws/aws-sdk-go-v2 v1.49.1
+  github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.30
+  github.com/aws/aws-sdk-go-v2/config v1.33.30
+  github.com/aws/aws-sdk-go-v2/credentials v1.21.11
+  github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.13
+  github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.16
+  github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.16
+  github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.16
+  github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.28
+  github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.17
+  github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16
+  github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.16
+  github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
+  github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.52.1
+  github.com/aws/aws-sdk-go-v2/service/signin v1.15.0
+  github.com/aws/aws-sdk-go-v2/service/ssm v1.85.1
+  github.com/aws/aws-sdk-go-v2/service/sso v1.40.0
+  github.com/aws/aws-sdk-go-v2/service/ssooidc v1.45.0
+  github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
   github.com/dylibso/observe-sdk/go v0.0.0-20240828172851-9145d8ad07e1
       Copyright 2023-present Dylibso, Inc.
-  github.com/go-jose/go-jose/v4 v4.1.4
+  github.com/go-jose/go-jose/v4 v4.1.6
   github.com/go-logr/logr v1.4.4
   github.com/go-logr/stdr v1.2.2
   github.com/opentracing/opentracing-go v1.2.0
       Copyright 2016 The OpenTracing Authors
   github.com/tetratelabs/wabin v0.0.0-20230304001439-f6f874872834
       Copyright 2020-2022 wazero authors
-  github.com/tetratelabs/wazero v1.11.0
+  github.com/tetratelabs/wazero v1.12.0
       Copyright 2020-2023 wazero authors
   github.com/uber/jaeger-client-go v2.30.0+incompatible
   github.com/uber/jaeger-lib v2.4.1+incompatible
   go.opentelemetry.io/auto/sdk v1.2.1
   go.opentelemetry.io/proto/otlp v1.11.0
-  google.golang.org/genproto/googleapis/api v0.0.0-20260819154853-08b0e4226688
-  google.golang.org/genproto/googleapis/rpc v0.0.0-20260819154853-08b0e4226688
-  google.golang.org/grpc v1.83.1
+  google.golang.org/genproto/googleapis/api v0.0.0-20260928230214-8a89bd6388cc
+  google.golang.org/genproto/googleapis/rpc v0.0.0-20260928230214-8a89bd6388cc
+  google.golang.org/grpc v1.85.0
 
 --- Modules under the Mozilla Public License, Version 2.0 (text in section 5),
 unmodified; the source of each is available at the URL beside it
@@ -199,7 +199,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- github.com/aws/smithy-go v1.28.8: LICENSE
+--- github.com/aws/smithy-go v1.29.0: LICENSE
 
 Apache License
                            Version 2.0, January 2004
@@ -526,31 +526,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- github.com/gobwas/pool v0.2.1: LICENSE
-
-The MIT License (MIT)
-
-Copyright (c) 2017-2019 Sergey Kamardin <gobwas@gmail.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
---- github.com/gobwas/ws v1.4.0: LICENSE
+--- github.com/gobwas/ws v1.6.0: LICENSE
 
 The MIT License (MIT)
 
@@ -867,7 +843,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- github.com/pganalyze/pg_query_go/v6 v6.2.2: LICENSE
+--- github.com/pganalyze/pg_query_go/v6 v6.2.5: LICENSE
 
 Copyright (c) 2015, Lukas Fittl <lukas@fittl.com>
 Copyright (c) 2016-2025, Duboce Labs, Inc. (pganalyze) <team@pganalyze.com>
@@ -899,7 +875,7 @@ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
---- github.com/pganalyze/pg_query_go/v6 v6.2.2: LICENSE.POSTGRESQL
+--- github.com/pganalyze/pg_query_go/v6 v6.2.5: LICENSE.POSTGRESQL
 
 This project includes code derived from the PostgreSQL project (http://www.postgresql.org/),
 see the original full copyright notice below:
@@ -980,7 +956,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- github.com/wasilibs/go-pgquery v0.0.0-20260428021157-dca720e45577: LICENSE
+--- github.com/wasilibs/go-pgquery v0.0.0-20261124022233-3939604ca45d: LICENSE
 
 MIT License
 
@@ -1156,7 +1132,7 @@ express Statement of Purpose.
     party to this document and has no duty or obligation with respect to
     this CC0 or use of the Work.
 
---- go.opentelemetry.io/otel v1.46.0: LICENSE
+--- go.opentelemetry.io/otel v1.47.0: LICENSE
 
 Apache License
                            Version 2.0, January 2004
@@ -1390,7 +1366,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc v0.22.0: LICENSE
+--- go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc v0.23.0: LICENSE
 
 Apache License
                            Version 2.0, January 2004
@@ -1624,7 +1600,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp v0.22.0: LICENSE
+--- go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp v0.23.0: LICENSE
 
 Apache License
                            Version 2.0, January 2004
@@ -1858,7 +1834,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- go.opentelemetry.io/otel/log v0.22.0: LICENSE
+--- go.opentelemetry.io/otel/log v1.47.0: LICENSE
 
 Apache License
                            Version 2.0, January 2004
@@ -2092,7 +2068,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- go.opentelemetry.io/otel/metric v1.46.0: LICENSE
+--- go.opentelemetry.io/otel/metric v1.47.0: LICENSE
 
 Apache License
                            Version 2.0, January 2004
@@ -2326,7 +2302,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- go.opentelemetry.io/otel/sdk v1.46.0: LICENSE
+--- go.opentelemetry.io/otel/sdk v1.47.0: LICENSE
 
 Apache License
                            Version 2.0, January 2004
@@ -2560,7 +2536,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- go.opentelemetry.io/otel/sdk/log v0.22.0: LICENSE
+--- go.opentelemetry.io/otel/sdk/log v1.47.0: LICENSE
 
 Apache License
                            Version 2.0, January 2004
@@ -2794,7 +2770,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- go.opentelemetry.io/otel/trace v1.46.0: LICENSE
+--- go.opentelemetry.io/otel/trace v1.47.0: LICENSE
 
 Apache License
                            Version 2.0, January 2004
@@ -3050,7 +3026,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- golang.org/x/crypto v0.55.0: LICENSE
+--- golang.org/x/crypto v0.62.0: LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -3080,7 +3056,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- golang.org/x/net v0.58.0: LICENSE
+--- golang.org/x/net v0.65.0: LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -3110,7 +3086,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- golang.org/x/oauth2 v0.37.0: LICENSE
+--- golang.org/x/oauth2 v0.38.0: LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -3140,7 +3116,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- golang.org/x/sys v0.47.0: LICENSE
+--- golang.org/x/sys v0.51.0: LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -3170,7 +3146,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- golang.org/x/text v0.41.0: LICENSE
+--- golang.org/x/text v0.45.0: LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -3312,22 +3288,22 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
---- github.com/aws/aws-sdk-go-v2 v1.47.8: NOTICE.txt
+--- github.com/aws/aws-sdk-go-v2 v1.49.1: NOTICE.txt
 
 AWS SDK for Go
 Copyright 2015 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 Copyright 2014-2015 Stripe, Inc.
 
---- github.com/aws/smithy-go v1.28.8: NOTICE
+--- github.com/aws/smithy-go v1.29.0: NOTICE
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
---- github.com/tetratelabs/wazero v1.11.0: NOTICE
+--- github.com/tetratelabs/wazero v1.12.0: NOTICE
 
 wazero
 Copyright 2020-2023 wazero authors
 
---- github.com/wasilibs/go-pgquery v0.0.0-20260428021157-dca720e45577: NOTICE.txt
+--- github.com/wasilibs/go-pgquery v0.0.0-20261124022233-3939604ca45d: NOTICE.txt
 
 This project contains work from pganalyze. Following is its license
 
@@ -3360,7 +3336,7 @@ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
---- golang.org/x/crypto v0.55.0: PATENTS
+--- golang.org/x/crypto v0.62.0: PATENTS
 
 Additional IP Rights Grant (Patents)
 
@@ -3385,7 +3361,7 @@ infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
---- golang.org/x/net v0.58.0: PATENTS
+--- golang.org/x/net v0.65.0: PATENTS
 
 Additional IP Rights Grant (Patents)
 
@@ -3410,7 +3386,7 @@ infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
---- golang.org/x/sys v0.47.0: PATENTS
+--- golang.org/x/sys v0.51.0: PATENTS
 
 Additional IP Rights Grant (Patents)
 
@@ -3435,7 +3411,7 @@ infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
---- golang.org/x/text v0.41.0: PATENTS
+--- golang.org/x/text v0.45.0: PATENTS
 
 Additional IP Rights Grant (Patents)
 
@@ -3485,7 +3461,7 @@ infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
---- google.golang.org/grpc v1.83.1: NOTICE.txt
+--- google.golang.org/grpc v1.85.0: NOTICE.txt
 
 Copyright 2014 gRPC authors.
 

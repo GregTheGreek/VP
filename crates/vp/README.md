@@ -113,7 +113,7 @@ Every value that goes into a TSV store or the YAML is checked first; these check
 
 ### Hosts, ports and TLS
 
-The real value is swapped only on the grant's port, never on another service on the same host, and only over TLS unless the owner opted into plain HTTP with `http://` (iron-proxy patch 0012):
+The real value is swapped only on the grant's port, never on another service on the same host, and only over TLS unless the owner opted into plain HTTP with `http://` (iron-proxy's rule `ports` and `require_tls`):
 
 - `host`: HTTPS on 443
 - `host:N`: HTTPS on N

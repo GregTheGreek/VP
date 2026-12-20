@@ -73,10 +73,10 @@ index 2813875..6f1173b 100644
  	if strings.Contains(s, "/") {
  		p, err := netip.ParsePrefix(s)
 diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
-index 0cec7f6..d5d6eab 100644
+index 228732a..21fcef4 100644
 --- a/internal/transform/secrets/secrets.go
 +++ b/internal/transform/secrets/secrets.go
-@@ -632,9 +632,9 @@ func carriesValue(req *http.Request, v string) bool {
+@@ -634,9 +634,9 @@ func carriesValue(req *http.Request, v string) bool {
  	if v == "" {
  		return false
  	}

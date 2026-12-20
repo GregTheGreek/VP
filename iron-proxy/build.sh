@@ -3,9 +3,9 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$(realpath -m "${1:?usage: build.sh <output-binary>}")"
 
-TAG=v0.57.0
+TAG=v0.65.0
 BUILD=static
-GO_VERSION=1.27.3
+GO_VERSION=1.27.5
 
 if [[ "$(go env GOVERSION 2>/dev/null)" != "go$GO_VERSION" ]]; then
   goroot="$HOME/.cache/vp/go$GO_VERSION"

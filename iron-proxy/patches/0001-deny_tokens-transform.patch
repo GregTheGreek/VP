@@ -1,8 +1,8 @@
 diff --git a/cmd/iron-proxy/main.go b/cmd/iron-proxy/main.go
-index 3b8c894..f6d0949 100644
+index 9839901..8014d15 100644
 --- a/cmd/iron-proxy/main.go
 +++ b/cmd/iron-proxy/main.go
-@@ -38,6 +38,7 @@ import (
+@@ -41,6 +41,7 @@ import (
  	_ "github.com/ironsh/iron-proxy/internal/transform/annotate"
  	_ "github.com/ironsh/iron-proxy/internal/transform/awsauth"
  	_ "github.com/ironsh/iron-proxy/internal/transform/bodycapture"

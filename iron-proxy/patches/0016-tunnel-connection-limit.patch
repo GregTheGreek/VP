@@ -174,10 +174,10 @@ index 0000000..5537ea8
 +	return http.Header(h)
 +}
 diff --git a/internal/proxy/tunnel.go b/internal/proxy/tunnel.go
-index 1e7df7c..c893ce2 100644
+index 10496ec..68c81db 100644
 --- a/internal/proxy/tunnel.go
 +++ b/internal/proxy/tunnel.go
-@@ -29,6 +29,7 @@ func (p *Proxy) listenTunnel() error {
+@@ -43,6 +43,7 @@ func (p *Proxy) listenTunnel() error {
  	if err != nil {
  		return fmt.Errorf("tunnel listen: %w", err)
  	}
@@ -185,16 +185,16 @@ index 1e7df7c..c893ce2 100644
  	if p.tunnelTLSCert != "" || p.tunnelTLSKey != "" {
  		cert, err := tls.LoadX509KeyPair(p.tunnelTLSCert, p.tunnelTLSKey)
  		if err != nil {
-@@ -58,13 +59,18 @@ func (p *Proxy) listenTunnel() error {
- // handleTunnel peeks at the first byte to dispatch to HTTP proxy or SOCKS5.
- // This is the single logging point for tunnel connection errors.
- func (p *Proxy) handleTunnel(conn net.Conn) {
+@@ -78,13 +79,18 @@ func (p *Proxy) handleTunnel(conn net.Conn) {
+ 		return
+ 	}
+ 
 -	br := bufio.NewReader(conn)
 +	br := bufio.NewReaderSize(conn, maxTunnelRequestHeadSize)
  	first, err := br.Peek(1)
  	if err != nil {
  		p.logger.Debug("tunnel peek error", slog.String("error", err.Error()))
- 		conn.Close()
+ 		_ = conn.Close() // peek failed; closing to release socket
  		return
  	}
 +	credential, verified, ok := p.tunnelCredential(conn, br, first[0] == 0x05)

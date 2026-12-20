@@ -1,8 +1,8 @@
 diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
-index 7edcc69..ffd5cfa 100644
+index 5313498..a0e4aae 100644
 --- a/internal/transform/secrets/secrets.go
 +++ b/internal/transform/secrets/secrets.go
-@@ -388,6 +388,15 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
+@@ -390,6 +390,15 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
  				tctx.Annotate("reject_reason", "secret_unavailable")
  				return &transform.TransformResult{Action: transform.ActionReject}, nil
  			}
@@ -18,7 +18,7 @@ index 7edcc69..ffd5cfa 100644
  			unavailable = append(unavailable, name)
  			continue
  		}
-@@ -629,6 +638,8 @@ func (s *Secrets) swapBody(req *http.Request, sec *resolvedSecret, realValue str
+@@ -631,6 +640,8 @@ func (s *Secrets) swapBody(req *http.Request, sec *resolvedSecret, realValue str
  	return "body"
  }
  

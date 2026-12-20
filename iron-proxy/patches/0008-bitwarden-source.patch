@@ -85,13 +85,13 @@ index 0000000..baa6801
 +	return out.Value, nil
 +}
 diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
-index 024d91f..0cec7f6 100644
+index 315edba..228732a 100644
 --- a/internal/transform/secrets/secrets.go
 +++ b/internal/transform/secrets/secrets.go
-@@ -161,6 +161,7 @@ func defaultRegistry(logger *slog.Logger) sourceBuilderRegistry {
- 		"vault_kv":          newVaultKVBuilder(logger),
+@@ -163,6 +163,7 @@ func defaultRegistry(logger *slog.Logger) sourceBuilderRegistry {
  		"1password":         newOPBuilder(logger),
  		"1password_connect": newOPConnectBuilder(logger),
+ 		"tenant_token":      newTenantTokenBuilder(logger),
 +		"bitwarden":         newBitwardenBuilder(logger),
  	}
  }

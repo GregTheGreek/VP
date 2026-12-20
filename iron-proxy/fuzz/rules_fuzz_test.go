@@ -51,7 +51,7 @@ func FuzzRules(f *testing.F) {
 		if grantPort != 0 {
 			ports = []int{int(grantPort)}
 		}
-		rules, err := hostmatch.CompileRules([]hostmatch.RuleConfig{{Host: ruleHost, Methods: []string{"GET", "POST"}, Paths: []string{rulePath}, Ports: ports, TLS: !plain}}, "fuzz")
+		rules, err := hostmatch.CompileRulesAllowRequireTLS([]hostmatch.RuleConfig{{Host: ruleHost, Methods: []string{"GET", "POST"}, Paths: []string{rulePath}, Ports: ports, RequireTLS: !plain}}, "fuzz")
 		if err != nil {
 			return
 		}

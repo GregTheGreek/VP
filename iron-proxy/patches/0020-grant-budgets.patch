@@ -1,5 +1,5 @@
 diff --git a/internal/transform/awsauth/awsauth.go b/internal/transform/awsauth/awsauth.go
-index 09b1743..57b468c 100644
+index 1b6ef92..8c52959 100644
 --- a/internal/transform/awsauth/awsauth.go
 +++ b/internal/transform/awsauth/awsauth.go
 @@ -76,6 +76,7 @@ type config struct {
@@ -213,7 +213,7 @@ index 88167dc..8eedaf5 100644
  		start := time.Now()
  		result, err := t.TransformRequest(ctx, tctx, req)
 diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
-index d80f4b1..c4c49bb 100644
+index 41add90..279de76 100644
 --- a/internal/transform/secrets/secrets.go
 +++ b/internal/transform/secrets/secrets.go
 @@ -40,6 +40,7 @@ type secretEntry struct {
@@ -232,7 +232,7 @@ index d80f4b1..c4c49bb 100644
  	swapBack        bool
  
  	source secretSource
-@@ -263,6 +265,7 @@ func newFromConfig(cfg secretsConfig, registry sourceBuilderRegistry) (*Secrets,
+@@ -265,6 +267,7 @@ func newFromConfig(cfg secretsConfig, registry sourceBuilderRegistry) (*Secrets,
  				id:              entry.ID,
  				outsideRules:    entry.OutsideRules,
  				requireApproval: entry.RequireApproval,
@@ -240,7 +240,7 @@ index d80f4b1..c4c49bb 100644
  				swapBack:        entry.SwapBack,
  				source:          source,
  				mode:            "replace",
-@@ -384,6 +387,11 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
+@@ -386,6 +389,11 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
  		if sec.requireApproval && !tctx.Approved(sec.proxyValue) {
  			continue
  		}
@@ -253,10 +253,10 @@ index d80f4b1..c4c49bb 100644
  		name := sec.source.Name()
  		realValue, err := sec.source.Get(ctx)
 diff --git a/internal/transform/transform.go b/internal/transform/transform.go
-index ecd903d..98fb43c 100644
+index ded8afa..ee667c2 100644
 --- a/internal/transform/transform.go
 +++ b/internal/transform/transform.go
-@@ -97,6 +97,8 @@ type TransformContext struct {
+@@ -98,6 +98,8 @@ type TransformContext struct {
  	LogRedact []string
  
  	approved []string

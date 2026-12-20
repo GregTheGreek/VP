@@ -40,9 +40,9 @@ check "ports: never over plain HTTP, on port 80 or 443" "403 credential_outside_
       -H 'Authorization: Bearer ph_fixture_openai_7f3a9c4e8b21d605' -w '\n%{http_code}' http://httpbin.org:443/anything/openai/v1 | { o=$(cat); echo "${o##*$'\n'} $(jq -r .error <<<"${o%$'\n'*}")"; })"
 check "ports: and is refused on another port of the same host" "403 credential_outside_rules" \
   "$(direct ph_fixture_openai_7f3a9c4e8b21d605 https://httpbin.org:8443/anything/openai/v1)"
-check "ports: also when only the Host header names the port" "403 credential_outside_rules" \
-  "$(curl -s --cacert .state/ca/ca.crt -x "http://vp:$(tr -d '\n' <.state/machine-token)@127.0.0.1:8080" -H 'Host: httpbin.org:8443' \
-      -H 'Authorization: Bearer ph_fixture_openai_7f3a9c4e8b21d605' -w '\n%{http_code}' $url | { o=$(cat); echo "${o##*$'\n'} $(jq -r .error <<<"${o%$'\n'*}")"; })"
+check "ports: a Host header naming another port than the tunnel's is refused before any grant is read" "400 connect_authority_mismatch" \
+  "$(curl -s -o /dev/null --cacert .state/ca/ca.crt -x "http://vp:$(tr -d '\n' <.state/machine-token)@127.0.0.1:8080" -H 'Host: httpbin.org:8443' \
+      -H 'Authorization: Bearer ph_fixture_openai_7f3a9c4e8b21d605' -w '%{http_code}' $url) $(sleep 1; grep '"host":"httpbin.org:8443"' .state/audit.log | tail -1 | jq -r '.request_transforms[]? | select(.name == "request_validation") | .annotations.reason' 2>/dev/null)"
 ph=$($vp grant mock-openai-key --machine local --host httpbin.org:443 --path '/anything/port/*' 2>/dev/null | cut -d= -f2)
 check "ports: --host host:443 swaps on HTTPS only" "200 Bearer REAL|403 credential_outside_rules" \
   "$(direct "$ph" https://httpbin.org/anything/port/x)|$(direct "$ph" http://httpbin.org/anything/port/x)"

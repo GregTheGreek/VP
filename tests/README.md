@@ -7,7 +7,7 @@ To install a real broker and set up machines, see [`../install/README.md`](../in
 ## Run it
 
 ```sh
-./setup.sh    # builds iron-proxy (v0.57.0 + our patches, see ../iron-proxy/) and vp, a CA, the mock vault, seeds the fixture grants
+./setup.sh    # builds iron-proxy (v0.65.0 + our patches, see ../iron-proxy/) and vp, a CA, the mock vault, seeds the fixture grants
 ./start.sh    # vp serve + the proxy, in the foreground; audit lines also go to .state/audit.log, rotated by `vp log` (`vp audit` reads them)
 ./smoke.sh    # end-to-end checks against the echo upstream (needs the proxy running)
 # owner page: http://127.0.0.1:9095/#token=$(cat .state/ui-token)   (see "Owner page" below)

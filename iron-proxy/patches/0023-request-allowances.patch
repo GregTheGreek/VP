@@ -1,8 +1,8 @@
 diff --git a/cmd/iron-proxy/main.go b/cmd/iron-proxy/main.go
-index a78b51a..efe2b94 100644
+index 897cf5e..4b117c7 100644
 --- a/cmd/iron-proxy/main.go
 +++ b/cmd/iron-proxy/main.go
-@@ -286,6 +286,7 @@ func main() {
+@@ -325,6 +325,7 @@ func main() {
  			Logger: logger,
  			Ctx:    ctx,
  		}
@@ -71,7 +71,7 @@ index 9e91149..5852ded 100644
  	if !s.authorize(r) {
  		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "unauthorized"})
 diff --git a/internal/transform/awsauth/awsauth.go b/internal/transform/awsauth/awsauth.go
-index 57b468c..eaed296 100644
+index 8c52959..c44f58a 100644
 --- a/internal/transform/awsauth/awsauth.go
 +++ b/internal/transform/awsauth/awsauth.go
 @@ -113,6 +113,10 @@ type AWSAuth struct {
@@ -151,10 +151,10 @@ index 9a938d3..a5da1bb 100644
  				p.budgets[key] = counter
  			}
 diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
-index b721960..f0a16af 100644
+index ef46dc4..704c372 100644
 --- a/internal/transform/secrets/secrets.go
 +++ b/internal/transform/secrets/secrets.go
-@@ -357,6 +357,14 @@ func validateInject(i int, cfg *injectConfig) error {
+@@ -359,6 +359,14 @@ func validateInject(i int, cfg *injectConfig) error {
  
  func (s *Secrets) Name() string { return "secrets" }
  

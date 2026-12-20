@@ -51,41 +51,15 @@ index 2c071b1..8bc3957 100644
  
  // MatchAnyPath returns true if reqPath matches any of the given patterns.
 diff --git a/internal/hostmatch/rule.go b/internal/hostmatch/rule.go
-index 8de33e3..528af2b 100644
+index a9df845..00c452e 100644
 --- a/internal/hostmatch/rule.go
 +++ b/internal/hostmatch/rule.go
-@@ -106,7 +106,7 @@ func isWildcard(methods []string) bool {
- func MatchAnyRule(rules []Rule, req *http.Request) bool {
- 	host := StripPort(req.Host)
- 	for _, r := range rules {
--		if r.Matches(host, req.Method, req.URL.Path) && (r.Ports == nil || slices.Contains(r.Ports, RequestPort(req))) && (!r.TLS || req.TLS != nil) {
-+		if r.Matches(host, req.Method, req.URL.EscapedPath()) && (r.Ports == nil || slices.Contains(r.Ports, RequestPort(req))) && (!r.TLS || req.TLS != nil) {
- 			return true
+@@ -45,7 +45,7 @@ func (r *Rule) MatchesRequest(req *http.Request) bool {
+ 			return false
  		}
  	}
-diff --git a/internal/mcp/policy.go b/internal/mcp/policy.go
-index b376083..72ae71e 100644
---- a/internal/mcp/policy.go
-+++ b/internal/mcp/policy.go
-@@ -198,7 +198,7 @@ func (p *Policy) MatchServer(req *http.Request) *Server {
- 	host := hostmatch.StripPort(req.Host)
- 	for _, s := range p.servers {
- 		for _, r := range s.rules {
--			if r.Matches(host, req.Method, req.URL.Path) {
-+			if r.Matches(host, req.Method, req.URL.EscapedPath()) {
- 				return s
- 			}
- 		}
-diff --git a/internal/mcpgateway/gateway.go b/internal/mcpgateway/gateway.go
-index 28637de..b766046 100644
---- a/internal/mcpgateway/gateway.go
-+++ b/internal/mcpgateway/gateway.go
-@@ -206,7 +206,7 @@ func (g *Gateway) Match(req *http.Request) *Route {
- 	host := hostmatch.StripPort(req.Host)
- 	for _, route := range g.routes {
- 		for _, rule := range route.rules {
--			if rule.Matches(host, req.Method, req.URL.Path) {
-+			if rule.Matches(host, req.Method, req.URL.EscapedPath()) {
- 				return route
- 			}
- 		}
+-	return r.matches(StripPort(req.Host), req.Method, req.URL.Path)
++	return r.matches(StripPort(req.Host), req.Method, req.URL.EscapedPath())
+ }
+ 
+ // requestPort extracts the effective destination port from req.Host, falling

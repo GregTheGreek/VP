@@ -89,7 +89,7 @@ pub(crate) fn split_host(host: &str) -> (bool, &str, Option<&str>) {
 pub(crate) fn rules_yaml(g: &Grant, indent: &str) -> Res<String> {
     let list = |v: &[String]| v.iter().map(|s| q(s)).collect::<Vec<_>>().join(", ");
     let (plain, host, port) = split_host(&g.host);
-    let tls = if plain { "" } else { "\n{indent}  tls: true" };
+    let tls = if plain { "" } else { "\n{indent}  require_tls: true" };
     let ports = match port.map(str::parse::<u16>) {
         None if plain => "80".to_string(),
         None => "443".to_string(),

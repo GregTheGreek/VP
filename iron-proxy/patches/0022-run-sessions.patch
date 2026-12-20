@@ -1,8 +1,8 @@
 diff --git a/cmd/iron-proxy/main.go b/cmd/iron-proxy/main.go
-index d408846..a78b51a 100644
+index e6f6ee5..897cf5e 100644
 --- a/cmd/iron-proxy/main.go
 +++ b/cmd/iron-proxy/main.go
-@@ -16,6 +16,8 @@ import (
+@@ -17,6 +17,8 @@ import (
  	"syscall"
  	"time"
  
@@ -11,7 +11,7 @@ index d408846..a78b51a 100644
  	"github.com/ironsh/iron-proxy/internal/certcache"
  	"github.com/ironsh/iron-proxy/internal/config"
  	"github.com/ironsh/iron-proxy/internal/controlplane"
-@@ -289,6 +291,13 @@ func main() {
+@@ -328,6 +330,13 @@ func main() {
  			mgmtOpts.SyncNow = poller.Poke
  		} else {
  			mgmtOpts.Reload = newReloadFunc(*configPath, holder, mcpHolder, gatewayHolder, pgManager, bodyLimits, logger)

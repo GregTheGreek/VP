@@ -1,5 +1,5 @@
 diff --git a/internal/transform/awsauth/awsauth.go b/internal/transform/awsauth/awsauth.go
-index 7f4e66f..09b1743 100644
+index 3dcb6aa..1b6ef92 100644
 --- a/internal/transform/awsauth/awsauth.go
 +++ b/internal/transform/awsauth/awsauth.go
 @@ -75,6 +75,7 @@ type config struct {
@@ -134,7 +134,7 @@ index 6f1173b..685f142 100644
  
  func parsePrefix(s string) (netip.Prefix, error) {
 diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
-index d5d6eab..7edcc69 100644
+index 21fcef4..5313498 100644
 --- a/internal/transform/secrets/secrets.go
 +++ b/internal/transform/secrets/secrets.go
 @@ -38,7 +38,8 @@ type secretEntry struct {
@@ -159,7 +159,7 @@ index d5d6eab..7edcc69 100644
  
  	source secretSource
  	mode   string // "replace" or "inject"
-@@ -253,17 +255,18 @@ func newFromConfig(cfg secretsConfig, registry sourceBuilderRegistry) (*Secrets,
+@@ -255,17 +257,18 @@ func newFromConfig(cfg secretsConfig, registry sourceBuilderRegistry) (*Secrets,
  				return nil, err
  			}
  			resolved = append(resolved, resolvedSecret{
@@ -189,7 +189,7 @@ index d5d6eab..7edcc69 100644
  			})
  		}
  	}
-@@ -354,11 +357,12 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
+@@ -356,11 +359,12 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
  	var unavailable, unmatched []string
  
  	for _, sec := range s.secrets {
@@ -204,7 +204,7 @@ index d5d6eab..7edcc69 100644
  				if sec.outsideRules != nil && req.Method != http.MethodConnect {
  					tctx.Annotate("rejected", sec.source.Name())
  					annotateID(tctx, sec.id)
-@@ -371,6 +375,9 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
+@@ -373,6 +377,9 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
  			}
  			continue
  		}
@@ -215,10 +215,10 @@ index d5d6eab..7edcc69 100644
  		name := sec.source.Name()
  		realValue, err := sec.source.Get(ctx)
 diff --git a/internal/transform/transform.go b/internal/transform/transform.go
-index f081290..a3a23c1 100644
+index 1208cff..594f651 100644
 --- a/internal/transform/transform.go
 +++ b/internal/transform/transform.go
-@@ -96,6 +96,8 @@ type TransformContext struct {
+@@ -97,6 +97,8 @@ type TransformContext struct {
  
  	LogRedact []string
  
@@ -227,7 +227,7 @@ index f081290..a3a23c1 100644
  	// annotations is written by transforms via Annotate and read by the pipeline
  	// to build TransformTrace. Not exported — transforms use the Annotate method.
  	annotations map[string]any
-@@ -123,6 +125,19 @@ func (tctx *TransformContext) Annotate(key string, value any) {
+@@ -135,6 +137,19 @@ func (tctx *TransformContext) Annotate(key string, value any) {
  	tctx.annotations[key] = value
  }
  

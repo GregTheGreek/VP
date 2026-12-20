@@ -1,8 +1,8 @@
 diff --git a/internal/proxy/proxy.go b/internal/proxy/proxy.go
-index d6f5142..8672992 100644
+index 692b641..f2a3241 100644
 --- a/internal/proxy/proxy.go
 +++ b/internal/proxy/proxy.go
-@@ -536,6 +536,9 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, tunnelInfo *t
+@@ -636,6 +636,9 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, tunnelInfo *t
  	} else {
  		upstreamReq.ContentLength = r.ContentLength
  	}

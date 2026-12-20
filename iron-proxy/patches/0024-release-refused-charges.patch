@@ -1,5 +1,5 @@
 diff --git a/internal/transform/awsauth/awsauth.go b/internal/transform/awsauth/awsauth.go
-index eaed296..26fdc1a 100644
+index c44f58a..a6df886 100644
 --- a/internal/transform/awsauth/awsauth.go
 +++ b/internal/transform/awsauth/awsauth.go
 @@ -256,6 +256,7 @@ func (a *AWSAuth) TransformRequest(ctx context.Context, tctx *transform.Transfor
@@ -141,10 +141,10 @@ index a5da1bb..3b613a9 100644
  	tctx.Annotate("rejected_id", id)
  	tctx.Annotate("rejected", reason)
 diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
-index f0a16af..5ad0958 100644
+index 704c372..c0ecf73 100644
 --- a/internal/transform/secrets/secrets.go
 +++ b/internal/transform/secrets/secrets.go
-@@ -382,6 +382,7 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
+@@ -384,6 +384,7 @@ func (s *Secrets) TransformRequest(ctx context.Context, tctx *transform.Transfor
  		if !hostmatch.MatchAnyRule(sec.rules, req) {
  			if carried {
  				if sec.outsideRules != nil && req.Method != http.MethodConnect {
@@ -153,10 +153,10 @@ index f0a16af..5ad0958 100644
  					annotateID(tctx, sec.id)
  					tctx.Annotate("reject_reason", "outside_rules")
 diff --git a/internal/transform/transform.go b/internal/transform/transform.go
-index 98fb43c..a882a82 100644
+index ee667c2..b619e16 100644
 --- a/internal/transform/transform.go
 +++ b/internal/transform/transform.go
-@@ -98,7 +98,7 @@ type TransformContext struct {
+@@ -99,7 +99,7 @@ type TransformContext struct {
  
  	approved []string
  	budgets  map[string]*budgetCounter
