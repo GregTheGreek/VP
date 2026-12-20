@@ -5,3 +5,4 @@ soak/runs/
 .fake-aws-sm/
 .fake-bws/
 .fake-stores/
+.state-run-identity-export/
