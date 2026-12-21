@@ -250,6 +250,7 @@ fn handle(
         ("POST", "/api/group") => group_from(ctx, &String::from_utf8_lossy(&body)),
         ("POST", "/api/oauth/paste") => oauth_paste(ctx, &String::from_utf8_lossy(&body)),
         ("POST", "/api/oauth/start") => oauth_start(ctx, &String::from_utf8_lossy(&body)),
+        ("POST", "/api/oauth/device") => oauth_device(&String::from_utf8_lossy(&body)),
         ("GET", "/api/tailnet") => tailnet(ctx),
         ("POST", "/api/machine") => machine_from(ctx, &String::from_utf8_lossy(&body), listen),
         ("POST", "/api/machine/remove") => remove_from(ctx, &String::from_utf8_lossy(&body)),
@@ -889,15 +890,34 @@ fn oauth_start(ctx: &Ctx, body: &str) -> Resp {
         Ok(s) => json(
             200,
             format!(
-                "{{\"url\":{},\"redirect\":{},\"loopback\":{}}}",
+                "{{\"url\":{},\"redirect\":{},\"loopback\":{},\"code\":{}}}",
                 js(&s.url),
                 js(&s.redirect),
-                s.loopback
+                s.loopback,
+                js(&s.code)
             ),
         ),
         Err(e) if e.contains("is waiting for its sign-in") => err(409, &e),
         Err(e) => err(400, &e),
     }
+}
+
+fn oauth_device(body: &str) -> Resp {
+    let f = form(body);
+    let field = |k: &str| {
+        f.iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
+            .unwrap_or_default()
+    };
+    if field("cancel") == "1" {
+        crate::oauth::chatgpt::cancel(field("name"));
+    }
+    let (state, message) = crate::oauth::chatgpt::status(field("name"));
+    json(
+        200,
+        format!("{{\"state\":{},\"message\":{}}}", js(state), js(&message)),
+    )
 }
 
 fn store_switch(body: &str) -> Resp {

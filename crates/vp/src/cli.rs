@@ -34,11 +34,11 @@ pub(crate) const USAGE: &str = "usage:
   vp machine import [--tag TAG] [--name NODE]... [--prune] [--yes] [--dry-run] [FILE | -]
                               add machines from `tailscale status --json`: peers tagged TAG (default
                               $VP_IMPORT_TAG, else tag:agent) and NODEs; --prune removes the rest
-  vp connect oauth2 <name> [--preset github|linear|slack|google] [--client-id ID] [--issuer URL]
+  vp connect oauth2 <name> [--preset github|linear|slack|google|chatgpt] [--client-id ID] [--issuer URL]
            [--auth-url URL --token-url URL] [--device [--device-url URL]] [--resource URL]
            [--scope S]... [--client-secret-stdin] [--client-auth basic|post]
            [--callback loopback|broker] [--redirect-uri URL] [--store SCHEME] [--vault VAULT]
-                              sign in once (PKCE, or device flow for github); vp serve keeps the
+                              sign in once (PKCE, or a code for github and chatgpt); vp serve keeps the
                               tokens fresh. A client secret, if any, is read from stdin and never granted
   vp connect oauth2 --create-app github --public-url URL [--listen ADDR] [--org ORG] [--name NAME]
                               one-click GitHub App setup

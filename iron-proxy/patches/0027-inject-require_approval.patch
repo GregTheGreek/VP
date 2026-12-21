@@ -1,0 +1,24 @@
+diff --git a/internal/transform/secrets/secrets.go b/internal/transform/secrets/secrets.go
+index c0ecf73..5b7be98 100644
+--- a/internal/transform/secrets/secrets.go
++++ b/internal/transform/secrets/secrets.go
+@@ -68,6 +68,7 @@ type injectConfig struct {
+ 	Header     string `yaml:"header,omitempty"`
+ 	QueryParam string `yaml:"query_param,omitempty"`
+ 	Formatter  string `yaml:"formatter,omitempty"`
++	ProxyValue string `yaml:"proxy_value,omitempty"`
+ 	// Require rejects the request when the secret is unavailable. When
+ 	// false (default), an unavailable secret is skipped silently.
+ 	Require bool `yaml:"require,omitempty"`
+@@ -250,6 +251,11 @@ func newFromConfig(cfg secretsConfig, registry sourceBuilderRegistry) (*Secrets,
+ 				require:          inject.Require,
+ 				injectHeader:     inject.Header,
+ 				injectQueryParam: inject.QueryParam,
++				requireApproval:  entry.RequireApproval,
++				proxyValue:       inject.ProxyValue,
++			}
++			if entry.RequireApproval && inject.ProxyValue == "" {
++				return nil, fmt.Errorf("secrets[%d]: require_approval on an inject entry needs inject.proxy_value, the placeholder whose approval it follows", i)
+ 			}
+ 			if inject.Formatter != "" {
+ 				tmpl, err := template.New(fmt.Sprintf("secrets[%d]", i)).Funcs(formatterFuncs).Parse(inject.Formatter)

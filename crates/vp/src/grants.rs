@@ -272,6 +272,7 @@ impl Grant {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Ctx {
     pub(crate) state: PathBuf,
     pub(crate) base: PathBuf,

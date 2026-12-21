@@ -19,7 +19,7 @@ Each release also holds a signed Mac installer package, `vp-macos.pkg`: see [Sig
 Before you start:
 
 - **Never run agents on the broker.** Any program running on the broker can forge the tailnet sign-in header to the owner page on loopback and grant itself every secret. Agents belong on other machines (section 2).
-- **Use API keys, not subscription logins.** Claude.ai and ChatGPT subscription sign-ins don't go through VP. 1Password and Bitwarden Secrets Manager have real-service test coverage; see [store setup](#on-linux) for setup and limits. A 1Password secret is added as `vp secret add openai op:op://<vault>/<item>/<field>`.
+- **Use API keys, or a ChatGPT plan for Codex.** Claude.ai subscription sign-ins don't go through VP. A ChatGPT plan does, for Codex only: sign it in on the broker (see [Codex](#codex)). 1Password and Bitwarden Secrets Manager have real-service test coverage; see [store setup](#on-linux) for setup and limits. A 1Password secret is added as `vp secret add openai op:op://<vault>/<item>/<field>`.
 
 ### On a Mac
 
@@ -273,6 +273,29 @@ vp run -- codex -c model_provider=openai-vp
 ```
 
 If Codex is also signed in to ChatGPT, it logs errors for `chatgpt.com` (its ChatGPT-only features), which isn't reachable under `vp run`; model calls go to the provider above. Tested with codex-cli 0.166 and 0.171.
+
+**On a ChatGPT plan instead of an API key**, sign the plan in on the broker once, with **Sign in with ChatGPT** on the owner page's Secrets tab or `vp connect oauth2 chatgpt --preset chatgpt`, and enter the code it shows at auth.openai.com/codex/device. The broker keeps the tokens in your password manager and renews them. Then:
+
+```sh
+# broker
+vp grant chatgpt --machine laptop-vm --provider chatgpt
+```
+
+The machine gets a placeholder in `CHATGPT_ACCESS_TOKEN`, good for `chatgpt.com/backend-api/codex/*` only, and the proxy adds the plan's `chatgpt-account-id` header to the requests that carry it. `vp setup codex` on the machine adds this provider to `~/.codex/config.toml`:
+
+```toml
+[model_providers.chatgpt-vp]
+name = "ChatGPT plan through vp"
+base_url = "https://chatgpt.com/backend-api/codex"
+env_key = "CHATGPT_ACCESS_TOKEN"
+wire_api = "responses"
+```
+
+```sh
+vp up -- codex -c model_provider=chatgpt-vp
+```
+
+Codex then never holds the plan's tokens and never refreshes them; `~/.codex/auth.json` isn't used. This is the Codex CLI's own sign-in, so every machine you grant it to spends that one ChatGPT plan, and OpenAI hasn't said whether its terms allow that outside Codex. The broker side is checked end to end against a stand-in for auth.openai.com and chatgpt.com; a real plan and a real Codex run through it are not yet tested.
 
 ### A plain script
 

@@ -292,6 +292,7 @@ main.setup { max-width: 960px; }
 .howto li > * + * { margin-top: 8px; }
 .howto li::marker { color: var(--mfg); font-weight: 500; }
 .options { display: grid; gap: 8px; }
+.device-code { display: block; width: fit-content; font-size: 22px; letter-spacing: .12em; padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); user-select: all; }
 .options.compact { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .option { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; background: var(--card); }
 .option:hover { background: var(--hover); }

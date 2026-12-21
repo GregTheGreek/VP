@@ -30,11 +30,16 @@ We run upstream [iron-proxy](https://github.com/paradigmxyz/iron-proxy) at a pin
 | `0023-request-allowances.patch` | An operator API, `GET /v1/budgets`, that reads each grant's budget counters without changing them. See [Read-only request allowances](#read-only-request-allowances-0023). |
 | `0024-release-refused-charges.patch` | A request that carries placeholders of several grants charges each grant's budget as its entry is reached. When a later entry of the same request refuses it (a budget denial, `outside_rules`, or an AWS `missing_sigv4`, `region_not_allowed` or `service_not_allowed` denial), the earlier charges are released, so a refused request spends no grant's allowance. |
 | `0025-empty-body-no-chunking.patch` | A request with no body (`Content-Length` 0, or a transform that left the body empty) goes upstream with no body, as the client sent it. Before, the proxy handed Go's transport a body reader it couldn't see was empty, and a `GET` through a tunnel left with `Transfer-Encoding: chunked`, which strict servers and WAFs can refuse. |
+| `0027-inject-require_approval.patch` | `require_approval` on an `inject` entry, with `inject.proxy_value` naming the placeholder it follows: the entry injects its header only into requests in which `deny_tokens` approved that placeholder. `vp` uses it to add a ChatGPT grant's `chatgpt-account-id` header. See [Injected headers (0027)](#injected-headers-0027). |
 | `0026-go-modules.patch` | Upstream's dependency update from `main` ([#346](https://github.com/paradigmxyz/iron-proxy/pull/346), not in a release yet): `go.mod` and `go.sum` only, with golang.org/x/net v0.65.0, x/crypto v0.62.0, gobwas/ws v1.6.0, grpc v1.85.0, go-jose v4.1.6 and OpenTelemetry v1.47.0, which close the advisories `govulncheck` found in v0.65.0's own versions. Drop it once a release tag carries these versions. |
 
 To change a patch: clone the tag, `git apply` the existing patches, edit, then regenerate with `git add -N . && git diff > patches/<name>.patch`. Lines our patches add carry no comments (upstream's comments stay as they are); the reasoning behind them lives in the sections below.
 
 ## How the patches behave, and why
+
+### Injected headers (0027)
+
+Upstream's `inject` entries add a header (or query parameter) to every request their rules match, whoever sends it. A ChatGPT grant needs `chatgpt-account-id` next to its swapped bearer, and one broker can hold several ChatGPT connections with different accounts on the same host and path, so the header has to follow the grant, not the rules. With `require_approval` and `inject.proxy_value`, the entry injects only when `deny_tokens` approved that placeholder for this request, the same check a `replace` entry with `require_approval` makes before it swaps; a request without it, from another machine or after a revoke gets nothing. `require_approval` without `inject.proxy_value` is a config error. The injected value comes from the entry's `formatter` (here the account ID, which isn't a secret), so the entry reads the grant's own source only because an entry needs one.
 
 ### Run sessions (0022)
 

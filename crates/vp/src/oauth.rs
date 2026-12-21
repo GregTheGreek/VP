@@ -1,3 +1,4 @@
+pub mod chatgpt;
 pub(crate) mod receive;
 
 use std::collections::HashMap;
@@ -76,10 +77,10 @@ impl Conn {
     }
 
     fn label(&self) -> String {
-        if self.provider == "github" {
-            "GitHub".into()
-        } else {
-            host_of(&self.base).to_string()
+        match self.provider.as_str() {
+            "github" => "GitHub".into(),
+            chatgpt::PROVIDER => "ChatGPT".into(),
+            _ => host_of(&self.base).to_string(),
         }
     }
 
@@ -116,6 +117,14 @@ pub fn connect(ctx: &Ctx, args: &[&str]) -> Res<()> {
                 .ok_or(format!("no app manifest for {preset}: only slack has one"))?;
             println!("{}", p.manifest);
             Ok(())
+        }
+        ["oauth2", name, rest @ ..] if rest.windows(2).any(|w| w == ["--preset", "chatgpt"]) => {
+            let at = rest
+                .windows(2)
+                .position(|w| w == ["--preset", "chatgpt"])
+                .unwrap_or(0);
+            let rest = [&rest[..at], &rest[at + 2..]].concat();
+            chatgpt::connect(ctx, &conn_name(name)?, &rest)
         }
         ["oauth2", name, rest @ ..] => connect_oauth2(ctx, &conn_name(name)?, rest),
         ["list"] => {
@@ -1256,6 +1265,7 @@ pub struct Started {
     pub url: String,
     pub redirect: String,
     pub loopback: bool,
+    pub code: String,
 }
 
 pub fn begin(ctx: &Ctx, f: &[(String, String)]) -> Res<Started> {
@@ -1271,7 +1281,11 @@ pub fn begin(ctx: &Ctx, f: &[(String, String)]) -> Res<Started> {
             .ok()
             .map(|o| o.trim_end_matches('/').to_string())
     });
-    let plan = if field("reconnect") == "1" {
+    let reconnecting = field("reconnect") == "1";
+    if let Some(to) = chatgpt_store(ctx, &name, reconnecting, &field("preset"))? {
+        return chatgpt::begin(ctx, &name, to);
+    }
+    let plan = if reconnecting {
         replan(ctx, &name)?
     } else {
         let preset = match field("preset").as_str() {
@@ -1362,6 +1376,7 @@ pub fn begin(ctx: &Ctx, f: &[(String, String)]) -> Res<Started> {
         url: link(&plan, &state, &verifier),
         redirect: plan.redirect.clone(),
         loopback: plan.mode == "loopback",
+        code: String::new(),
     };
     flows.insert(
         name.clone(),
@@ -1374,6 +1389,24 @@ pub fn begin(ctx: &Ctx, f: &[(String, String)]) -> Res<Started> {
     );
     eprintln!("vp serve: owner page started the sign-in for {name}");
     Ok(started)
+}
+
+fn chatgpt_store(
+    ctx: &Ctx,
+    name: &str,
+    reconnecting: bool,
+    preset: &str,
+) -> Res<Option<&'static dyn Store>> {
+    if !reconnecting {
+        return Ok((preset == chatgpt::PROVIDER).then(|| store::active(ctx)));
+    }
+    let Some(c) = conns(ctx)?
+        .into_iter()
+        .find(|c| c.name == name && c.provider == chatgpt::PROVIDER)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(c.item().map_or(store::active(ctx), |(s, _)| s)))
 }
 
 fn replan(ctx: &Ctx, name: &str) -> Res<Plan> {
@@ -1472,9 +1505,10 @@ pub fn page_json() -> String {
         })
         .collect();
     format!(
-        "{{\"ui\":{},\"loopback\":{},\"presets\":[{}]}}",
+        "{{\"ui\":{},\"loopback\":{},\"chatgpt\":{},\"presets\":[{}]}}",
         json_str(&ui_url().unwrap_or_default()),
         json_str(LOOPBACK_REDIRECT),
+        json_str(chatgpt::terms()),
         presets.join(",")
     )
 }
@@ -1751,8 +1785,8 @@ pub fn health(ctx: &Ctx) -> Res<Vec<Health>> {
             };
             let code = codes.get(&c.name).cloned().unwrap_or_default();
             let dead = DEAD_CODES.contains(&code.as_str());
-            let reconnect =
-                c.provider != "github" && apps.iter().any(|a| a.len() == 5 && a[0] == c.name);
+            let reconnect = c.provider == chatgpt::PROVIDER
+                || (c.provider != "github" && apps.iter().any(|a| a.len() == 5 && a[0] == c.name));
             Health {
                 reconnect,
                 name: c.name,
@@ -1887,7 +1921,9 @@ fn renew(ctx: &Ctx, c: &mut Conn) -> Res<()> {
     let (st, item) = c.item().map(|(s, i)| (s, i.to_string())).expect("settled");
     let previous = read_owned(st, &item, "refresh_token")?;
     let secret = client_secret(c, st, &item)?;
-    let r = if c.provider == "github" {
+    let r = if c.provider == chatgpt::PROVIDER {
+        chatgpt::refresh(c, &previous)?
+    } else if c.provider == "github" {
         post(
             &format!("{}/login/oauth/access_token", c.base),
             &[
@@ -1926,6 +1962,8 @@ fn renew(ctx: &Ctx, c: &mut Conn) -> Res<()> {
                 c.name,
                 if c.provider == "oauth2:google" {
                     ". A Google app in Testing mode gets refresh tokens that die after 7 days: publish it, or use Personal mode"
+                } else if c.provider == chatgpt::PROVIDER {
+                    " --preset chatgpt, or Reconnect on the owner page"
                 } else {
                     ""
                 }
@@ -2414,6 +2452,23 @@ fn post_with(
     if json {
         config += "header = \"Accept: application/json\"\n";
     }
+    let (reply, code) = curl_post(url, &config)?;
+    let r = parse_reply(reply.trim());
+    if code != "200" && !r.contains_key("error") {
+        let temporary = code == "429" || code.starts_with('5');
+        return Err(format!(
+            "POST {url}: HTTP {code}{}",
+            if temporary {
+                " (temporary: vp serve tries again in a minute)"
+            } else {
+                ""
+            }
+        ));
+    }
+    Ok(r)
+}
+
+fn curl_post(url: &str, config: &str) -> Res<(String, String)> {
     let mut child = Command::new("curl")
         .args([
             "-sS",
@@ -2447,19 +2502,7 @@ fn post_with(
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let (reply, code) = text.rsplit_once('\n').unwrap_or(("", &text));
-    let r = parse_reply(reply.trim());
-    if code != "200" && !r.contains_key("error") {
-        let temporary = code == "429" || code.starts_with('5');
-        return Err(format!(
-            "POST {url}: HTTP {code}{}",
-            if temporary {
-                " (temporary: vp serve tries again in a minute)"
-            } else {
-                ""
-            }
-        ));
-    }
-    Ok(r)
+    Ok((reply.to_string(), code.to_string()))
 }
 
 fn parse_reply(text: &str) -> HashMap<String, String> {
@@ -2519,11 +2562,14 @@ fn provider_error(r: &HashMap<String, String>) -> Option<String> {
     )
 }
 
-const DEAD_CODES: [&str; 4] = [
+const DEAD_CODES: [&str; 7] = [
     "invalid_grant",
     "bad_refresh_token",
     "invalid_refresh_token",
     "refresh_token_already_used",
+    chatgpt::DEAD[0],
+    chatgpt::DEAD[1],
+    chatgpt::DEAD[2],
 ];
 
 fn codes() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, String>> {

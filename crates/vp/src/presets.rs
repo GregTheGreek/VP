@@ -39,6 +39,15 @@ pub const PRESETS: &[Preset] = &[
         docs: "https://platform.openai.com/docs/api-reference/authentication",
     },
     Preset {
+        name: "chatgpt",
+        host: Some("chatgpt.com"),
+        header: "Authorization",
+        sigv4: false,
+        var: "CHATGPT_ACCESS_TOKEN",
+        rules: &[(&["GET", "POST"], &["/backend-api/codex/*"])],
+        docs: "https://developers.openai.com/codex/auth",
+    },
+    Preset {
         name: "anthropic",
         host: Some("api.anthropic.com"),
         header: "x-api-key",

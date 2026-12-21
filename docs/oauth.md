@@ -10,6 +10,7 @@ Use the simplest credential that works:
 
 - **An API or personal token** where the provider offers a scoped one: Notion, Atlassian, Sentry, Vercel and Cloudflare. Save it in your password manager, add it with `vp secret add NAME <reference>` and grant it like any other key. Nothing renews it, so note its expiry date.
 - **OAuth** where there is no good token: Linear, Slack user tokens, Google Workspace and Microsoft 365. You create an app in the provider's console, then `vp connect oauth2` signs you in once. The broker keeps the access and refresh tokens in your store and renews them itself. Machines only ever get a placeholder.
+- **A ChatGPT plan** for Codex: no app to create; see [ChatGPT plan](#chatgpt-plan-codex-sign-in).
 
 ## How the sign-in comes back
 
@@ -272,6 +273,20 @@ A full-account token needs `?teamId=` on requests for a team's resources.
    vp secret add cloudflare op:op://<vault>/<item>/<field>
    vp grant cloudflare --machine laptop --provider cloudflare
    ```
+
+## ChatGPT plan (Codex sign-in)
+
+Lets Codex on your machines run on a ChatGPT plan instead of an OpenAI API key. It uses the Codex CLI's own device sign-in (OpenAI's client `app_EMoamEEZ73f0CkXaXp7hrann`), so there is no app to register.
+
+1. On the owner page: Secrets, **Sign in with ChatGPT**. The connection is named `chatgpt` (`chatgpt-2` and so on when that name is taken). Or on the broker: `vp connect oauth2 chatgpt --preset chatgpt`.
+2. Open https://auth.openai.com/codex/device in any browser, sign in to ChatGPT, enter the code and approve. The page or the command finishes by itself, within 15 minutes.
+3. Grant it: `vp grant chatgpt --machine <m> --provider chatgpt`, or from the grant sheet that opens. Then [set up Codex on the machine](../install/README.md#codex).
+
+The broker trades the approval for an access token, a refresh token and the plan's account ID, keeps the tokens in your store like any connection and renews them before the access token's expiry. OpenAI's refresh tokens work once, so only the broker may refresh. The connection's token is bound to `chatgpt.com`, and the `chatgpt` grant preset allows `GET` and `POST` on `/backend-api/codex/*`. The proxy adds `chatgpt-account-id` itself, only to requests that carry that grant's placeholder (iron-proxy patch 0027). When OpenAI stops taking the refresh token (`refresh_token_reused`, `refresh_token_expired` or `refresh_token_invalidated`), the row shows **Reconnect**, which asks for a new code and keeps every grant.
+
+This is one person's ChatGPT plan used by every machine you grant it to, through a sign-in OpenAI made for the Codex CLI. OpenAI hasn't said whether its terms allow that outside Codex; decide that before you grant it widely.
+
+**Status:** checked end to end against a stand-in for auth.openai.com and chatgpt.com (`tests/smoke/38-oauth2.sh`). **Not yet run** against a real ChatGPT plan.
 
 ## When a connection dies
 

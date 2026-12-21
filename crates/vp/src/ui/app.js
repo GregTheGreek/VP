@@ -93,7 +93,7 @@ function presetOf(g) {
   }
   return [null, false];
 }
-const NAMES = { openai: 'OpenAI', github: 'GitHub' };
+const NAMES = { openai: 'OpenAI', github: 'GitHub', chatgpt: 'ChatGPT' };
 const cap = (s) => NAMES[s] || s.charAt(0).toUpperCase() + s.slice(1);
 function grantWords(g) {
   if (g.mode === 'passthrough') return 'Real value, handed to vp run';
@@ -646,8 +646,9 @@ function secretsView() {
   return [
     pageHead(el('h1', {}, 'Secrets'), [live.length ? `${live.length - real} of ${plural(live.length, 'active grant')} hand out placeholders.` : 'No active grants.',
       real ? ` ${real} ${real === 1 ? 'hands' : 'hand'} out a real value.` : null],
-      el('button', { type: 'button', 'data-key': 'connect-new', 'aria-expanded': String(!!connecting), onclick: () => { view.connect = connecting ? null : {}; connectForm = null; render(); document.querySelector('[data-key="connect-name"]')?.focus(); } }, '+ Connect an account')),
-    connecting ? (connecting.url ? connectWait(connecting) : (connectForm ||= connectPanel())) : null,
+      el('button', { type: 'button', 'data-key': 'connect-chatgpt', disabled: !!(connecting && connecting.code && !connecting.error), onclick: (ev) => startChatgpt(freeName('chatgpt'), ev.currentTarget) }, 'Sign in with ChatGPT'),
+      el('button', { type: 'button', 'data-key': 'connect-new', 'aria-expanded': String(!!connecting && !connecting.code), onclick: () => { view.connect = connecting && !connecting.code ? null : {}; connectForm = null; render(); document.querySelector('[data-key="connect-name"]')?.focus(); } }, '+ Connect an account')),
+    connecting ? (connecting.code ? connectDevice(connecting) : connecting.url ? connectWait(connecting) : (connectForm ||= connectPanel())) : null,
     el('div', { class: 'list' }, rows.length ? rows.flat() : el('p', { class: 'empty' }, `Nothing yet. Connect ${storesWord()} on the setup page, and its entries appear here within a minute.`)),
     ...groupsSection(),
   ];
@@ -837,6 +838,13 @@ function connectPanel() {
     submit));
 }
 function signIn(r, name) {
+  if (r.code) {
+    view.connect = { name, url: r.url, code: r.code };
+    connectForm = null;
+    render();
+    document.querySelector('[data-key="connect-open"]')?.focus();
+    return watchDevice(name);
+  }
   if (!r.loopback) return location.assign(r.url);
   view.connect = { name, url: r.url, redirect: r.redirect };
   connectForm = null;
@@ -862,6 +870,61 @@ function connectWait(w) {
       el('li', {}, 'Paste it here. It works only with this sign-in, for 10 minutes.', oauthPaste('', w.redirect))),
     el('div', { class: 'bar' }, el('span', { class: 'grow' }),
       el('button', { type: 'button', 'data-key': 'connect-cancel', onclick: () => { view.connect = null; render(); } }, 'Cancel')));
+}
+async function watchDevice(name) {
+  while (view.connect && view.connect.name === name && view.connect.code && !view.connect.error) {
+    await new Promise((done) => setTimeout(done, 2000));
+    if (!view.connect || view.connect.name !== name || !view.connect.code) return;
+    let r;
+    try {
+      r = await post('/api/oauth/device', new URLSearchParams({ name }));
+    } catch (e) {
+      if (e.message === 'unauthorized') return;
+      continue;
+    }
+    if (r.state === 'connected') {
+      view.connect = null;
+      await load();
+      return openConnected(name);
+    }
+    if (r.state !== 'waiting') {
+      view.connect.error = r.message;
+      render();
+    }
+  }
+}
+const freeName = (base) => {
+  const taken = new Set(state.secrets.map((s) => s.name));
+  let n = base;
+  for (let i = 2; taken.has(n); i++) n = `${base}-${i}`;
+  return n;
+};
+async function startChatgpt(name, button) {
+  button.disabled = true;
+  try {
+    signIn(await post('/api/oauth/start', new URLSearchParams({ name, preset: 'chatgpt', origin: location.origin })), name);
+  } catch (e) {
+    button.disabled = false;
+    if (e.message !== 'unauthorized') toast(e.message, { bad: true });
+  }
+}
+function connectDevice(w) {
+  const cancel = () => {
+    if (!w.error) post('/api/oauth/device', new URLSearchParams({ name: w.name, cancel: '1' })).catch(() => {});
+    view.connect = null;
+    render();
+  };
+  const again = (ev) => startChatgpt(w.name, ev.currentTarget);
+  return el('div', { class: 'card panelbox', 'data-key': 'connect-device' },
+    el('h2', {}, `Sign in to ChatGPT to connect ${w.name}`),
+    el('p', { class: 'muted small' }, `The broker keeps the tokens in your password manager and renews them; machines you grant ${w.name} to get a placeholder and call Codex's model endpoint on chatgpt.com with your plan. ${(state.connect && state.connect.chatgpt) || ''}`),
+    el('ol', { class: 'howto' },
+      el('li', {}, el('a', { class: 'button primary', href: w.url, target: '_blank', rel: 'noopener noreferrer', 'data-key': 'connect-open' }, `Open ${new URL(w.url).host}${new URL(w.url).pathname} ↗`)),
+      el('li', {}, el('div', {}, 'Enter this code there, and approve. It works for 15 minutes.'), el('div', { class: 'device-code mono', 'data-key': 'device-code' }, w.code)),
+      el('li', {}, w.error ? el('span', { class: 'error', role: 'alert' }, w.error) : el('span', { class: 'muted' }, dot(null), ' Waiting for your approval. This page continues by itself.'))),
+    el('div', { class: 'bar' }, el('span', { class: 'grow' }),
+      el('button', { type: 'button', 'data-key': 'connect-cancel', onclick: cancel }, w.error ? 'Close' : 'Cancel'),
+      w.error ? el('button', { type: 'button', class: 'primary', 'data-key': 'connect-again', onclick: again }, 'Get a new code') : null));
 }
 function openConnected(name) {
   openSheet({ secret: 's:' + name }, `Signed in: ${name} is connected, and the broker renews its token by itself. Give it to a machine now, or close this and grant it later.`);
@@ -1341,7 +1404,7 @@ function syncSheet() {
   const variable = f.var.value.trim() || (!real && p ? p.var : fallbackVar(secret || 'SECRET_NAME'));
   f.var.placeholder = !real && p ? p.var : fallbackVar(secret || 'SECRET_NAME');
   f.var.closest('label').hidden = !!group;
-  const variables = group ? group.map(fallbackVar) : [variable];
+  const variables = group ? (group.length === 1 && !real && p ? [p.var] : group.map(fallbackVar)) : [variable];
   const problem = f.secret.value ? variables.map((v) => varProblem(v) || (real ? passthroughProblem(v) : '')).find(Boolean) || '' : '';
   f.var.setCustomValidity(problem && f.var.value.trim() ? problem : '');
   f.provider.closest('label').hidden = real;

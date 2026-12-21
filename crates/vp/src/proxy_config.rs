@@ -158,6 +158,17 @@ pub(crate) fn render_grant(g: &Grant, s: &Secret) -> Res<String> {
     ))
 }
 
+pub(crate) fn render_account_header(g: &Grant, s: &Secret, account: &str) -> Res<String> {
+    Ok(format!(
+        "\n        - id: {}\n          source:\n            {}\n          inject:\n            header: \"Chatgpt-Account-Id\"\n            formatter: {}\n            proxy_value: {}\n          require_approval: true\n          rules:\n{}",
+        q(&g.id),
+        source_yaml(s, "            ")?,
+        q(account),
+        q(&g.placeholder),
+        rules_yaml(g, "            ")?
+    ))
+}
+
 pub(crate) fn render_sigv4(g: &Grant, s: &Secret) -> Res<String> {
     let source = source_yaml(s, "        ")?;
     Ok(format!(
@@ -326,8 +337,12 @@ impl Ctx {
                 eprintln!("vp: grant {} skipped: unknown secret {}", g.id, g.secret);
                 continue;
             };
+            let account = crate::oauth::chatgpt::account(self, &g.secret);
             match if g.sigv4 {
                 render_sigv4(g, secret)
+            } else if let Some(account) = account {
+                render_grant(g, secret)
+                    .and_then(|y| Ok(y + &render_account_header(g, secret, &account)?))
             } else {
                 render_grant(g, secret)
             } {

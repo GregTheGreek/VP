@@ -100,14 +100,14 @@ if [[ ! -f "$STATE/ca/ca.key" ]]; then
 fi
 
 up=$STATE/upstream
-if [[ ! -f "$up/leaf.key" ]]; then
+if ! openssl x509 -in "$up/leaf.crt" -noout -ext subjectAltName 2>/dev/null | grep -q chatgpt.com; then
   mkdir -p "$up"
   openssl req -x509 -new -nodes -newkey rsa:2048 -keyout "$up/ca.key" -sha256 -days 365 \
     -subj "/CN=vp test upstream CA" -addext "basicConstraints=critical,CA:TRUE" \
     -addext "keyUsage=critical,keyCertSign" -out "$up/ca.crt" 2>/dev/null
   openssl req -new -nodes -newkey rsa:2048 -keyout "$up/leaf.key" -subj "/CN=httpbin.org" -out "$up/leaf.csr" 2>/dev/null
   openssl x509 -req -in "$up/leaf.csr" -CA "$up/ca.crt" -CAkey "$up/ca.key" -CAcreateserial -days 365 -sha256 \
-    -extfile <(printf 'subjectAltName=DNS:httpbin.org,DNS:postman-echo.com\nextendedKeyUsage=serverAuth\n') \
+    -extfile <(printf 'subjectAltName=DNS:httpbin.org,DNS:postman-echo.com,DNS:chatgpt.com\nextendedKeyUsage=serverAuth\n') \
     -out "$up/leaf.crt" 2>/dev/null
   chmod 600 "$up/ca.key" "$up/leaf.key"
 fi

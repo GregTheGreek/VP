@@ -58,6 +58,7 @@ fi
 mkdir -p .fake-stores/a .fake-stores/b
 export VP_FAKE_STORE_A=$PWD/.fake-stores/a VP_FAKE_STORE_B=$PWD/.fake-stores/b
 export VP_TAILSCALE=${VP_TAILSCALE:-./fakes/fake-tailscale}
+export VP_CHATGPT_ISSUER=${VP_CHATGPT_ISSUER:-http://127.0.0.1:18795}
 $vp serve --listen "${VP_RUN_LISTEN:-127.0.0.1:9094}" \
   --ui "${VP_UI_LISTEN:-127.0.0.1:9095}" 2>&1 | $vp log .state/vp.log &
 [[ -f .state/upstream.pid ]] && kill "$(cat .state/upstream.pid)" 2>/dev/null && sleep 0.2

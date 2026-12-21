@@ -584,6 +584,54 @@ receiver_authorization=${cb#*code=}; receiver_authorization=${receiver_authoriza
 check "oauth2 receiver: no owner token, callback code/state, verifier or tokens in receiver output or broker logs" "0" \
   "$({ cat "$oa_tmp"/receive-*.out "$oa_tmp"/receive-*.err; cat .state/vp.log .state/audit.log* 2>/dev/null; } | grep -cF -e "$ui_tok" -e wrong-owner-token -e "$receiver_authorization" -e "$receiver_state" -e "$receiver_verifier" -e oa_mock_ -e or_mock_)"
 $vp connect rm oa-receive >/dev/null
+
+cg_approve() {
+  local code=''
+  for _ in $(seq 50); do
+    code=$(grep -oE 'CGPT-[0-9]+' "$1" | head -1)
+    [[ -n $code ]] && break
+    sleep 0.2
+  done
+  curl -s -o /dev/null -w '%{http_code}' "$oa/api/accounts/deviceauth/approve?user_code=$code"
+}
+VP_CHATGPT_ISSUER=$oa timeout 60 $vp connect oauth2 cg --preset chatgpt --store aws >"$oa_tmp/cg.out" 2>"$oa_tmp/cg.err" &
+cg_pid=$!
+check "chatgpt sign-in: vp names the device page and a code, and keeps waiting until it's approved" "1 1 waiting" \
+  "$(sleep 1.5; grep -c "Open $oa/codex/device and enter the code CGPT-" "$oa_tmp/cg.err") $(grep -c "Codex CLI's sign-in" "$oa_tmp/cg.err") $(kill -0 $cg_pid 2>/dev/null && echo waiting || echo exited)"
+cg_approve "$oa_tmp/cg.err" >/dev/null
+wait $cg_pid; cg_code=$?
+cg_store=$(store_of cg)
+cg_read() { $VP_AWS secretsmanager get-secret-value --secret-id "${cg_store#aws:}" --output json | jq -r .SecretString | jq -r ".$1"; }
+check "chatgpt sign-in: the exchange sends the Codex client, its device callback and a verifier; the tokens go to the store" "0 app_EMoamEEZ73f0CkXaXp7hrann $oa/deviceauth/callback true oa_mock_ or_mock_" \
+  "$cg_code $(oa_last | jq -r '[.form.client_id, .form.redirect_uri, (.form.code_verifier | length >= 43)] | join(" ")') $(cg_read credential | grep -o 'oa_mock_' | head -1) $(cg_read refresh_token | grep -o '^or_mock_')"
+check "chatgpt health: signed in as the account from the id_token, expiry from the access token's exp, Reconnect offered" "acct-mock-7f3a true true" \
+  "$(oa_health cg | jq -r --argjson now "$(date +%s)" '[.login, (.expires > $now + 30 and .expires <= $now + 60), .reconnect] | join(" ")')"
+r1=$(cg_read refresh_token)
+out=$(oa_refresh cg)
+check "chatgpt rotation: a refresh sends JSON with the Codex client, stores the new refresh token, and the old one is refused as reused" "refreshed true refresh_token app_EMoamEEZ73f0CkXaXp7hrann new refresh_token_reused" \
+  "$(grep -o refreshed <<<"$out") $(oa_last | jq -r '[.json, .form.grant_type, .form.client_id] | join(" ")') $(r2=$(cg_read refresh_token); [[ $r2 == or_mock_* && $r2 != "$r1" ]] && echo new || echo "$r2") $(curl -s -H 'Content-Type: application/json' -d "{\"client_id\":\"app_EMoamEEZ73f0CkXaXp7hrann\",\"grant_type\":\"refresh_token\",\"refresh_token\":\"$r1\"}" $oa/oauth/token | jq -r .error.code)"
+check "chatgpt grant: the token is bound to chatgpt.com" "1" \
+  "$($vp grant cg --machine local --var CHATGPT_ACCESS_TOKEN --host httpbin.org 2>&1 | grep -c 'limited to chatgpt.com')"
+cg_ph=$($vp grant cg --machine local --provider chatgpt | grep -oE 'ph_[A-Za-z0-9_]+' | head -1)
+cg_call() { $vp run -- curl -s -X POST -H "Authorization: Bearer $1" https://chatgpt.com/backend-api/codex/responses; }
+cg_got=$(cg_call "$cg_ph")
+check "chatgpt grant: the proxy swaps the access token and adds the account's chatgpt-account-id header" "oa_mock_ acct-mock-7f3a" \
+  "$(jq -r '.received.Authorization | @base64d | @base64d' <<<"$cg_got" | grep -o 'oa_mock_' | head -1) $(jq -r '.received["Chatgpt-Account-Id"] | values | @base64d | @base64d' <<<"$cg_got")"
+check "chatgpt grant: a request without the placeholder gets no account header, and the machine never sees the real token" "none 0" \
+  "$(cg_call nothing-to-swap | jq -r '.received["Chatgpt-Account-Id"] // "none"') $(grep -c oa_mock_ <<<"$cg_got")"
+cg_start=$(uapi -X POST -d 'name=cg-page&preset=chatgpt&origin=http://127.0.0.1:9095' $ui/api/oauth/start)
+check "chatgpt owner page: the start answers the device page and a code, and the sign-in waits" "$oa/codex/device true waiting" \
+  "$(jq -r '[.url, (.code | startswith("CGPT-"))] | join(" ")' <<<"$cg_start") $(uapi -X POST -d name=cg-page $ui/api/oauth/device | jq -r .state)"
+curl -s -o /dev/null "$oa/api/accounts/deviceauth/approve?user_code=$(jq -r .code <<<"$cg_start")"
+for _ in $(seq 40); do [[ $(uapi -X POST -d name=cg-page $ui/api/oauth/device | jq -r .state) == waiting ]] || break; sleep 0.5; done
+check "chatgpt owner page: vp serve finishes the sign-in by itself once it's approved" "connected acct-mock-7f3a" \
+  "$(uapi -X POST -d name=cg-page $ui/api/oauth/device | jq -r .state) $(oa_health cg-page | jq -r .login)"
+cg_again=$(uapi -X POST -d 'name=cg-page&reconnect=1&origin=http://127.0.0.1:9095' $ui/api/oauth/start | jq -r .code)
+uapi -X POST -d 'name=cg-page&cancel=1' $ui/api/oauth/device >/dev/null
+check "chatgpt owner page: Reconnect starts a new code, and Cancel stops it without touching the connection" "true unknown acct-mock-7f3a" \
+  "$([[ $cg_again == CGPT-* ]] && echo true || echo "$cg_again") $(uapi -X POST -d name=cg-page $ui/api/oauth/device | jq -r .state) $(oa_health cg-page | jq -r .login)"
+$vp connect rm cg >/dev/null
+$vp connect rm cg-page >/dev/null
 kill $oa_mock
 rm -rf "$oa_tmp" .state/oauth-flows/oa-receive*
 [[ $real_op ]] || unset VP_OP VP_OP_VAULT

@@ -12,7 +12,7 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 port, cert, key = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-ECHOED = {"httpbin.org", "postman-echo.com"}
+ECHOED = {"httpbin.org", "postman-echo.com", "chatgpt.com"}
 ECHO_PATHS = {"/get", "/post", "/put", "/patch", "/delete", "/headers"}
 LANDED = []
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -70,7 +70,8 @@ def answer(handler, scheme, host):
         "origin": handler.client_address[0],
         "url": f"{scheme}://{host}{path}" + (f"?{query}" if query else ""),
     }).encode()
-    if not (path == "/anything" or path.startswith("/anything/") or path in ECHO_PATHS):
+    codex = host.partition(":")[0] == "chatgpt.com" and path.startswith("/backend-api/codex/")
+    if not (path == "/anything" or path.startswith("/anything/") or path in ECHO_PATHS or codex):
         handler.send_response(404)
         handler.send_header("Content-Length", "0")
         handler.end_headers()

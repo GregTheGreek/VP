@@ -35,6 +35,19 @@ device code; GET /device/approve?user_code=… approves it, and polling
 /token with the device grant answers authorization_pending until then. A
 resource parameter on /authorize or /device is bound to the grant: /token must
 send the same one, and the refresh tokens remember it.
+
+It also stands in for auth.openai.com's ChatGPT device sign-in, for the Codex
+client only. POST /api/accounts/deviceauth/usercode (JSON client_id) returns
+a device_auth_id and a user code CGPT-<n>; GET
+/api/accounts/deviceauth/approve?user_code=… approves it. POST
+/api/accounts/deviceauth/token (JSON device_auth_id and user_code) answers 403
+until then, and then once an authorization code with its PKCE verifier. POST
+/oauth/token takes that code (form, redirect_uri ISSUER/deviceauth/callback)
+or a refresh token (JSON) and answers an id_token naming the ChatGPT account
+acct-mock-7f3a, an access token that is a JWT whose exp is ACCESS_TOKEN_SECONDS
+ahead (its signature part is oa_mock_<n>), a rotating refresh token, and no
+expires_in. A used refresh token answers 401 with error.code
+refresh_token_reused, as OpenAI does.
 """
 import base64
 import hashlib
@@ -43,6 +56,7 @@ import http.server
 import os
 import sys
 import threading
+import time
 import urllib.parse
 
 PORT = int(sys.argv[1])
@@ -57,6 +71,76 @@ FAILURES = {
     "503": (503, b"upstream unavailable"),
     "429": (429, b"slow down"),
 }
+
+
+CHATGPT_CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann"
+CHATGPT_ACCOUNT = "acct-mock-7f3a"
+
+
+def jwt(claims, signature):
+    part = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"eyJhbGciOiJub25lIn0.{part}.{signature}"
+
+
+def chatgpt_tokens():
+    state["n"] += 1
+    n = state["n"]
+    refresh = f"or_mock_{n}"
+    state["refresh"][refresh] = {"client_id": CHATGPT_CLIENT, "scope": "", "resource": ""}
+    return {"id_token": jwt({"https://api.openai.com/auth": {"chatgpt_account_id": CHATGPT_ACCOUNT}}, "id"),
+            "access_token": jwt({"exp": int(time.time()) + LIFETIME}, f"oa_mock_{n}"),
+            "refresh_token": refresh}
+
+
+def chatgpt_post(handler, raw):
+    base = f"http://{handler.headers.get('Host')}"
+    json_body = handler.headers.get("Content-Type", "").startswith("application/json")
+    try:
+        body = json.loads(raw) if json_body else dict(urllib.parse.parse_qsl(raw, keep_blank_values=True))
+    except ValueError:
+        body = {}
+    with lock:
+        if handler.path == "/oauth/token":
+            state["last"] = {"headers": {k: v for k, v in handler.headers.items()}, "form": body, "json": json_body}
+        if body.get("client_id") != CHATGPT_CLIENT:
+            return 400, {"error": {"code": "invalid_client", "message": "unknown client"}}
+        if handler.path == "/api/accounts/deviceauth/usercode":
+            state["n"] += 1
+            n = state["n"]
+            state["devices"][f"dauth_mock_{n}"] = {"client_id": CHATGPT_CLIENT, "user_code": f"CGPT-{n:04d}", "approved": False,
+                                                   "scope": "", "resource": ""}
+            return 200, {"device_auth_id": f"dauth_mock_{n}", "user_code": f"CGPT-{n:04d}", "interval": "1"}
+        if body.get("grant_type") == "refresh_token":
+            held = state["refresh"].pop(body.get("refresh_token", ""), None)
+            if held is None or not json_body:
+                return 401, {"error": {"code": "refresh_token_reused", "message": "this refresh token was already used"}}
+            return 200, chatgpt_tokens()
+        code = state["codes"].pop(body.get("code", ""), None)
+        if body.get("grant_type") != "authorization_code" or code is None or code["client_id"] != CHATGPT_CLIENT:
+            return 400, {"error": "invalid_grant", "error_description": "the code is unknown or used"}
+        if body.get("redirect_uri") != base + "/deviceauth/callback" or s256(body.get("code_verifier", "")) != code["challenge"]:
+            return 400, {"error": "invalid_grant", "error_description": "wrong redirect_uri or code_verifier"}
+        return 200, chatgpt_tokens()
+
+
+def chatgpt_device_token(raw):
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        body = {}
+    with lock:
+        dev = state["devices"].get(body.get("device_auth_id", ""))
+        if dev is None or dev["user_code"] != body.get("user_code"):
+            return 404, {"error": {"code": "not_found", "message": "unknown device authorization"}}
+        if not dev["approved"]:
+            return 403, {"error": {"code": "deviceauth_authorization_pending", "message": "pending"}}
+        del state["devices"][body["device_auth_id"]]
+        state["n"] += 1
+        verifier = f"ov_mock_{state['n']}_" + "v" * 43
+        code = f"oc_mock_{state['n']}"
+        state["codes"][code] = {"client_id": CHATGPT_CLIENT, "redirect_uri": "", "challenge": s256(verifier),
+                                "scope": "", "resource": ""}
+        return 200, {"authorization_code": code, "code_verifier": verifier, "code_challenge": s256(verifier)}
 
 
 def s256(verifier):
@@ -155,7 +239,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                              "registration_endpoint": base + "/register", "device_authorization_endpoint": base + "/device",
                              "code_challenge_methods_supported": ["S256"]})
             return
-        if path == "/device/approve":
+        if path in ("/device/approve", "/api/accounts/deviceauth/approve"):
             with lock:
                 hit = [d for d in state["devices"].values() if d["user_code"] == q.get("user_code")]
                 for d in hit:
@@ -208,6 +292,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 state["clients"][cid] = uris
                 state["last"] = {"register": meta}
             self.reply(201, {"client_id": cid, "redirect_uris": uris, "token_endpoint_auth_method": "none"})
+            return
+        if self.path in ("/api/accounts/deviceauth/usercode", "/oauth/token"):
+            self.reply(*chatgpt_post(self, raw))
+            return
+        if self.path == "/api/accounts/deviceauth/token":
+            self.reply(*chatgpt_device_token(raw))
             return
         form = dict(urllib.parse.parse_qsl(raw, keep_blank_values=True))
         if self.path == "/device":

@@ -12,7 +12,7 @@ Claude Code itself runs under `vp up`, so its model key `ANTHROPIC_API_KEY` is a
 
 const CODEX_NOTE: &str = "### On Codex
 
-Codex itself runs under `vp up` with the `openai-vp` provider, so its model key `OPENAI_API_KEY` is a placeholder too. Codex hides variables named like `*_KEY` or `*_TOKEN` from commands, but bash reads them back from `BASH_ENV`, so run commands through bash. When a model call or a command fails with `credential_revoked` or `credential_expired`, the owner ended that grant: stop and tell the user.";
+Codex itself runs under `vp up` with the `openai-vp` provider, so its model key `OPENAI_API_KEY` is a placeholder too; with the `chatgpt-vp` provider it uses the owner's ChatGPT plan through `CHATGPT_ACCESS_TOKEN`, also a placeholder. Codex hides variables named like `*_KEY` or `*_TOKEN` from commands, but bash reads them back from `BASH_ENV`, so run commands through bash. When a model call or a command fails with `credential_revoked` or `credential_expired`, the owner ended that grant: stop and tell the user.";
 
 const CURSOR_NOTE: &str = "### On Cursor
 
@@ -21,6 +21,13 @@ Cursor's own requests and its model keys go to Cursor's servers, not through vp.
 const CODEX_PROVIDER: &str = "[model_providers.openai-vp]
 name = \"OpenAI through vp\"
 env_key = \"OPENAI_API_KEY\"
+wire_api = \"responses\"
+";
+
+const CHATGPT_PROVIDER: &str = "[model_providers.chatgpt-vp]
+name = \"ChatGPT plan through vp\"
+base_url = \"https://chatgpt.com/backend-api/codex\"
+env_key = \"CHATGPT_ACCESS_TOKEN\"
 wire_api = \"responses\"
 ";
 
@@ -162,11 +169,23 @@ pub fn setup(args: &[&str]) -> Res<()> {
         }
         "codex" => {
             let config = tool_dir("CODEX_HOME", ".codex").join("config.toml");
-            if add_once(&config, CODEX_PROVIDER)? {
-                println!("Added the openai-vp provider to {}.", config.display());
+            for (provider, text) in [
+                ("openai-vp", CODEX_PROVIDER),
+                ("chatgpt-vp", CHATGPT_PROVIDER),
+            ] {
+                if add_once(&config, text)? {
+                    println!("Added the {provider} provider to {}.", config.display());
+                }
             }
-            grants_status(&[("OPENAI_API_KEY", "the openai preset for machine MACHINE")]);
+            grants_status(&[
+                ("OPENAI_API_KEY", "the openai preset for machine MACHINE"),
+                (
+                    "CHATGPT_ACCESS_TOKEN",
+                    "a ChatGPT sign-in with the chatgpt preset for machine MACHINE",
+                ),
+            ]);
             println!("Start Codex with: vp up -- codex -c model_provider=openai-vp");
+            println!("or, on a ChatGPT plan: vp up -- codex -c model_provider=chatgpt-vp");
         }
         _ => {
             let mut rcs = vec![];
