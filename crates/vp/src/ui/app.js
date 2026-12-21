@@ -822,7 +822,7 @@ function connectPanel() {
     }
   } },
   el('h2', {}, 'Connect an account'),
-  el('p', { class: 'muted small' }, 'Sign in once with an OAuth app you registered at the provider. The broker keeps the tokens in your password manager and renews them; machines you grant it to get a placeholder.'),
+  el('p', { class: 'muted small' }, 'Sign in once with an OAuth app you registered at the provider. The broker keeps the tokens in your password manager and renews them; machines you grant it to get a placeholder.', tokensWhere()),
   el('div', { class: 'form-row' },
     el('label', { class: 'field' }, 'Provider', preset),
     el('label', { class: 'field grow' }, 'Name', name)),
@@ -850,6 +850,21 @@ function signIn(r, name) {
   connectForm = null;
   render();
   document.querySelector('[data-key="connect-open"]')?.focus();
+}
+function tokensWhere() {
+  const a = stores().find((s) => s.active);
+  return a ? ` Tokens are saved in ${a.name} (${a.tokens || a.label}).` : '';
+}
+async function moveTokens(button) {
+  button.disabled = true;
+  try {
+    const r = await post('/api/oauth/move', new URLSearchParams());
+    toast(r.lines[r.lines.length - 1] || 'Moved');
+    await load();
+  } catch (e) {
+    button.disabled = false;
+    if (e.message !== 'unauthorized') toast(e.message, { bad: true });
+  }
 }
 async function reconnect(name, button) {
   button.disabled = true;
@@ -1186,6 +1201,10 @@ function brokerView() {
     opc.error || (opc.connected ? `${opc.vault ? 'Vault ' + opc.vault + ' · ' : ''}${plural(op.fields.length, 'field')}, ${op.fields.filter((f) => f.secret).length} added as secrets` : 'Set OP_SERVICE_ACCOUNT_TOKEN and VP_OP_VAULT in /etc/vp/broker.env.'));
   for (const s of stores().filter((s) => s.scheme !== 'op')) row(s.error ? 'bad' : 'ok', `${s.name} connected`, s.error || `${s.label}${s.active ? ' · active: new OAuth connections go here' : ''}`);
   if (stores().length > 1 && stores().some((s) => s.scheme === 'op' && s.active)) row(null, '1Password is the active store', 'New OAuth connections go there.');
+  for (const s of stores().filter((s) => s.tokens)) row(null, `${s.name}: sign-in tokens go to ${s.tokens}`, `Your keys stay in ${s.label}. `, el('a', { href: '/setup' }, 'Change'));
+  const away = stores().find((s) => s.active && s.unmoved);
+  if (away) row('warn', `${away.unmoved === 1 ? '1 connection keeps its' : away.unmoved + ' connections keep their'} tokens elsewhere`, `New sign-ins save theirs in ${away.tokens || away.label}. `,
+    el('button', { type: 'button', 'data-key': 'move-tokens', onclick: (ev) => moveTokens(ev.currentTarget) }, away.unmoved === 1 ? 'Move it there' : 'Move them there'));
   if (stores().length) panel(storeSwitch());
   rows = cards.oauth;
   for (const o of (h && h.oauth) || []) row(o.error ? 'bad' : 'ok', `${o.name}: signed in${o.login ? ' as ' + o.login : ''}`, o.error || (o.expires ? `Renews by itself; current token valid for ${dur(o.expires - state.now)}` : ''));

@@ -102,7 +102,25 @@ function keysStep(d) {
   return [store, el('div', { class: 'card wizard-step' },
     el('h2', {}, `Keys from ${s.name}`),
     el('p', {}, mine),
-    el('p', { class: 'muted small' }, `The broker keeps only references; the values stay in ${s.name}. No machine can use a key until you grant it.`))];
+    el('p', { class: 'muted small' }, `The broker keeps only references; the values stay in ${s.name}. No machine can use a key until you grant it.`)),
+  s.tokens ? tokensCard(s) : null];
+}
+
+function tokensCard(s) {
+  const t = s.tokens;
+  const where = s.scheme === 'op' ? 'vault' : 'project';
+  const named = (v) => { const p = t.places.find((c) => c.value === v); return p && p.label !== v ? `${p.label} (${v})` : v; };
+  const keys = (s.fields.find((x) => x.auto) || {}).value;
+  const intro = [el('h2', {}, 'Where VP saves sign-in tokens'),
+    el('p', {}, `When you connect an account, VP saves its tokens in ${s.name} and renews them there, so it needs write access to that ${where}. Pick a separate ${where} and give VP's ${s.scheme === 'op' ? 'service account' : 'machine account'} write access to it only; the ${where} with your keys can stay read-only.`)];
+  if (t.installer) return el('div', { class: 'card wizard-step' }, intro, el('p', { class: 'callout' }, `${t.key} is ${named(t.value)}, set in /etc/vp/broker.env.`));
+  const places = t.value && !t.places.some((c) => c.value === t.value) ? [...t.places, { value: t.value, label: t.value }] : t.places;
+  const pick = el('select', { name: 'value', 'data-key': 'tokens-place' },
+    el('option', { value: '', selected: !t.value }, `Same as your keys${keys ? ' (' + named(keys) + ')' : ''}`),
+    places.filter((c) => c.value !== keys).map((c) => el('option', { value: c.value, selected: c.value === t.value }, named(c.value))));
+  return stepForm([...intro, el('label', { class: 'field' }, `Tokens ${where}`, pick),
+    el('p', { class: 'muted small' }, 'Accounts connected earlier keep their tokens where they are; the Broker page offers to move them.')],
+  'Save', (f) => post('/api/setup/tokens', new URLSearchParams({ store: s.scheme, value: f.namedItem('value').value })).then(() => true));
 }
 
 function networkStep(d) {

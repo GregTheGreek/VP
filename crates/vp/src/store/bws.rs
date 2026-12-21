@@ -12,6 +12,15 @@ fn project() -> Option<String> {
     crate::store::setting("VP_BWS_PROJECT")
 }
 
+fn tokens_project() -> Res<String> {
+    let main = connected()?;
+    match crate::store::setting("VP_BWS_TOKENS_PROJECT") {
+        None => Ok(main),
+        Some(p) if is_uuid(&p) => Ok(p),
+        Some(p) => Err(format!("VP_BWS_TOKENS_PROJECT is {p:?}, not a project ID")),
+    }
+}
+
 fn connected() -> Res<String> {
     if crate::store::setting("BWS_ACCESS_TOKEN").is_none() {
         return Err(
@@ -121,7 +130,7 @@ impl Store for Bitwarden {
         let project = match container {
             Some(p) if is_uuid(p) => p.to_string(),
             Some(p) => return Err(format!("{p:?} is not a Bitwarden project ID")),
-            None => connected().map_err(|e| format!("vp keeps OAuth tokens in Bitwarden: {e}; its machine account needs write access"))?,
+            None => tokens_project().map_err(|e| format!("vp keeps OAuth tokens in Bitwarden: {e}; its machine account needs write access"))?,
         };
         let key = format!("{OWNED}-{conn}");
         let out = bws(&[
@@ -149,6 +158,17 @@ impl Store for Bitwarden {
     ) -> Res<()> {
         let (id, _) = split(item)?;
         bws(&["secret", "edit", id, "--value", &value(fields)]).map(drop)
+    }
+    fn owned_elsewhere(&self, item: &str) -> bool {
+        let (Ok((id, _)), Ok(want)) = (split(item), tokens_project()) else {
+            return false;
+        };
+        let project = bws(&["secret", "get", id]).and_then(|out| parse(&out));
+        project.is_ok_and(|p| {
+            p.get("projectId")
+                .and_then(Json::str)
+                .is_some_and(|p| !p.eq_ignore_ascii_case(&want))
+        })
     }
     fn delete_owned(&self, item: &str) -> Res<()> {
         let (id, _) = split(item)?;

@@ -155,6 +155,35 @@ pub fn connect(ctx: &Ctx, args: &[&str]) -> Res<()> {
             }
             Ok(())
         }
+        ["move"] => {
+            let to = store::active(ctx);
+            let place = to
+                .configured()
+                .ok_or(format!("{} is not connected on this broker", to.name()))?;
+            let names = pending_moves(ctx, to)?;
+            if names.is_empty() {
+                println!("every connection's tokens are already where new sign-ins go");
+                return Ok(());
+            }
+            move_to(ctx, to)?;
+            ctx.apply(true).map_err(|e| format!("{e}\nThe old store items are kept until a reload succeeds: run `vp connect move` again then, and it deletes them."))?;
+            collect_old(ctx)?;
+            for c in conns(ctx)?.iter().filter(|c| names.contains(&c.name)) {
+                if let Some((s, item)) = c.item() {
+                    println!(
+                        "connection {}: its tokens moved to {}",
+                        c.name,
+                        s.describe_owned(item)
+                    );
+                }
+            }
+            println!(
+                "moved {} connection(s) into {} ({place})",
+                names.len(),
+                to.name()
+            );
+            Ok(())
+        }
         ["refresh", name] => {
             let mut all = conns(ctx)?;
             let c = all
@@ -2145,6 +2174,10 @@ pub fn resource_host(ctx: &Ctx, secret: &str) -> Res<Option<String>> {
         .map(|c| host_of(&c.resource).to_ascii_lowercase()))
 }
 
+pub fn handles(ctx: &Ctx) -> Res<Vec<String>> {
+    Ok(conns(ctx)?.into_iter().map(|c| c.store).collect())
+}
+
 pub fn owned_secrets(ctx: &Ctx) -> Res<Vec<String>> {
     Ok(conns(ctx)?.into_iter().map(|c| c.name).collect())
 }
@@ -2159,12 +2192,15 @@ fn no_secret_in(to: &dyn Store) -> Res<()> {
 pub fn pending_moves(ctx: &Ctx, to: &dyn Store) -> Res<Vec<String>> {
     let mut out = vec![];
     for c in conns(ctx)? {
-        if !c.auth.is_empty() && c.item().is_some_and(|(s, i)| !store::settled(s, i, to)) {
+        if !c.auth.is_empty()
+            && c.item()
+                .is_some_and(|(s, i)| !store::owned_settled(s, i, to))
+        {
             no_secret_in(to)
                 .map_err(|e| format!("connection {} has a client secret: {e}", c.name))?;
         }
         match c.item() {
-            Some((s, i)) if store::settled(s, i, to) => {}
+            Some((s, i)) if store::owned_settled(s, i, to) => {}
             Some((s, _)) if pending_path(ctx, &c.name).exists() => {
                 return Err(format!(
                     "connection {}: renewed tokens still wait on the broker's disk for {}; try again once vp serve saved them",
@@ -2214,7 +2250,7 @@ fn copy_all(ctx: &Ctx, to: &dyn Store, all: &mut [Conn], created: &mut Vec<Strin
         let Some((from, item)) = c.item().map(|(s, i)| (s, i.to_string())) else {
             continue;
         };
-        if store::settled(from, &item, to) {
+        if store::owned_settled(from, &item, to) {
             continue;
         }
         let access = read_owned(from, &item, "credential")?;

@@ -77,7 +77,7 @@ EOF
 case "$*" in
 "vault list --format json")
   called list
-  jq -n --arg v "$vault" '[{id: "v1", name: $v}]'
+  jq -n --arg vs "$vaults" '[$vs | split(" ")[] | select(. != "") | {id: ., name: .}]'
   ;;
 "item list --vault "*" --format json")
   in_vault "$4"; called list

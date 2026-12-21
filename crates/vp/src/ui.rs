@@ -257,7 +257,9 @@ fn handle(
         ("POST", "/api/machine/code") => code_from(ctx, &String::from_utf8_lossy(&body), listen),
         ("GET", "/api/setup") => answer(crate::setup::state(ctx, listen)),
         ("POST", "/api/store/switch") => store_switch(&String::from_utf8_lossy(&body)),
+        ("POST", "/api/oauth/move") => run_vp(&["connect", "move"]),
         ("POST", "/api/setup/store") => answer(crate::setup::save_store(ctx, &String::from_utf8_lossy(&body))),
+        ("POST", "/api/setup/tokens") => answer(crate::setup::save_tokens(ctx, &String::from_utf8_lossy(&body))),
         ("POST", "/api/setup/network") => answer(crate::setup::network_seen(ctx)),
         ("POST", "/api/setup/machine") => answer(crate::setup::machine(ctx, &String::from_utf8_lossy(&body), listen)),
         ("POST", "/api/restart") => restart(ctx, if via == "tailnet" { owner } else { "the owner token" }).unwrap_or_else(|e| err(500, &e)),
@@ -940,8 +942,12 @@ fn store_switch(body: &str) -> Resp {
     if field("dry_run") == "1" {
         args.push("--dry-run");
     }
+    run_vp(&args)
+}
+
+fn run_vp(args: &[&str]) -> Resp {
     let out = match std::env::current_exe()
-        .and_then(|exe| std::process::Command::new(exe).args(&args).output())
+        .and_then(|exe| std::process::Command::new(exe).args(args).output())
     {
         Ok(out) => out,
         Err(e) => return err(500, &e.to_string()),

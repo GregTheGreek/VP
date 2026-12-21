@@ -18,6 +18,10 @@ fn vault() -> Option<String> {
         .or_else(|| crate::store::setting("VP_OP_VAULT"))
 }
 
+fn tokens_vault() -> Option<String> {
+    crate::store::setting("VP_OP_TOKENS_VAULT").or_else(vault)
+}
+
 pub fn move_to_vault(new: &str) -> Res<bool> {
     if new.is_empty() || new.contains('/') || new.contains(char::is_control) {
         return Err(format!("invalid vault {new:?}: name it without '/'"));
@@ -81,6 +85,10 @@ impl Store for OnePassword {
         let place = vault_of(reference)?;
         (!vault().is_some_and(|v| v.eq_ignore_ascii_case(place))).then_some(place)
     }
+    fn owned_elsewhere(&self, item: &str) -> bool {
+        vault_of(item)
+            .is_some_and(|place| !tokens_vault().is_some_and(|v| v.eq_ignore_ascii_case(place)))
+    }
     fn list_place(&self, place: &str) -> Res<Vec<(String, String)>> {
         references(place)
     }
@@ -110,7 +118,7 @@ impl Store for OnePassword {
     ) -> Res<String> {
         let vault = match container {
             Some(v) => v.to_string(),
-            None => vault().ok_or("vp keeps OAuth tokens in 1Password: set OP_SERVICE_ACCOUNT_TOKEN to a service account that can write VP_OP_VAULT (or pass --vault)")?,
+            None => tokens_vault().ok_or("vp keeps OAuth tokens in 1Password: set OP_SERVICE_ACCOUNT_TOKEN to a service account that can write VP_OP_TOKENS_VAULT, else VP_OP_VAULT (or pass --vault)")?,
         };
         if vault.contains('/') {
             return Err(format!("invalid vault {vault:?}: name it without '/'"));

@@ -134,28 +134,39 @@ fn collect(ctx: &Ctx) -> (String, BTreeMap<String, (String, bool)>) {
         js(&error)
     );
 
-    static STORES: std::sync::Mutex<Vec<(&'static str, std::time::Instant, String, String)>> =
-        std::sync::Mutex::new(vec![]);
+    type Checked = (&'static str, std::time::Instant, String, String, usize);
+    static STORES: std::sync::Mutex<Vec<Checked>> = std::sync::Mutex::new(vec![]);
     let active = crate::store::active(ctx).scheme();
+    let handles = crate::oauth::handles(ctx).unwrap_or_default().join(" ");
     let mut stores = vec![];
     let mut op = r#"{"connected":false,"vault":"","error":""}"#.to_string();
     for st in crate::store::configured() {
         let label = st.configured().unwrap_or_default();
+        let tokens = crate::store::tokens_setting(st.scheme())
+            .and_then(crate::store::setting)
+            .unwrap_or_default();
+        let key = format!("{label}\t{tokens}\t{}\t{handles}", st.scheme() == active);
         let mut cache = STORES.lock().unwrap_or_else(|e| e.into_inner());
         let ttl = interval().unwrap_or(Duration::from_secs(60));
-        cache.retain(|(s, t, l, _)| !(*s == st.scheme() && (t.elapsed() >= ttl || *l != label)));
+        cache.retain(|(s, t, l, ..)| !(*s == st.scheme() && (t.elapsed() >= ttl || *l != key)));
         if !cache.iter().any(|(s, ..)| *s == st.scheme()) {
+            let unmoved = if st.scheme() == active {
+                crate::oauth::pending_moves(ctx, st).map_or(0, |m| m.len())
+            } else {
+                0
+            };
             cache.push((
                 st.scheme(),
                 std::time::Instant::now(),
-                label.clone(),
+                key,
                 st.check().err().unwrap_or_default(),
+                unmoved,
             ));
         }
-        let e = cache
+        let (e, unmoved) = cache
             .iter()
             .find(|(s, ..)| *s == st.scheme())
-            .map(|c| c.3.clone())
+            .map(|c| (c.3.clone(), c.4))
             .unwrap_or_default();
         checks.insert(
             format!("store:{}", st.scheme()),
@@ -170,12 +181,13 @@ fn collect(ctx: &Ctx) -> (String, BTreeMap<String, (String, bool)>) {
             );
         }
         stores.push(format!(
-            "{{\"scheme\":{},\"name\":{},\"label\":{},\"active\":{},\"error\":{}}}",
+            "{{\"scheme\":{},\"name\":{},\"label\":{},\"active\":{},\"error\":{},\"tokens\":{},\"unmoved\":{unmoved}}}",
             js(st.scheme()),
             js(st.name()),
             js(&label),
             st.scheme() == active,
-            js(&e)
+            js(&e),
+            js(&tokens)
         ));
     }
 

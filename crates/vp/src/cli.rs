@@ -47,6 +47,7 @@ pub(crate) const USAGE: &str = "usage:
   vp connect oauth2 --receive URL [--listen ADDR] [--timeout SECONDS] [--tailnet]
                               on your computer: forward the OAuth callback to the broker's owner page
   vp connect list
+  vp connect move              move every connection's tokens to where new sign-ins save them
   vp grant <secret>... --machine NAME [--host HOST] [--var ENV_VAR] [--method M]...
            [--path GLOB]... [--header NAME] [--ttl 30s|15m|4h|2d] [--placeholder VALUE]
            [--rate N/min] [--max-requests N]
@@ -186,9 +187,9 @@ pub(crate) fn run(args: &[String]) -> Res<()> {
         | ["group", ..]
         | ["revoke", ..]
         | ["prune", ..] => Some(ctx.lock()?),
-        ["connect", "refresh" | "rm", ..] | ["allow", ..] | ["store", "use" | "switch", ..] => {
-            Some(ctx.lock()?)
-        }
+        ["connect", "refresh" | "rm" | "move", ..]
+        | ["allow", ..]
+        | ["store", "use" | "switch", ..] => Some(ctx.lock()?),
         ["apply", ..] if std::env::var_os("VP_NO_RELOAD").is_none() => Some(ctx.lock()?),
         _ => None,
     };

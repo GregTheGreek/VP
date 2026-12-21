@@ -146,6 +146,13 @@ check "setup: an installer-set store can't be changed from the page" "409" \
   "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ui_tok" --data-urlencode store=vault --data-urlencode "VAULT_ADDR=$VAULT_ADDR" --data-urlencode VAULT_TOKEN=x --data-urlencode VP_VAULT_MOUNT=secret $ui/api/setup/store)"
 check "setup: connecting Bitwarden with its optional server URL left empty, as the page sends it, connects" "bws" \
   "$(wapi --data-urlencode store=bws --data-urlencode BWS_ACCESS_TOKEN=0.fake-bws-machine-account --data-urlencode VP_BWS_PROJECT=5f1c0a8e-1d2b-4c3d-8e4f-5a6b7c8d9e0f --data-urlencode BWS_SERVER_URL= $wui/api/setup/store | jq -r .store)"
+check "setup: the page offers the token's Bitwarden projects for sign-in tokens" "VP_BWS_TOKENS_PROJECT fixture-mock,other-team" \
+  "$(wapi $wui/api/setup | jq -r '.stores[] | select(.scheme == "bws") | "\(.tokens.key) \([.tokens.places[].label] | join(","))"')"
+check "setup: a tokens project the token can't reach is refused, and nothing is saved" "400 0" \
+  "$(wcode --data-urlencode store=bws --data-urlencode value=11111111-1d2b-4c3d-8e4f-5a6b7c8d9e0f $wui/api/setup/tokens) $(grep -c '^VP_BWS_TOKENS_PROJECT=' "$wz/.state/setup/stores.env")"
+check "setup: sign-in tokens can go to another project, and the keys' project stays" \
+  "VP_BWS_TOKENS_PROJECT=77777777-1d2b-4c3d-8e4f-5a6b7c8d9e0f VP_BWS_PROJECT=5f1c0a8e-1d2b-4c3d-8e4f-5a6b7c8d9e0f" \
+  "$(wapi --data-urlencode store=bws --data-urlencode value=77777777-1d2b-4c3d-8e4f-5a6b7c8d9e0f $wui/api/setup/tokens >/dev/null; grep -h -e '^VP_BWS_TOKENS_PROJECT=' -e '^VP_BWS_PROJECT=' "$wz/.state/setup/stores.env" | sort -r | paste -sd' ')"
 check "setup: no store token in the broker's log, the proxy log, the page or its answers" "0" \
   "$({ cat "$wz/serve.log" "$wz/.state"/*.log 2>/dev/null; wapi $wui/api/setup; wapi $wui/api/state; wapi $wui/api/op; curl -s $wui/setup $wui/setup.js; } | grep -cF -e "$VAULT_TOKEN")"
 (cd "$wz" && "${wz_env[@]}" "$wz_vp" backup init >"$wz/bk.key" 2>/dev/null && "${wz_env[@]}" "$wz_vp" backup "$wz/bk.cms" 2>/dev/null)

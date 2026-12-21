@@ -80,6 +80,9 @@ pub trait Store: Sync {
     ) -> Res<()> {
         Err(format!("vp can't write to {}", self.name()))
     }
+    fn owned_elsewhere(&self, item: &str) -> bool {
+        self.elsewhere(item).is_some()
+    }
     fn delete_owned(&self, _item: &str) -> Res<()> {
         Err(format!("vp can't write to {}", self.name()))
     }
@@ -145,6 +148,18 @@ pub fn place_setting(scheme: &str) -> Option<&'static str> {
     }
 }
 
+const TOKENS_SETTINGS: &[(&str, &str)] = &[
+    ("op", "VP_OP_TOKENS_VAULT"),
+    ("bws", "VP_BWS_TOKENS_PROJECT"),
+];
+
+pub fn tokens_setting(scheme: &str) -> Option<&'static str> {
+    TOKENS_SETTINGS
+        .iter()
+        .find(|(s, _)| *s == scheme)
+        .map(|(_, k)| *k)
+}
+
 pub fn places_cli(scheme: &str) -> Res<()> {
     let st = by_scheme(scheme).ok_or(format!("unknown store {scheme}"))?;
     for (value, label) in st.places()? {
@@ -158,7 +173,10 @@ pub fn settings_file() -> std::path::PathBuf {
 }
 
 pub fn saved_settings() -> Vec<(String, String)> {
-    let known = |k: &str| SETTINGS.iter().any(|(_, keys)| keys.contains(&k));
+    let known = |k: &str| {
+        SETTINGS.iter().any(|(_, keys)| keys.contains(&k))
+            || TOKENS_SETTINGS.iter().any(|(_, t)| *t == k)
+    };
     std::fs::read_to_string(settings_file())
         .unwrap_or_default()
         .lines()
@@ -236,6 +254,10 @@ pub fn source(store: &dyn Store, reference: &str) -> String {
 
 pub fn settled(st: &dyn Store, reference: &str, to: &dyn Store) -> bool {
     st.scheme() == to.scheme() && to.elsewhere(reference).is_none()
+}
+
+pub fn owned_settled(st: &dyn Store, item: &str, to: &dyn Store) -> bool {
+    st.scheme() == to.scheme() && !to.owned_elsewhere(item)
 }
 
 pub fn save_setting(key: &str, value: &str) -> Res<()> {

@@ -86,9 +86,28 @@ if [[ ! $real_bws ]]; then
     "$(tail -n +$((n + 1)) .state/vp.log | grep 'gh-bws: saved the pending renewal' >/dev/null && echo saved), $([[ -e .state/oauth-pending/gh-bws ]] && echo 'file left' || echo 'file gone')"
   check "bws oauth outage: the saved refresh token is the live one" "refreshed" "$($vp connect refresh gh-bws 2>&1 | grep -o refreshed)"
 fi
+if [[ ! $real_bws ]]; then
+  bws_other=77777777-1d2b-4c3d-8e4f-5a6b7c8d9e0f old=$item active_store=$(cat .state/store 2>/dev/null)
+  $vp store use bws >/dev/null
+  out=$(VP_BWS_TOKENS_PROJECT=$bws_other $vp connect move 2>&1)
+  item=$(awk -F'\t' '$1 == "gh-bws" {print $5}' .state/oauth.tsv); item=${item#bws:}
+  check "bws tokens project: vp connect move puts the tokens in it and deletes the old secret" "$bws_other 1" \
+    "$(${VP_BWS} secret get "$item" | jq -r .projectId) $(${VP_BWS} secret get "$old" 2>&1 | grep -c 'Resource not found')"
+  check "bws tokens project: the connection renews there" "refreshed" "$(VP_BWS_TOKENS_PROJECT=$bws_other $vp connect refresh gh-bws 2>&1 | grep -o refreshed)"
+  check "bws tokens project: the proxy swaps the token read from it" "Bearer $(bwsget "$item" | jq -r .credential)" "$(call GET https://httpbin.org/anything/bwsoauth/u "$ph")"
+  check "bws tokens project: run again, nothing moves" "1" "$(VP_BWS_TOKENS_PROJECT=$bws_other $vp connect move 2>&1 | grep -c 'already where new sign-ins go')"
+  if [[ $active_store ]]; then echo "$active_store" >.state/store; else rm -f .state/store; fi
+fi
 check "bws oauth: still no OAuth token on the broker's disk" "0" "$(tokens_on_disk)"
 $vp revoke "$ph" >/dev/null
 $vp connect rm gh-bws >/dev/null
 check "bws oauth: vp connect rm deletes the Bitwarden secret" "1" "$(${VP_BWS:-bws} secret get "$item" 2>&1 | grep -c 'Resource not found')"
+if [[ ! $real_bws ]]; then
+  VP_BWS_TOKENS_PROJECT=$bws_other VP_GITHUB_URL=http://127.0.0.1:18778 VP_GITHUB_API_URL=http://127.0.0.1:18778 \
+    $vp connect github gh-bws2 --client-id Iv1.mock --store bws >/dev/null 2>&1
+  item=$(awk -F'\t' '$1 == "gh-bws2" {print $5}' .state/oauth.tsv); item=${item#bws:}
+  check "bws tokens project: a new sign-in saves its tokens there" "$bws_other" "$(${VP_BWS} secret get "$item" | jq -r .projectId)"
+  $vp connect rm gh-bws2 >/dev/null
+fi
 kill $mock
 [[ $real_bws ]] || unset BWS_ACCESS_TOKEN VP_BWS VP_BWS_PROJECT

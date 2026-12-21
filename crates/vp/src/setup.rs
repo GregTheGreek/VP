@@ -163,16 +163,82 @@ fn stores() -> String {
                 })
                 .collect();
             Some(format!(
-                "{{\"scheme\":\"{scheme}\",\"name\":{},\"connected\":{},\"installer\":{},\"saved\":{},\"fields\":[{}]}}",
+                "{{\"scheme\":\"{scheme}\",\"name\":{},\"connected\":{},\"installer\":{},\"saved\":{},\"fields\":[{}],\"tokens\":{}}}",
                 js(st.name()),
                 st.configured().is_some(),
                 keys.iter().any(|k| std::env::var_os(k).is_some()),
                 saved.iter().any(|(k, _)| keys.contains(&k.as_str())),
-                fields.join(",")
+                fields.join(","),
+                tokens_place(st)
             ))
         })
         .collect();
     format!("[{}]", rows.join(","))
+}
+
+fn tokens_place(st: &dyn store::Store) -> String {
+    let (Some(key), Some(_)) = (store::tokens_setting(st.scheme()), st.configured()) else {
+        return "null".into();
+    };
+    let places: Vec<String> = st
+        .places()
+        .unwrap_or_default()
+        .iter()
+        .map(|(v, l)| format!("{{\"value\":{},\"label\":{}}}", js(v), js(l)))
+        .collect();
+    format!(
+        "{{\"key\":\"{key}\",\"value\":{},\"installer\":{},\"places\":[{}]}}",
+        js(&store::setting(key).unwrap_or_default()),
+        std::env::var_os(key).is_some(),
+        places.join(",")
+    )
+}
+
+pub fn save_tokens(ctx: &Ctx, body: &str) -> Answer {
+    let f = form(body);
+    let st = store::by_scheme(&field(&f, "store"))
+        .filter(|st| store::tokens_setting(st.scheme()).is_some())
+        .ok_or((400, "pick op or bws".to_string()))?;
+    let key = store::tokens_setting(st.scheme()).expect("filtered");
+    if st.configured().is_none() {
+        return Err((400, format!("connect {} first", st.name())));
+    }
+    if std::env::var_os(key).is_some() {
+        return Err((
+            409,
+            format!("{key} is set in /etc/vp/broker.env; change it there and restart the broker"),
+        ));
+    }
+    let value = field(&f, "value");
+    if !value.is_empty() {
+        let places = st.places().map_err(|e| (400, e))?;
+        if !places.iter().any(|(v, _)| *v == value) {
+            return Err((
+                400,
+                format!(
+                    "{}'s token can't reach the {} {value:?}",
+                    st.name(),
+                    place_noun(st.scheme())
+                ),
+            ));
+        }
+    }
+    let _lock = ctx.lock().map_err(|e| (500, e))?;
+    store::save_setting(key, &value).map_err(|e| (500, e))?;
+    eprintln!(
+        "vp serve: owner page: {} saves OAuth tokens in {}",
+        st.name(),
+        if value.is_empty() {
+            "the secrets place"
+        } else {
+            &value
+        }
+    );
+    Ok(format!(
+        "{{\"store\":\"{}\",\"value\":{}}}",
+        st.scheme(),
+        js(&value)
+    ))
 }
 
 pub fn state(ctx: &Ctx, listen: Option<&str>) -> Answer {

@@ -90,6 +90,22 @@ check "store switch: renews from 1Password again" "refreshed" "$($vp connect ref
   out=$(env -u VP_OP_VAULT $vp store switch op --vault fixture-mock 2>&1)
   check "store switch --vault: back to the first vault" "switched op:op://fixture-mock/OpenAI/credential fixture-mock" \
     "$(grep -o '^switched' <<<"$out") $($vp secret list | awk -F'\t' '$1 == "sw-openai" {print $2}') $(op_vault_items)"
+  page_state() { curl -s -H "Authorization: Bearer $(cat .state/ui-token)" http://127.0.0.1:9095/api/state | jq -r '.health.stores[] | select(.scheme == "op") | "\(.tokens) \(.unmoved)"'; }
+  printf 'VP_OP_TOKENS_VAULT=fixture-next\n' >>"$settings"
+  check "tokens vault: once set, the page counts the connection outside it" "fixture-next 1" "$(page_state)"
+  out=$(curl -s -H "Authorization: Bearer $(cat .state/ui-token)" -X POST http://127.0.0.1:9095/api/oauth/move)
+  check "tokens vault: the page moves the connection into it, the keys stay, the old item is deleted" \
+    "moved 1 connection(s) into 1Password (fixture-mock)|op://fixture-next/|fixture-next|op:op://fixture-mock/OpenAI/credential|fixture-next 0" \
+    "$(jq -r '.lines[-1]' <<<"$out")|$(sw_item | cut -c1-18)|$(op_vault_items)|$($vp secret list | awk -F'\t' '$1 == "sw-openai" {print $2}')|$(page_state)"
+  check "tokens vault: the connection renews there" "refreshed" "$(env -u VP_OP_VAULT $vp connect refresh gh-sw 2>&1 | grep -o refreshed)"
+  check "tokens vault: listings never offer it" "0" "$($vp store list op 2>/dev/null | grep -c fixture-next)"
+  out=$(env -u VP_OP_VAULT $vp store switch op --vault fixture-next 2>&1; env -u VP_OP_VAULT $vp store switch op --vault fixture-mock 2>&1)
+  check "tokens vault: moving the keys to another vault and back leaves the tokens where they are" \
+    "2 secret(s) and 0 connection(s) moved|2 secret(s) and 0 connection(s) moved|op://fixture-next/" \
+    "$(grep -o '[0-9]* secret(s) and [0-9]* connection(s) moved' <<<"$out" | paste -sd'|')|$(sw_item | cut -c1-18)"
+  sed -i '/^VP_OP_TOKENS_VAULT=/d' "$settings"
+  out=$(env -u VP_OP_VAULT $vp connect move 2>&1)
+  check "tokens vault: unset, vp connect move brings the connection back beside the keys" "op://fixture-mock/ fixture-mock" "$(sw_item | cut -c1-18) $(op_vault_items)"
   if [[ $kept_settings ]]; then printf '%s\n' "$kept_settings" >"$settings"; else rm -f "$settings"; fi
 }
 page_switch() { curl -s -H "Authorization: Bearer $(cat .state/ui-token)" --data-urlencode "store=$1" --data-urlencode "vault=$2" --data-urlencode "dry_run=$3" http://127.0.0.1:9095/api/store/switch; }
