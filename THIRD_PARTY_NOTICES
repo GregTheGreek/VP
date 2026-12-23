@@ -46,6 +46,7 @@ iron-proxy/patches of this repository, applied in order to tag v0.65.0:
   0024-release-refused-charges.patch
   0025-empty-body-no-chunking.patch
   0026-go-modules.patch
+  0027-inject-require_approval.patch
 
 ==============================================================================
 2. Go modules inside iron-proxy
