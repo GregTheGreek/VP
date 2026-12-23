@@ -707,6 +707,7 @@ Paths are matched segment by segment (iron-proxy patch 0013): `*`, `?` and `[...
 What each preset allows:
 
 - **openai**: bearer key. Inference and model listing; no files, fine-tuning, batches, vector stores or `/v1/organization` (admin keys, users, projects), and no DELETE.
+- **chatgpt**: bearer access token from a ChatGPT plan sign-in (`vp connect oauth2 NAME --preset chatgpt`, for Codex). Only the Codex backend (`/backend-api/codex` and below), GET and POST; none of ChatGPT's own conversations, account or settings endpoints, and no DELETE.
 - **anthropic**: `x-api-key`. Messages (with token counting and batches) and models; no Files, Skills or Admin API (`/v1/organizations`), and no DELETE. It also allows `GET /api/claude_code/settings` and `GET /api/claude_code/policy_limits`, which Claude Code reads with the key at every start; the rest of `/api` (telemetry, feature flags, event logging) stays refused.
 - **github**: `Authorization: Bearer` or `token`, from a personal access token or a `vp connect oauth2 --preset github` OAuth connection alike. Reads anything the token can; writes only issues, pull requests and their comments and reviews. No gists, repo settings, webhooks, deploy keys, collaborators, merges, deletes or GraphQL.
 - **stripe**: bearer (the official SDKs; `curl -u sk_...:` Basic auth works too). Reads anything; writes only what brings money in: customers, catalog, checkout, payment and setup intents, invoices, subscriptions. No refunds, payouts, transfers, Connect accounts, webhook endpoints or DELETE.

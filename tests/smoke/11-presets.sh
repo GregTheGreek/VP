@@ -5,7 +5,7 @@ seen() {
   k=$(jq -r '.error.message // .detail.message' <<<"$out" | sed -n 's/.*provided: \([^ *]*\).*/\1/p')
   case $k in ph_*) echo placeholder ;; sk-MOCK* | sk_test_*) echo real ;; *) echo "unrecognized '$k'" ;; esac
 }
-check "vp providers: the first five presets, then the library, AWS last" "openai anthropic github stripe gemini|aws" \
+check "vp providers: the first five presets, then the library, AWS last" "openai chatgpt anthropic github stripe|aws" \
   "$($vp providers | awk -F'\t' 'NR > 1 && NR < 7 {print $1}' | paste -sd' ')|$($vp providers | awk -F'\t' '$6 !~ /\(saved\)$/ {p = $1} END {print p}')"
 $vp machine add smoke-presets 127.0.0.9 >/dev/null
 line=$($vp grant mock-openai-key --machine smoke-presets --provider openai 2>/dev/null)

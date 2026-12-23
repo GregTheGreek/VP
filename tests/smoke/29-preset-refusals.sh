@@ -1,6 +1,7 @@
 preset_hosts() {
   cat <<'EOF'
 openai api.openai.com Authorization bearer
+chatgpt chatgpt.com Authorization bearer
 anthropic api.anthropic.com x-api-key raw
 github api.github.com Authorization bearer
 stripe api.stripe.com Authorization bearer
@@ -45,6 +46,12 @@ openai refuse POST /v1/fine_tuning/jobs
 openai refuse POST /v1/organization/admin_api_keys
 openai refuse DELETE /v1/models/ft:gpt-4o:x
 openai refuse POST /v1/batches
+chatgpt swap POST /backend-api/codex/responses
+chatgpt swap GET /backend-api/codex/models
+chatgpt refuse GET /backend-api/me
+chatgpt refuse POST /backend-api/conversation
+chatgpt refuse GET /backend-api/accounts/check
+chatgpt refuse DELETE /backend-api/codex/responses/r1
 anthropic swap POST /v1/messages
 anthropic swap GET /api/claude_code/settings
 anthropic refuse POST /v1/files
