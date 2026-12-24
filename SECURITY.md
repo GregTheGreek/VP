@@ -16,14 +16,15 @@ If a fix needs more than an upgrade, such as rotating a key at its provider, the
 
 ## The release keys
 
-The maintainer, Gregory Markou, signs every release by hand with one of two hardware keys (YubiKeys) that sign only when touched. No copy of a signing key exists outside them: not in GitHub, and not in a build job. Their fingerprints are:
+The maintainer, Gregory Markou, signs every release by hand with one of three hardware keys (YubiKeys) that sign only when touched. No copy of a signing key exists outside them: not in GitHub, and not in a build job. Their fingerprints are:
 
 ```
 SHA256:U/ovhcpZrWYPP+9+O2TFeO9RYH5Qpk/f5Ej4QNt8aUw
 SHA256:mitghzBcmuWvcb64lp+zSDOhm7qhYaJD/Cv0re8XISk
+SHA256:c7nyT1Ek0EeyEV1lC+YGFCp8np5sSd0JVs5QAI4PGCE
 ```
 
-One of them signs each release's **manifest**, which lists the SHA-256 of every released file. The install line carries the two public keys (`release_keys` in [install/get.sh](install/get.sh)) and installs only files that a manifest signed by one of them lists. A broker keeps the keys it was installed with (`/etc/vp/update/release.pub`) and accepts updates signed by one of them only.
+One of them signs each release's **manifest**, which lists the SHA-256 of every released file. The install line carries the three public keys (`release_keys` in [install/get.sh](install/get.sh)) and installs only files that a manifest signed by one of them lists. A broker keeps the keys it was installed with (`/etc/vp/update/release.pub`) and accepts updates signed by one of them only.
 
 To check a broker, run `ssh-keygen -lf /etc/vp/update/release.pub` on it and compare with the fingerprints above, after a first install and after running the install line again. If one differs, stop using that broker and report it.
 
@@ -43,7 +44,7 @@ cut -d' ' -f2-3 signers | ssh-keygen -lf -
 ssh-keygen -Y verify -f signers -I vp-release -n vp-release -s manifest.sig <manifest.text
 ```
 
-Compare the two fingerprints with the ones above. `Good "vp-release" signature` means a touched YubiKey signed that manifest. The commit the tag names must be the manifest's `commit` line. The release workflow built the files; the maintainer checks the installers against that commit before signing. The builds are reproducible, so `install/release.sh` on Linux at that commit gives the checksums in the release's `broker-builds.sha256` (for a darwin build that Apple signed, compare with `install/macho-unsigned.py`; see [release/README.md](release/README.md)).
+Compare the fingerprints with the ones above. `Good "vp-release" signature` means a touched YubiKey signed that manifest. The commit the tag names must be the manifest's `commit` line. The release workflow built the files; the maintainer checks the installers against that commit before signing. The builds are reproducible, so `install/release.sh` on Linux at that commit gives the checksums in the release's `broker-builds.sha256` (for a darwin build that Apple signed, compare with `install/macho-unsigned.py`; see [release/README.md](release/README.md)).
 
 ## What VP protects, and what it doesn't
 
