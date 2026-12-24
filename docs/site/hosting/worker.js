@@ -1,13 +1,15 @@
+const releasedVersion = /^\/v\d+\.\d+\.\d+(?:\/|$)/
+
 export default {
   async fetch(request, env) {
     const headers = new Headers({
       'Cache-Control': 'private, no-store, no-transform',
-      'X-Robots-Tag': 'noindex, nofollow, noarchive',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Strict-Transport-Security': 'max-age=31536000',
     })
     const url = new URL(request.url)
+    if (releasedVersion.test(url.pathname)) headers.set('X-Robots-Tag', 'noindex')
     if (url.hostname === 'vp-docs.gregthegreek.com') {
       url.hostname = 'docs.vp.gregthegreek.com'
       url.protocol = 'https:'
@@ -26,7 +28,12 @@ export default {
     }
     const assetRequest = new Request(request)
     assetRequest.headers.delete('Authorization')
-    const asset = await env.ASSETS.fetch(assetRequest)
+    let asset = await env.ASSETS.fetch(assetRequest)
+    const location = asset.headers.get('Location')
+    if (asset.status >= 300 && asset.status < 400 && location && new URL(location, url).pathname === `${url.pathname}/`) {
+      url.pathname += '/'
+      asset = await env.ASSETS.fetch(new Request(url, assetRequest))
+    }
     const response = new Response(asset.body, asset)
     for (const [name, value] of headers) response.headers.set(name, value)
     response.headers.delete('Set-Cookie')

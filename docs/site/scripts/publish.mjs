@@ -52,6 +52,7 @@ function source() {
   for (const page of manifest.pages) {
     requireThat(/^content\/[a-z-]+\.md$/.test(page.source), `Unapproved source path: ${page.source}`)
     requireThat(/^\/(?:[a-z-]+)?$/.test(page.route), `Invalid route: ${page.route}`)
+    requireThat(typeof page.description === 'string' && page.description.length >= 50 && page.description.length <= 160, `Description of 50 to 160 characters required: ${page.source}`)
     requireThat(!routes.has(page.route) && !selected.has(page.source), 'Duplicate page')
     const path = join(root, page.source)
     requireThat(!lstatSync(path).isSymbolicLink(), `Symlink forbidden: ${page.source}`)
@@ -104,7 +105,8 @@ function prepare(routes) {
   rmSync(join(root, 'dist'), { recursive: true, force: true })
   mkdirSync(join(staging, 'pages'), { recursive: true })
   copyFileSync(join(root, 'theme.css'), join(staging, 'pages', '_root.css'))
-  for (const [route, { value }] of routes) writeFileSync(join(staging, 'pages', `${route === '/' ? 'index' : route.slice(1)}.md`), `---\nshowAskAi: false\nshowFeedback: false\nrobots: noindex, nofollow\n---\n${value}`)
+  const robots = process.env.DOCS_BASE ? 'robots: noindex, follow\n' : ''
+  for (const [route, { value, page }] of routes) writeFileSync(join(staging, 'pages', `${route === '/' ? 'index' : route.slice(1)}.md`), `---\nshowAskAi: false\nshowFeedback: false\n${robots}${page.headTitle ? `title: ${JSON.stringify(page.headTitle)}\n` : ''}description: ${JSON.stringify(page.description)}\n---\n${value}`)
 }
 
 function output() {
@@ -123,7 +125,8 @@ function output() {
     emitted.add(name)
     bytes += data.length
   }
-  for (const name of allowed) requireThat(emitted.has(name), `Expected output missing: ${name}`)
+  const rootOnly = process.env.DOCS_BASE ? ['robots.txt', 'sitemap.xml'] : []
+  for (const name of allowed) requireThat(emitted.has(name) || rootOnly.includes(name), `Expected output missing: ${name}`)
   requireThat(bytes < 25_000_000, 'Static output exceeds 25 MB budget')
   console.log(`docs: ${emitted.size} output files scanned; ${(bytes / 1_000_000).toFixed(2)} MB; publication allowlist passed`)
 }

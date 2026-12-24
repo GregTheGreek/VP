@@ -2,7 +2,9 @@
 
 **One place for your secrets. Every agent, sandbox and CI job gets only the access you grant it.**
 
-[Website](https://vp.gregthegreek.com) · [Documentation](https://docs.vp.gregthegreek.com) · [Latest release](https://github.com/GregTheGreek/VP/releases/latest) · [Changelog](CHANGELOG.md)
+VP (vault proxy) is an open-source, self-hosted credential broker for AI coding agents such as Claude Code and Codex, and for sandboxes, scripts and CI. Your secrets stay in your password manager. Machines get placeholders, and the broker swaps in the real value only for the requests you grant.
+
+[Website](https://vp.gregthegreek.com) · [Documentation](https://docs.vp.gregthegreek.com) · [Compare approaches](https://docs.vp.gregthegreek.com/compare) · [Latest release](https://github.com/GregTheGreek/VP/releases/latest) · [Changelog](CHANGELOG.md)
 
 ## The problem
 
@@ -43,7 +45,7 @@ The [documentation site](https://docs.vp.gregthegreek.com) walks through install
 
 ## Know the boundary
 
-The broker reads real keys and decrypts proxied traffic. A grant permits every request within its rules; VP does not prevent misuse of allowed access or other data leaving. Passthrough grants expose real values. Read the [threat model and limits](docs/threat-model.md) before using real credentials. Claude.ai and ChatGPT subscription sign-ins don't go through VP.
+The broker reads real keys and decrypts proxied traffic. A grant permits every request within its rules; VP does not prevent misuse of allowed access or other data leaving. Passthrough grants expose real values. Read the [threat model and limits](docs/threat-model.md) before using real credentials. Your own Claude subscription works for Claude Code, and a ChatGPT plan for Codex.
 
 ## Repository map
 

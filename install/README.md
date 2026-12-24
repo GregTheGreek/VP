@@ -19,7 +19,7 @@ Each release also holds a signed Mac installer package, `vp-macos.pkg`: see [Sig
 Before you start:
 
 - **Never run agents on the broker.** Any program running on the broker can forge the tailnet sign-in header to the owner page on loopback and grant itself every secret. Agents belong on other machines (section 2).
-- **Use API keys, or a ChatGPT plan for Codex.** Claude.ai subscription sign-ins don't go through VP. A ChatGPT plan does, for Codex only: sign it in on the broker (see [Codex](#codex)). 1Password and Bitwarden Secrets Manager have real-service test coverage; see [store setup](#on-linux) for setup and limits. A 1Password secret is added as `vp secret add openai op:op://<vault>/<item>/<field>`.
+- **Use API keys or your own subscription.** A Claude subscription works for Claude Code through a token from `claude setup-token` (see [Claude Code](#claude-code)), and a ChatGPT plan works for Codex: sign it in on the broker (see [Codex](#codex)). 1Password and Bitwarden Secrets Manager have real-service test coverage; see [store setup](#on-linux) for setup and limits. A 1Password secret is added as `vp secret add openai op:op://<vault>/<item>/<field>`.
 
 ### On a Mac
 
@@ -251,7 +251,15 @@ vp grant anthropic --machine laptop-vm --provider anthropic
 vp run -- claude
 ```
 
-Claude Code reads the placeholder from `ANTHROPIC_API_KEY` and sends it as `x-api-key`. The first interactive start asks once whether to use this API key; say yes. `claude -p` uses it directly. Under `vp run` only `api.anthropic.com` is reachable, so Claude's telemetry and update checks fail; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns them off. Claude.ai subscription logins don't go through VP.
+Claude Code reads the placeholder from `ANTHROPIC_API_KEY` and sends it as `x-api-key`. The first interactive start asks once whether to use this API key; say yes. `claude -p` uses it directly. Under `vp run` only `api.anthropic.com` is reachable, so Claude's telemetry and update checks fail; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns them off.
+
+To use your Claude subscription instead of an API key, run `claude setup-token` on any computer with a browser, save the token it prints in your password manager, add it on the broker as a secret (`vp secret add claude-sub op:op://<vault>/<item>/<field>`) and grant it with the Anthropic preset's rules, Claude Code's header and its variable:
+
+```sh
+vp grant claude-sub --machine laptop --provider anthropic --header Authorization --var CLAUDE_CODE_OAUTH_TOKEN
+```
+
+Claude Code reads the placeholder from `CLAUDE_CODE_OAUTH_TOKEN` and sends it as `Authorization: Bearer`. The token lasts a year; run `claude setup-token` again and update the item before it ends.
 
 ### Codex
 

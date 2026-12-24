@@ -3,8 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>vp · self-hosted credential broker</title>
+<title>VP (vault proxy) · Credential broker for AI coding agents</title>
+<meta name="description" content="Open-source, self-hosted credential broker for AI coding agents, scripts and CI. Agents get placeholders; your broker adds the real API key only to granted requests.">
+<link rel="canonical" href="https://vp.gregthegreek.com/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="text/plain" href="/llms.txt" title="llms.txt">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VP (vault proxy)">
+<meta property="og:url" content="https://vp.gregthegreek.com/">
+<meta property="og:title" content="VP (vault proxy): give agents access, not your keys">
+<meta property="og:description" content="Open-source, self-hosted credential broker for AI coding agents, scripts and CI. Agents get placeholders; your broker adds the real API key only to granted requests.">
+<meta property="og:image" content="https://vp.gregthegreek.com/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="VP (vault proxy): give agents access, not your keys.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"WebSite","@id":"https://vp.gregthegreek.com/#website","url":"https://vp.gregthegreek.com/","name":"VP (vault proxy)","alternateName":["VP","vault proxy"]},
+{"@type":"SoftwareApplication","@id":"https://vp.gregthegreek.com/#software","name":"VP (vault proxy)","alternateName":["VP","vault proxy"],"description":"An open-source, self-hosted credential broker for AI coding agents, scripts and CI. Secrets stay in your password manager; machines get placeholders, and the broker swaps in the real value only for the hosts, methods and paths you grant.","applicationCategory":"DeveloperApplication","applicationSubCategory":"Credential broker","operatingSystem":"macOS, Linux","url":"https://vp.gregthegreek.com/","installUrl":"https://vp.gregthegreek.com/install","downloadUrl":"https://github.com/GregTheGreek/VP/releases/latest","softwareHelp":{"@type":"CreativeWork","url":"https://docs.vp.gregthegreek.com/"},"license":"https://www.apache.org/licenses/LICENSE-2.0","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Gregory Markou","url":"https://github.com/GregTheGreek"},"sameAs":["https://github.com/GregTheGreek/VP"]}
+]}
+</script>
 <style>
   @font-face { font-family: Archivo; src: url(/fonts/archivo.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
   @font-face { font-family: "DM Mono"; src: url(/fonts/dm-mono-400.woff2) format("woff2"); font-weight: 400; font-display: swap; }
@@ -173,16 +192,16 @@ main:has(> .landing) { max-width: 1280px; padding: 0; }
 <section class="hero" aria-labelledby="landing-title">
 <div class="hero-copy"><p class="eyebrow">Self-hosted credential broker</p>
 <h1 id="landing-title">Give agents access. <span>Not your keys.</span></h1>
-<p class="lead">Real APIs for coding agents, scripts and CI. Proxy grants give programs placeholders. Your broker adds the real key only to approved requests.</p>
+<p class="lead">VP (vault proxy) is an open-source credential broker you host for coding agents, scripts and CI. Your keys stay in your password manager. Programs get placeholders, and your broker adds the real key only to requests you granted.</p>
 <div class="ctas"><a class="primary" href="https://docs.vp.gregthegreek.com">Read the docs <span aria-hidden="true">↗</span></a><a class="secondary" href="https://github.com/GregTheGreek/VP">View on GitHub <span aria-hidden="true">↗</span></a></div></div>
-<figure class="flow-frame"><div class="flow" role="img" aria-label="Your agent sends a stub key to the vp broker. The broker swaps in the real key from your key source, 1Password, HashiCorp Vault or a file, and forwards the request to the API, which answers 200 OK. A second request outside the grant is blocked before it reaches the real key.">
+<figure class="flow-frame"><div class="flow" role="img" aria-label="Your agent sends a stub key to the vp broker. The broker swaps in the real key from your password manager, such as 1Password, HashiCorp Vault or Bitwarden, and forwards the request to the API, which answers 200 OK. A second request outside the grant is blocked before it reaches the real key.">
 <div class="connector down one" aria-hidden="true"></div><div class="connector down two" aria-hidden="true"></div><div class="connector across" aria-hidden="true"></div>
 <div class="card agent"><b>Your agent</b><span>placeholder only</span></div>
 <div class="pulse"></div>
 <div class="card broker"><b>vp.</b><span>your broker · real key</span></div>
 <div class="card api"><b>The API</b><span>api.anthropic.com</span></div>
 <p class="sources-label">Key source</p>
-<div class="sources"><div class="source"><i class="dot"></i>1Password<i class="ring"></i></div><div class="source"><i class="diamond"></i>HashiCorp Vault<i class="ring"></i></div><div class="source"><i class="square"></i>File or env<i class="ring"></i></div></div>
+<div class="sources"><div class="source"><i class="dot"></i>1Password<i class="ring"></i></div><div class="source"><i class="diamond"></i>HashiCorp Vault<i class="ring"></i></div><div class="source"><i class="square"></i>Bitwarden<i class="ring"></i></div></div>
 <div class="chip stub">stub key</div><div class="chip real">real key</div><div class="badge ok">200 OK</div><div class="badge blocked">outside grant · blocked</div>
 </div></figure>
 </section>
@@ -192,10 +211,12 @@ main:has(> .landing) { max-width: 1280px; padding: 0; }
 <section class="section split boundary" aria-labelledby="security-title"><div class="intro"><p class="eyebrow">Know the boundary</p><h2 id="security-title">Protect the key. Understand the access.</h2><p>vp controls credential use. It does not make every action an agent takes safe.</p><a class="more" href="https://docs.vp.gregthegreek.com/security">Read the trust and limits ↗</a></div>
 <ul class="limits"><li><span><strong>Proxy grants keep real keys off agent machines.</strong> Passthrough grants deliberately expose real values.</span></li><li><span><strong>Your broker is trusted.</strong> It reads credentials and decrypts proxied traffic, including request and response content.</span></li><li><span><strong>Allowed access can still be misused.</strong> vp does not prevent other data from leaving your agent machine.</span></li></ul></section>
 <section class="section split faq" aria-labelledby="faq-title"><div class="intro"><h2 id="faq-title">Before you connect.</h2><p>A few things worth knowing first.</p></div><div>
+<div class="qa"><h3>How do I give a coding agent API keys without exposing them?</h3><p>Keep the keys off the agent’s machine. With vp, each key stays in 1Password, Bitwarden Secrets Manager, HashiCorp Vault or AWS Secrets Manager. The agent’s machine gets a placeholder that works only from that machine, and your broker swaps in the real key for the hosts, methods and paths you granted. Revoke the grant and the placeholder stops working.</p></div>
+<div class="qa"><h3>How is vp different from an .env file or an LLM gateway?</h3><p>An .env file puts the real key on every machine that uses it. An LLM gateway covers model calls. vp covers any HTTP(S) request from programs that honor proxy settings, and the agent’s machine never holds the real key. <a href="https://docs.vp.gregthegreek.com/compare">Compare the approaches ↗</a></p></div>
 <div class="qa"><h3>Do I need a separate machine?</h3><p>Yes. Use an always-on Mac or Linux broker, separate from the machines running agents. Tailscale is recommended for connecting them, but is not required.</p></div>
-<div class="qa"><h3>Which tools can use vp?</h3><p>HTTP(S) tools that honor proxy settings, including Claude Code, Codex and curl. They need proxy configuration through vp. Claude.ai and ChatGPT subscription sign-ins do not go through vp.</p></div>
-<div class="qa"><h3>Is vp a hosted service?</h3><p>No. You run the credential broker on your own infrastructure. You need a key source and your own broker. vp is open source, so you can read every line it runs.</p></div>
-<div class="qa"><h3>What is vp built on?</h3><p>vp runs on <a href="https://github.com/ironsh/iron-proxy" target="_blank" rel="noopener">iron-proxy ↗</a>, an open-source proxy. Agent traffic goes through it on your broker, where the real key is added.</p></div>
+<div class="qa"><h3>Which tools can use vp?</h3><p>HTTP(S) tools that honor proxy settings, including Claude Code, Codex and curl. They need proxy configuration through vp. Claude Code can also use your Claude subscription, and Codex your ChatGPT plan.</p></div>
+<div class="qa"><h3>Is vp a hosted service?</h3><p>No. You run the credential broker on your own infrastructure. You need a key source and your own broker. vp is free and open source under the Apache 2.0 license, so you can read every line it runs.</p></div>
+<div class="qa"><h3>What is vp built on?</h3><p>vp runs on <a href="https://github.com/paradigmxyz/iron-proxy" target="_blank" rel="noopener">iron-proxy ↗</a>, an open-source proxy. Agent traffic goes through it on your broker, where the real key is added.</p></div>
 </div></section>
 <section class="signup" id="start" aria-labelledby="join-title"><p class="eyebrow">Open source</p><h2 id="join-title">Let your agents work. <span>Keep your keys.</span></h2><p class="lead">Install vp on your own infrastructure in a few minutes.</p><p class="requirements">Your broker. Your API key. A separate agent machine.</p>
 <div class="row"><a class="start" href="https://docs.vp.gregthegreek.com">Read the docs <span aria-hidden="true">↗</span></a><a class="start ghost" href="https://github.com/GregTheGreek/VP">View on GitHub <span aria-hidden="true">↗</span></a></div>

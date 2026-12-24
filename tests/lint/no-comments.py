@@ -351,7 +351,7 @@ def checker(path):
     if path.suffix in SKIPPED_SUFFIXES or path.name in SKIPPED_NAMES:
         return None
     suffix = path.suffix
-    table = {".rs": rust, ".go": go, ".c": go, ".js": js, ".mjs": js, ".ts": js, ".css": css, ".html": html, ".py": python,
+    table = {".rs": rust, ".go": go, ".c": go, ".js": js, ".mjs": js, ".ts": js, ".css": css, ".html": html, ".xml": html, ".py": python,
              ".sh": shell, ".yml": yaml, ".yaml": yaml, ".toml": hash_lines, ".env": hash_lines,
              ".schema": hash_lines, ".patch": patch, ".sha256": hash_lines, ".sql": sql}
     if path.name in {".gitignore"} or path.name.startswith("Dockerfile"):

@@ -14,9 +14,10 @@ const renderTypes = {
   '.css': /^text\/css(?:;|$)/,
   '.js': /^(?:application|text)\/javascript(?:;|$)/,
 }
-const protectedHeaders = response => {
+const releasedVersion = /^\/?v\d+\.\d+\.\d+(?:\/|$)/
+const protectedHeaders = (response, path = '/') => {
   assert.equal(response.headers.get('cache-control'), 'private, no-store, no-transform')
-  assert.match(response.headers.get('x-robots-tag'), /noindex/)
+  assert.equal(response.headers.get('x-robots-tag'), releasedVersion.test(path) ? 'noindex' : null, `Indexing: ${path}`)
   assert.equal(response.headers.get('www-authenticate'), null)
 }
 const queue = [...paths]
@@ -27,7 +28,7 @@ await Promise.all(Array.from({ length: 8 }, async () => {
     for (const headers of [{}, { Authorization: 'Basic d3Jvbmc6d3Jvbmc=' }]) {
       const response = await fetch(new URL(path, base), { headers })
       assert.equal(response.status, 200, `Public ${path}`)
-      protectedHeaders(response)
+      protectedHeaders(response, path)
       const renderType = renderTypes[extname(path)]
       if (renderType) assert.match(response.headers.get('content-type') ?? '', renderType, `Renderable ${path}`)
       const hash = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -42,10 +43,10 @@ for (const method of ['HEAD', 'OPTIONS', 'POST']) {
   protectedHeaders(response)
   await response.arrayBuffer()
 }
-for (const path of ['/', '/start', '/grants', '/integrations', '/security', '/help', '/not-a-page', '/assets/not-a-file.js']) {
-  const response = await fetch(new URL(path, base), { headers: { 'X-Forwarded-User': 'vp' } })
+for (const path of ['/', '/start', '/grants', '/integrations', '/security', '/compare', '/help', '/start/', '/not-a-page', '/assets/not-a-file.js']) {
+  const response = await fetch(new URL(path, base), { headers: { 'X-Forwarded-User': 'vp' }, redirect: 'manual' })
   assert.equal(response.status, path.includes('not-a-') ? 404 : 200, path)
-  protectedHeaders(response)
+  protectedHeaders(response, path)
   await response.arrayBuffer()
 }
 for (const [alias, target] of [['/next', '/'], ['/next/', '/'], ['/next/grants?from=old#limits', '/grants?from=old']]) {

@@ -1,0 +1,7 @@
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+Allow: /
+Disallow: /admin
+Disallow: /feedback
+
+Sitemap: https://vp.gregthegreek.com/sitemap.xml

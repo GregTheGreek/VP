@@ -1,0 +1,21 @@
+# VP (vault proxy)
+
+> VP is an open-source, self-hosted credential broker for AI coding agents, scripts and CI. Secrets stay in your password manager (1Password, Bitwarden Secrets Manager, HashiCorp Vault or OpenBao, or AWS Secrets Manager). Machines and agents get placeholders, and a broker you host swaps in the real value only for the hosts, methods and paths you grant. It is built on iron-proxy and licensed under Apache 2.0.
+
+Install it on an always-on Mac or Linux broker, not on the machine your agents run on: `curl -fsSL https://vp.gregthegreek.com/install | sh`
+
+## Docs
+
+- [Docs index for LLMs](https://docs.vp.gregthegreek.com/llms.txt): every docs page as Markdown
+- [Full docs in one file](https://docs.vp.gregthegreek.com/llms-full.txt)
+- [What is VP?](https://docs.vp.gregthegreek.com/index.md)
+- [Make your first request](https://docs.vp.gregthegreek.com/start.md)
+- [Compare the ways to give agents API keys](https://docs.vp.gregthegreek.com/compare.md)
+- [Trust and limits](https://docs.vp.gregthegreek.com/security.md)
+
+## Source
+
+- [GitHub repository](https://github.com/GregTheGreek/VP)
+- [Threat model](https://github.com/GregTheGreek/VP/blob/main/docs/threat-model.md)
+- [Detailed comparison with Executor and Tailscale Aperture](https://github.com/GregTheGreek/VP/blob/main/docs/comparison.md)
+- [Changelog](https://github.com/GregTheGreek/VP/blob/main/CHANGELOG.md)

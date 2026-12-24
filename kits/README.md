@@ -22,7 +22,9 @@ vp setup claude && CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 vp up -- claude
 
 `vp setup claude` writes VP's instructions into the project's `CLAUDE.md` and `~/.claude/CLAUDE.md`, says which keys are granted, and prints the start command. Under `vp up`, Claude Code and every command it runs get placeholders from VP's env file; the machine token stays in `vp up`'s relay. A revoke during a session makes the next model call fail: the proxy answers 403 with `credential_revoked`, and Claude Code prints that refusal's message ("Credential ANTHROPIC_API_KEY … was revoked …"). The audit has the code.
 
-Limits: Claude.ai subscription logins don't go through VP. Claude Code's settings and policy calls to `api.anthropic.com/api/claude_code/*` are outside the `anthropic` preset and are refused; with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` it carries on.
+To use your Claude subscription instead of an API key, grant a `claude setup-token` token with `--provider anthropic --header Authorization --var CLAUDE_CODE_OAUTH_TOKEN` ([install/README.md](../install/README.md#claude-code)).
+
+Limits: Claude Code's settings and policy calls to `api.anthropic.com/api/claude_code/*` are outside the `anthropic` preset and are refused; with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` it carries on.
 
 ## Codex
 

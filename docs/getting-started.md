@@ -6,7 +6,7 @@ Install VP, finish its setup page, pair one machine and make one request with th
 
 - **Broker:** an always-on Mac (macOS 11+) or Linux server with systemd (x86_64/aarch64); [keep agents off it](../install/README.md#agents-on-the-same-machine-as-the-broker).
 - **Agent machine:** a different computer with Claude Code already installed.
-- **API key:** an Anthropic key, not a Claude.ai subscription login, saved in a password manager: 1Password, Bitwarden Secrets Manager, HashiCorp Vault or OpenBao, or AWS Secrets Manager. VP hands out keys only from one of these.
+- **API key:** an Anthropic key, or a Claude Code token from `claude setup-token` to use your Claude subscription ([Claude Code](../install/README.md#claude-code)), saved in a password manager: 1Password, Bitwarden Secrets Manager, HashiCorp Vault or OpenBao, or AWS Secrets Manager. VP hands out keys only from one of these.
 - **Recommended:** [Tailscale](https://tailscale.com) signed in on both computers.
 
 Enter secrets only at hidden prompts in your own terminal, never in agent chat.

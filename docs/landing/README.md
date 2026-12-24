@@ -1,6 +1,6 @@
 # VP website
 
-The landing page at [vp.gregthegreek.com](https://vp.gregthegreek.com), served by the `vp-landing` Cloudflare Worker (`worker.js`). It's one static page, `public/index.html`, with its fonts in `public/fonts/`. The Worker also answers three routes:
+The landing page at [vp.gregthegreek.com](https://vp.gregthegreek.com), served by the `vp-landing` Cloudflare Worker (`worker.js`). It's one static page, `public/index.html`, with its fonts in `public/fonts/`. Beside it are the files search engines and AI assistants read: `robots.txt` (every crawler allowed, `/admin` and `/feedback` excluded, content signals that allow search, AI answers and AI training), `sitemap.xml`, `llms.txt` (a short summary pointing to the docs' own `llms.txt`), `favicon.svg` and `og.png`, the 1200×630 preview image that links to the site and the docs show. The page's head carries its description, canonical URL, Open Graph tags and schema.org `SoftwareApplication` data; keep them true to the page when its copy changes. The Worker also answers three routes:
 
 - `/install` redirects (`302`) to [`install/get.sh`](../../install/get.sh) on `main`, so `curl -fsSL https://vp.gregthegreek.com/install | sh` installs the newest release.
 - `POST /feedback` takes a problem report from anyone, such as a coding agent, without an account or key.

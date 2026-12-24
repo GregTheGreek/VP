@@ -13,7 +13,7 @@ npm run build
 npm run preview
 ```
 
-`npm run dev` starts the development server instead. The static deliverable is **only `dist/public/`**, never `dist/`, which also contains server and build internals. The build copies Vocs's generated page Markdown to canonical `.md` URLs so a static-only host can serve the agent downloads without server middleware. `llms.txt` and `llms-full.txt` come from the same approved pages.
+`npm run dev` starts the development server instead. The static deliverable is **only `dist/public/`**, never `dist/`, which also contains server and build internals. The build copies Vocs's generated page Markdown to canonical `.md` URLs so a static-only host can serve the agent downloads without server middleware. `llms.txt` and `llms-full.txt` come from the same approved pages. The root build also writes `sitemap.xml`, dated by each source page's last commit, and a `robots.txt` that allows every crawler and points to it; release builds write neither.
 
 ## Styling
 
@@ -32,7 +32,7 @@ npm run build
 npm exec cf -- deploy --prebuilt --mode production --dry-run
 ```
 
-The asset directory is copied from `dist/public/` only. `runWorkerFirst: true` applies the same response headers to every page, asset, Markdown download, search payload and LLM index. HTTP redirects to HTTPS. Responses still prohibit caching, indexing and intermediary transformations; `noindex` is not access control. `no-transform` prevents Cloudflare injecting JavaScript Detections into the reviewed HTML, keeping live file bytes verifiable without changing zone-wide bot protection. The Worker strips `Authorization` before forwarding to assets.
+The asset directory is copied from `dist/public/` only. `runWorkerFirst: true` applies the same response headers to every page, asset, Markdown download, search payload and LLM index. HTTP redirects to HTTPS. Responses prohibit caching and intermediary transformations. The latest docs at the root are open to search engines and AI assistants; every `/vX.Y.Z/` copy answers with `X-Robots-Tag: noindex`, so search results and AI answers cite the root instead of a frozen duplicate. A page is served at its canonical address without a trailing slash (`/start`), which is the address in its canonical tag, the sitemap and the sidebar, instead of redirecting to `/start/`. `no-transform` prevents Cloudflare injecting JavaScript Detections into the reviewed HTML, keeping live file bytes verifiable without changing zone-wide bot protection. The Worker strips `Authorization` before forwarding to assets.
 
 The compatibility date is 2026-11-26, the newest date supported by the pinned local Workers runtime. Worker logs and traces are disabled so the docs Worker does not collect access details or credentials.
 
@@ -75,4 +75,4 @@ Every push CI and local `tests/gate.sh` run performs a locked install, source/li
 
 Each manifest page lists the source and existing end-to-end checks that support its claims. When changing those areas, review the matching page in the same change. The automated check verifies that evidence paths exist; it cannot prove prose is semantically current. Installation, pairing, grant replacement, expiry, revocation, health checks and proxy response redaction are exercised by the existing isolated smoke suite. Real provider accounts and installers on live machines are not required for docs validation and must not be used as a shortcut.
 
-Dependencies are pinned in `package-lock.json`. The `toml` override selects 5.0.1 to fix the transitive parser advisories in Vocs's frontmatter dependency. Authored public pages intentionally contain no frontmatter or executable MDX; staging adds fixed metadata to disable AI chat, feedback and indexing. Recheck `npm audit` and build/output compatibility when updating Vocs; do not weaken the publication allowlist to make an upgrade pass.
+Dependencies are pinned in `package-lock.json`. The `toml` override selects 5.0.1 to fix the transitive parser advisories in Vocs's frontmatter dependency. Authored public pages intentionally contain no frontmatter or executable MDX; staging adds fixed metadata that disables AI chat and feedback, sets each page's search description from its `description` in `publication.json` (50 to 160 characters, required), sets the home page's title from `headTitle`, and marks release builds `noindex`. Recheck `npm audit` and build/output compatibility when updating Vocs; do not weaken the publication allowlist to make an upgrade pass.
