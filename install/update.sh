@@ -56,10 +56,14 @@ verified() {
   local dir=$1
   sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' "$dir/latest" >"$dir/manifest"
   sed -n '/^-----BEGIN SSH SIGNATURE-----$/,$p' "$dir/latest" >"$dir/sig"
-  cut -d' ' -f1-2 "$conf/release.pub" | sed 's/^/vp-release /' >"$dir/signers"
-  ssh-keygen -Y verify -f "$dir/signers" -I vp-release -n vp-release -s "$dir/sig" <"$dir/manifest" >/dev/null 2>&1 &&
+  cut -d' ' -f1-2 "$conf/release.pub" | signed_by "$dir" &&
     [[ $(sed -n 1p "$dir/manifest") == "vp-release-manifest 1" ]]
 }
+signed_by() {
+  sed 's/^/vp-release /' >"$1/signers"
+  ssh-keygen -Y verify -f "$1/signers" -I vp-release -n vp-release -s "$1/sig" <"$1/manifest" >/dev/null 2>&1
+}
+release_keys_of() { sed -n "/^release_keys='/,/'\$/p" "$1" | sed "s/^release_keys='//; s/'\$//" | cut -d' ' -f1-2; }
 
 check() {
   local dir=$1 code published key
@@ -95,7 +99,7 @@ download() {
   else o=linux a=$(uname -m); [[ $a != arm64 ]] || a=aarch64; fi
   mkdir -p "$dir/install" "$dir/dist"
   awk -v o="$o" -v a="$a" '$1 ~ /^[0-9a-f]+$/ && length($1) == 64 &&
-    ($2 ~ /^(LICENSE|THIRD_PARTY_NOTICES|install\/iron-proxy\.base\.yaml|install\/broker\.sh|install\/broker-macos\.sh|install\/broker-builds\.sha256|install\/update\.sh)$/ ||
+    ($2 ~ /^(LICENSE|THIRD_PARTY_NOTICES|install\/iron-proxy\.base\.yaml|install\/get\.sh|install\/broker\.sh|install\/broker-macos\.sh|install\/broker-builds\.sha256|install\/update\.sh)$/ ||
      $2 ~ /^dist\/vp-(linux|darwin)-[a-z0-9_]+$/ || $2 == "dist/vp-broker-" o "-" a || $2 == "dist/iron-proxy-" o "-" a) { print $1, $2 }' \
     "$dir/manifest" >"$dir/files"
   while read -r sum path; do
@@ -206,14 +210,19 @@ healthy() {
 }
 
 switch() {
-  local dir=$1 key=$2 want=$work/inventory args=() a log=$work/last.log installer
+  local dir=$1 key=$2 want=$work/inventory args=() a log=$work/last.log installer pin
+  pin=$(cat "$conf/release.pub")
+  if [[ -f $dir/install/get.sh ]]; then
+    pin=$(release_keys_of "$dir/install/get.sh")
+    signed_by "$dir" <<<"$pin" || { echo "the release's install/get.sh doesn't list the key that signed it, so its release keys can't be adopted"; return 1; }
+  fi
   inventory "$(now)" >"$want" || { echo "could not list the broker's machines; nothing changed"; return 1; }
   snapshot >"$log.snapshot" || { echo "could not snapshot the running broker, so nothing changed: $(tail -1 "$log.snapshot")"; return 1; }
   while IFS= read -r a; do [[ -z $a ]] || args+=("$a"); done <"$conf/args"
   installer=$dir/install/broker.sh
   [[ $os != Darwin ]] || { installer=$dir/install/broker-macos.sh; args+=(--no-open); }
   echo "== $(date -u) installing broker-$key" >"$log"
-  if VP_UPDATING=1 VP_UPDATE_PIN="$(cat "$conf/release.pub")" VP_UPDATE_SITE="$(site)" VP_UPDATE_MANIFEST="$dir/manifest" \
+  if VP_UPDATING=1 VP_UPDATE_PIN="$pin" VP_UPDATE_SITE="$(site)" VP_UPDATE_MANIFEST="$dir/manifest" \
     VP_AGAIN="$(again) -s --" "$installer" --dist "$dir/dist" ${args[@]+"${args[@]}"} </dev/null >>"$log" 2>&1 &&
     healthy "$want" >>"$log" 2>&1; then
     echo "== healthy" >>"$log"

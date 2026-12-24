@@ -18,7 +18,7 @@ sums=$repo/install/broker-builds.sha256
 [[ -f $sums && $(awk '$1 == "key" { print $2 }' "$sums") == "$key" ]] ||
   { echo "$sums is not the build of HEAD ($key): run install/release.sh first" >&2; exit 1; }
 mkdir -p "$tmp/install" "$tmp/dist"
-for f in LICENSE install/broker.sh install/broker-macos.sh install/update.sh install/iron-proxy.base.yaml; do git -C "$repo" show "HEAD:$f" >"$tmp/$f"; done
+for f in LICENSE install/get.sh install/broker.sh install/broker-macos.sh install/update.sh install/iron-proxy.base.yaml; do git -C "$repo" show "HEAD:$f" >"$tmp/$f"; done
 cp "$sums" "$tmp/install/broker-builds.sha256"
 if [[ -f $dist/THIRD_PARTY_NOTICES ]]; then cp "$dist/THIRD_PARTY_NOTICES" "$tmp/"; else git -C "$repo" show HEAD:THIRD_PARTY_NOTICES >"$tmp/THIRD_PARTY_NOTICES"; fi
 for f in $(awk '$1 != "key" { print $2 }' "$sums"); do

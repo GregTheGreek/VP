@@ -23,9 +23,9 @@ SHA256:U/ovhcpZrWYPP+9+O2TFeO9RYH5Qpk/f5Ej4QNt8aUw
 SHA256:mitghzBcmuWvcb64lp+zSDOhm7qhYaJD/Cv0re8XISk
 ```
 
-One of them signs each release's **manifest**, which lists the SHA-256 of every released file. The install line carries the two public keys (`release_keys` in [install/get.sh](install/get.sh)) and installs only files that a manifest signed by one of them lists. A broker keeps the keys it was installed with (`/etc/vp/update/release.pub`) and accepts updates signed by one of them only.
+One of them signs each release's **manifest**, which lists the SHA-256 of every released file. The install line carries the two public keys (`release_keys` in [install/get.sh](install/get.sh)) and installs only files that a manifest signed by one of them lists. A broker pins the keys it was installed with (`/etc/vp/update/release.pub`) and accepts updates signed by one of them only. Such an update replaces the pinned keys with the list that release carries, so a later release can add or retire a key.
 
-To check a broker, run `ssh-keygen -lf /etc/vp/update/release.pub` on it and compare with the fingerprints above, after a first install and after running the install line again. If one differs, stop using that broker and report it.
+To check a broker, run `ssh-keygen -lf /etc/vp/update/release.pub` on it and compare with the fingerprints above, after a first install, after an update and after running the install line again. If one differs, stop using that broker and report it.
 
 ## Checking a release yourself
 

@@ -264,6 +264,9 @@ if [[ $mode == release ]]; then
   check "update: the install line pins the release key, loads the daily job, and updates are off" "$(cut -d' ' -f1-2 $t/release-key.pub) 1 off" \
     "$(cut -d' ' -f1-2 /etc/vp/update/release.pub) $(sudo launchctl print system/vp.update >/dev/null 2>&1 && echo 1) $(sudo grep -qx on /etc/vp/update/auto 2>/dev/null && echo on || echo off)"
   first=$(installed_key)
+  ssh-keygen -q -t ed25519 -N '' -C vp-e2e-next -f $t/next-key
+  pins=$(cut -d' ' -f1-2 $t/release-key.pub $t/next-key.pub)
+  perl -0pi -e "s|release_keys='[^']*'|release_keys='$pins'|" $tr/install/get.sh
   second=$(next_release "e2e mac release")
   has "update: a newer release publishes" "staged vp $version" "$(publish)"
   upd check >/dev/null
@@ -271,6 +274,7 @@ if [[ $mode == release ]]; then
   check "update: still the first release" "$first" "$(installed_key)"
   has "update: a plain vp update installs it on a Mac with automatic updates off, from a folder the vp user can't read" "updated to broker-$second" \
     "$(cd "$HOME" && sudo vp update 2>&1)"
+  check "update: the broker now pins the release keys the installed release lists" "$pins" "$(cut -d' ' -f1-2 /etc/vp/update/release.pub)"
   check "update: and the vp user's shell never starts in that folder" "0" "$(grep -c 'getcwd' <<<"$(cd "$HOME" && sudo vp update status 2>&1; cd "$HOME" && sudo vp update 2>&1)")"
   has "update: vp update on" "Automatic updates are on" "$(upd on)"
   check "update: the CA kept, and vp run swaps after the update" "$ca Bearer <placeholder> swapped" "$(sudo shasum -a 256 /var/lib/vp/ca/ca.crt) $(swap)"
@@ -297,7 +301,7 @@ if [[ $mode == release ]]; then
   check "pkg: the broker runs, its services as _vp" "1 _vp _vp" \
     "$(up && echo 1) $(ps -axo user=,command= | awk '/^_vp +\/usr\/local\/lib\/vp\/(iron-proxy -config|vp serve)/ {print $1}' | paste -sd' ' -)"
   check "pkg: it pins the release key, the site and the release as the install line does" \
-    "$(cut -d' ' -f1-2 $t/release-key.pub)|$endpoint|$pkg_key" \
+    "$pins|$endpoint|$pkg_key" \
     "$(cut -d' ' -f1-2 /etc/vp/update/release.pub)|$(cat /etc/vp/update/site)|$(installed_key)"
   check "pkg: it installs the manifest's broker and iron-proxy for this Mac" "$(feed_sum dist/vp-broker-darwin-$arch) $(feed_sum dist/iron-proxy-darwin-$arch)" \
     "$(shasum -a 256 /usr/local/lib/vp/vp /usr/local/lib/vp/iron-proxy | cut -c1-64 | paste -sd' ' -)"
