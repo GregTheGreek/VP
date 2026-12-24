@@ -2,9 +2,9 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-tag=${1:?usage: release/sign-release.sh vX.Y.Z [1|2]}
-yubikey=${2:-1}
-handle=$HOME/.ssh/vp-release-tag-$yubikey
+tag=${1:?usage: release/sign-release.sh vX.Y.Z [nano|yk1|yk2]}
+yubikey=${2:-nano}
+handle=$HOME/.ssh/release-$yubikey
 [[ -f $handle ]] || { echo "no YubiKey key file at $handle" >&2; exit 1; }
 slug=${VP_RELEASE_REPO:-GregTheGreek/VP}
 die() { echo "$*; not signing" >&2; exit 1; }
@@ -36,7 +36,7 @@ echo "the builds are the release workflow's; install/release.sh on Linux at that
 keygen=/opt/homebrew/opt/openssh/bin/ssh-keygen
 [[ -x $keygen ]] || keygen=ssh-keygen
 cp "$manifest" "$tmp/text"
-echo "touch YubiKey $yubikey to sign the manifest"
+echo "to sign the manifest, enter what YubiKey $yubikey asks for (nano: its PIN; yk1, yk2: the key file's passphrase), then touch it"
 "$keygen" -q -Y sign -f "$handle" -n vp-release "$tmp/text"
 cat "$tmp/text" "$tmp/text.sig" >"$tmp/manifest"
 git show "$commit:install/get.sh" | sed -n "/^release_keys='/,/'\$/p" | sed "s/^release_keys='//; s/'\$//; s/^/vp-release /" >"$tmp/signers"
