@@ -205,7 +205,7 @@ budget_request() {
 check "budgets: outside-rules attempts do not spend allowance" "credential_outside_rules 200" \
   "$(budget_request "$budget_ph" /anything/no-budget) $(budget_request "$budget_ph")"
 serve_pid=$(pgrep -f 'vp serve --listen' | head -1)
-kill -STOP "$serve_pid"
+stop_unlocked .state/.lock "$serve_pid"
 trap 'kill -CONT "$serve_pid" 2>/dev/null' EXIT
 cp .state/iron-proxy.yaml .state/budget-candidate.yaml
 sed -i '/budget_key:/d' .state/iron-proxy.yaml
