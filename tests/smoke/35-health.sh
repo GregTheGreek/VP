@@ -70,7 +70,7 @@ wait_until 6 grep -q temporarily_unavailable "$hs/worker.log"
 wait_until 6 health_has 'OAuth connection' 1
 check "health: a real failed OAuth renewal alerts once" "1" "$(health_count 'OAuth connection')"
 touch "$hs/oauth-ready"
-kill -STOP "$health_worker"
+stop_unlocked "$hs/.lock" "$health_worker"
 hvp machine add health-machine 127.0.0.1 >/dev/null
 mkdir -p "$hs/vault" && printf 'MOCK-health-key' >"$hs/vault/health-key"
 hvp secret add health-secret fixture:vault/health-key >/dev/null

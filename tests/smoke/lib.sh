@@ -20,6 +20,14 @@ wait_until() {
   done
 }
 port_up() { (exec 3<>/dev/tcp/127.0.0.1/"$1") 2>/dev/null; }
+stop_unlocked() {
+  python3 -I -c 'import fcntl, os, signal, subprocess, sys, time
+f = open(sys.argv[1], "a")
+fcntl.flock(f, fcntl.LOCK_EX)
+os.kill(int(sys.argv[2]), signal.SIGSTOP)
+while not subprocess.run(["ps", "-o", "stat=", "-p", sys.argv[2]], capture_output=True, text=True).stdout.strip().startswith("T"):
+    time.sleep(0.01)' "$1" "$2"
+}
 
 call() {
   local out code body

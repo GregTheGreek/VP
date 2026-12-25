@@ -517,7 +517,7 @@ rs_ph=$($vp grant oa-restart --machine local --host httpbin.org --path '/anythin
 rs_first=$(rs_token)
 check "oauth2 restart: the proxy swaps the connection's first token" "Bearer $rs_first" "$(call GET https://httpbin.org/anything/oa-restart/x "$rs_ph")"
 rs_serve=$(pgrep -f 'vp serve --listen' | head -1)
-kill -STOP $rs_serve
+stop_unlocked .state/.lock "$rs_serve"
 VP_NO_RELOAD=1 $vp connect refresh oa-restart >/dev/null 2>&1
 check "oauth2 restart: the renewal reached the store while the proxy was not reloaded" "renewed" "$([[ $(rs_token) != "$rs_first" ]] && echo renewed || echo stale)"
 $vp serve >"$oa_tmp/oa-restart-serve.log" 2>&1 & rs_new=$!
